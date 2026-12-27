@@ -21,7 +21,7 @@ This release is about reliability. It fixes faults that were found by using PPDS
 
 **Check your scripts before you update.** Some commands now refuse an input that they accepted before, or end with another exit code, because the old result was wrong. These entries start with "Breaking". They are data-safety fixes, which [docs/VERSIONING.md 3.4](https://github.com/joshsmithxrm/power-platform-developer-suite/blob/main/docs/VERSIONING.md) allows in a minor release, and the notice lists them all under "What is refused from 2.1.0".
 
-This release contains a security fix. Its description follows in the project's [security advisories](https://github.com/joshsmithxrm/power-platform-developer-suite/security/advisories).
+**If you ever ran `ppds version --update` or `ppds logs dump` in a folder that someone else prepared, read the notice.** In CLI 1.0.0 to 2.0.2, these two commands could run code from that folder. 2.1.0 fixes it. Update from your home folder with `dotnet tool update --global PPDS.Cli`. [The notice](https://github.com/joshsmithxrm/power-platform-developer-suite/blob/main/website/docs/reference/releases/dotnet-current-folder.md) says what to check. It is also in the project's [security advisories](https://github.com/joshsmithxrm/power-platform-developer-suite/security/advisories).
 
 PPDS for VS Code now has the same version and is part of this release. PPDS.Plugins has not changed and stays at 3.1.2.
 
@@ -133,7 +133,7 @@ Thanks to [@jklosinski](https://github.com/jklosinski), who reported #2229.
 
 #### Security
 
-- `version --update` and `logs dump` start `dotnet` in your home folder. For a global tool, or one installed with `--tool-path`, the update notice says to run the command there too.
+- `version --update` and `logs dump` start `dotnet` in your home folder, whatever the current folder is. If you keep the package source for PPDS in a `nuget.config` of a project folder, add it to your own NuGet settings. For a global tool, or one installed with `--tool-path`, the update notice says to run the command in your home folder too, because `dotnet` follows the files in the current folder. In CLI 1.0.0 to 2.0.2, the two commands could run code from a folder that someone else prepared: [read the notice](https://github.com/joshsmithxrm/power-platform-developer-suite/blob/main/website/docs/reference/releases/dotnet-current-folder.md), which says what to check.
 
 ### PPDS.Mcp
 

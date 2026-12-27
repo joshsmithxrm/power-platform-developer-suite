@@ -1,16 +1,29 @@
 # PPDS 2.1.0: security review
 
 **Date:** 2026-12-26
-**Reviewer:** Claude, for the maintainer. A second reader checks this file.
+**Reviewer:** Claude, for the maintainer. A second reader checked this file and the fix.
 **Reviewed commit:** `02666b3a0615201772f906a6f8fe2491b7cb72f6` on `main`, compared with `v2.0.2` (`92db4de3c`): 14 pull requests, 401 files. What merged later is under "Changes after the reviewed commit".
 
 The [release runbook](../maintainers/runbooks/release.md) asks for this review before a stable release with a new minor version. It is not an approval to release.
 
 ## Result
 
-**Nothing in this review is a reason to hold 2.1.0.** 2.1.0 contains a security fix; its description follows after the release.
+**One finding needed a fix before 2.1.0, and the fix is in 2.1.0.** Nothing else in this review is a reason to hold 2.1.0.
 
-What remains is low and is listed under "Known limits" below. A few low-severity points that are not public were reported to the maintainer privately, as [SECURITY.md](../../SECURITY.md) asks. They are not listed or counted here.
+| Severity | Findings |
+|----------|----------|
+| Critical | 0 |
+| High | 1, fixed in 2.1.0. It is older than 2.1.0: see [below](#dotnet-started-in-the-current-folder) |
+| Medium | 0 |
+| Low | See "Known limits" below |
+
+A few low-severity points that are not public were reported to the maintainer privately, as [SECURITY.md](../../SECURITY.md) asks. They are not listed or counted here.
+
+### dotnet started in the current folder
+
+`ppds version --update` and `ppds logs dump` started `dotnet` in the current folder. dotnet follows the `global.json` and `nuget.config` it finds there, and both can decide which program runs or is installed. So a folder from someone else could run code as the user who ran one of these two commands in it. Both now start `dotnet` in the user's home folder.
+
+Found by reading, then seen with released versions and harmless stand-ins on Linux and Windows. The same stand-ins had no effect on a build with the fix. The [notice](../../website/docs/reference/releases/dotnet-current-folder.md) has the affected versions.
 
 ## Scope
 
@@ -18,7 +31,7 @@ What 2.1.0 changes in the CLI, the MCP server, PPDS.Dataverse, PPDS.Migration an
 
 ## Method
 
-This was a reading of the changes, organised by area, with the most time on sign-in, confirmation before writes, the daemon, the new Plugin Traces screen, files and publishing. Generated reference pages, lock files and test code were only skimmed. No Dataverse environment was attacked or changed.
+This was a reading of the changes, organised by area, with the most time on sign-in, confirmation before writes, the daemon, the new Plugin Traces screen, files and publishing. Generated reference pages, lock files and test code were only skimmed. The finding was tried against released programs. No Dataverse environment was attacked or changed.
 
 ## Changes after the reviewed commit
 
@@ -26,8 +39,8 @@ This was a reading of the changes, organised by area, with the most time on sign
 - **#2663** (`0e87b9489`) adds an order by the id of the linked rows to FetchXML queries that link a table to its many side, and reads those pages by number too. It only reads, and it changes the order of the rows, not the filter or the columns. Names from the query and from Dataverse go into the query as XML attributes, which are escaped, and into metadata requests as values. If Dataverse does not describe a linked table, a later page is refused. `--paging-cookie` without `--page` is refused before anything is sent. Nothing found.
 - **#2662** changes only the two changelogs, no code. Nothing found.
 - **#2664** (`a549f38e5`) no longer reports a FetchXML result as complete when Dataverse may have cut it at 50,000 rows. It only reads: it sets whether more rows may follow, and an empty page after that row is an error. The message names the table, the page and the reason, no data. Nothing found.
-- **#2667** (`3ca87398f`) lets the read tools of the MCP server show PPDS's own message about a query page that it did not send or read to its end. The client got a general text before. Where the message quotes Dataverse, the quote goes through the same filter as other refusals: record ids, stack traces and values after known secret names are left out. All other exceptions keep the general text. Tried with awkward texts: nothing reaches the client that a refused read did not already show. Nothing found.
-- **#2670** (`2169dd690`) shows a warning when nuget.org has one for the installed version. It only informs: it starts no program and installs nothing. It asks `api.nuget.org` over `https` at most once a day in the background, also from the MCP server, and sends only the package name. An index page at another address is refused, and the size of an answer is limited. In the terminal, the text from nuget.org is one line without control or invisible characters. An agent that uses the MCP server gets PPDS's own sentences, not that text. Version numbers are checked before they become part of a command. Tried with hostile answers. Nothing that holds up the release.
+- **#2667** (`3ca87398f`) lets the read tools of the MCP server show PPDS's own message about a query page that it did not send or read to its end. Before, the client got a general text, or only Dataverse's reason. Where the message quotes Dataverse, the quote goes through the same filter as other refusals: record ids, stack traces and values after known secret names are left out. Every other exception is handled as before. Tried with awkward texts: nothing reaches the client that a refused read did not already show. Nothing found.
+- **#2670** (`2169dd690`) shows a warning when nuget.org has one for the installed version. It only informs: it starts no program and installs nothing. It asks `api.nuget.org` over `https` in the background, once a day, or again with the next command when it got no answer, also from the MCP server, and sends only the package name. An index page at another address is refused, and the size of an answer is limited. In the terminal, the text from nuget.org is one line without control or invisible characters. An agent that uses the MCP server gets PPDS's own sentences, not that text. Version numbers are checked before they become part of a command. Tried with hostile answers. Nothing that holds up the release. For a global tool, or one installed with `--tool-path`, it says to run the update in the home folder, for the reason [above](#dotnet-started-in-the-current-folder). A local tool can only be updated in the folder of its tool manifest, and `dotnet` follows the files there.
 
 ## Areas
 
@@ -90,7 +103,7 @@ Read: `src/PPDS.Migration/`, `src/PPDS.Cli/Plugins/`, `src/PPDS.Cli/CsvLoader/`.
 ### Links and programs that PPDS starts
 
 - Links to the maker portal contain the real environment ID, and are left out or refused when it is not known.
-- PPDS starts the shell, `dotnet` and the browser helper by full path.
+- PPDS starts the shell, `dotnet` and the browser helper by full path. The only change needed was the folder in which `dotnet` starts.
 
 Read: every place under `src/` that starts a process.
 
@@ -121,6 +134,8 @@ All on 2026-12-26 on Linux at the reviewed commit, unless the table says otherwi
 | Sign-in tests (`PPDS.Auth.Tests`) without the integration category, .NET 10 | 1,023 passed, 7 skipped |
 | Extension unit tests | 1,618 passed |
 | Python tests, workflow permissions and release checks included | 1,323 passed, 16 skipped |
+| Tests for the fix, Linux (.NET 10) and Windows (.NET 8, 9 and 10) | Passed with the fix. The two that cover the folder fail without it |
+| The finding with stand-ins, Linux and Windows 11 | Released versions ran them. A build with the fix did not |
 | Open CodeQL alerts | None with a security severity. 153 warnings and notes about code quality, all older than the changes in 2.1.0. The ten in sign-in, protection, daemon and file code that looked most relevant were read: none is a security fault |
 | Build, test and CodeQL workflows at the reviewed commit | Passed |
 
@@ -136,7 +151,7 @@ These are public already and are accepted for 2.1.0:
 ## Not covered
 
 - Code that merges after the reviewed commit, except what "Changes after the reviewed commit" names. It needs its own look before the release.
-- Attacks on a live environment, and runs on Windows or macOS by the reviewer.
+- Attacks on a live environment, and runs on macOS. On Windows, only the finding and its fix were tried.
 - The source of third-party packages, beyond known advisories.
 - The published packages themselves. The release workflows check those after upload.
 

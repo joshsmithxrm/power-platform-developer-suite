@@ -133,9 +133,10 @@ ppds model-driven-app set-sitemap-xml --app <app> --xml navigation.xml --publish
 The CLI's FormXML schema accepts the standard Timeline parameter
 `UClientActivitiesConfigurationJSON`. Direct XML writes and unrelated
 structured edits preserve that configuration while known parameter types and
-form structure remain validated. This is a specific schema correction;
-arbitrary future control parameters can still need schema updates. Inspect
-the unpublished form after an edit before publishing.
+form structure remain validated. From CLI 2.1, a Timeline setting that PPDS
+doesn't know gives a warning and is sent as it is. Dataverse refuses the form if
+it doesn't know the setting either. New settings of other controls can still need
+a schema update. Inspect the unpublished form after an edit before publishing.
 
 See the [source usage guide](https://github.com/joshsmithxrm/power-platform-developer-suite/blob/main/docs/METADATA-EDITING.md)
 and the [Timeline correction](https://github.com/joshsmithxrm/power-platform-developer-suite/pull/1468).
