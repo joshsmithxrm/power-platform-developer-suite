@@ -33,6 +33,7 @@ an update to the test allowlist and this table.
 | `full-verification.yml` / `csharp` | `security-events: write` | Upload C# analysis. |
 | `full-verification.yml` / `report` | `issues: write` | Open or update the nightly failure issue. |
 | `nightly.yml` / `full` | `security-events: write`, `issues: write` | Allow the reusable jobs to request these scopes. |
+| `outside-activity.yml` / `report` | `issues: write` | Open or update an issue when the check for outside activity could not wake Claude. |
 | `release-cli.yml` / `release` | `contents: write` | Publish the CLI GitHub release and its assets. |
 | `website-deploy.yml` / `deploy` | `pages: write`, `id-token: write` | Publish the documentation site to GitHub Pages. The job only deploys what the read-only build job made. |
 

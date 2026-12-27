@@ -44,6 +44,8 @@ WRITE_PERMISSION_REASONS = {
     ("full-verification.yml", "csharp", "security-events"): "Upload C# results.",
     ("nightly.yml", "full", "issues"): "Delegate nightly issue reporting.",
     ("nightly.yml", "full", "security-events"): "Delegate the C# upload.",
+    ("outside-activity.yml", "report", "issues"):
+        "Report a check for outside activity that could not wake Claude.",
     ("release-cli.yml", "release", "contents"):
         "Publish the CLI GitHub release and assets.",
     ("website-deploy.yml", "deploy", "pages"): "Publish the documentation site.",
