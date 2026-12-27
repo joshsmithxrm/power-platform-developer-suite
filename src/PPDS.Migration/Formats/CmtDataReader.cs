@@ -172,7 +172,8 @@ namespace PPDS.Migration.Formats
             await dataStream.CopyToAsync(dataMemoryStream, cancellationToken).ConfigureAwait(false);
             dataMemoryStream.Position = 0;
 
-            var (entityData, relationshipData, exportedAt) = await ParseDataXmlAsync(dataMemoryStream, schema, progress, cancellationToken).ConfigureAwait(false);
+            var emptyColumns = new Dictionary<Entity, IReadOnlyList<string>>(ReferenceEqualityComparer.Instance);
+            var (entityData, relationshipData, exportedAt) = await ParseDataXmlAsync(dataMemoryStream, schema, emptyColumns, progress, cancellationToken).ConfigureAwait(false);
 
             // Read file column data from files/ directory in ZIP
             var fileData = await ReadFileDataFromArchiveAsync(archive, entityData, cancellationToken).ConfigureAwait(false);
@@ -190,6 +191,7 @@ namespace PPDS.Migration.Formats
             {
                 Schema = schema,
                 EntityData = entityData,
+                EmptyColumns = emptyColumns,
                 RelationshipData = relationshipData,
                 FileData = fileData,
                 ExportedAt = exportedAt
@@ -215,6 +217,7 @@ namespace PPDS.Migration.Formats
         private async Task<(IReadOnlyDictionary<string, IReadOnlyList<Entity>>, IReadOnlyDictionary<string, IReadOnlyList<ManyToManyRelationshipData>>, DateTime)> ParseDataXmlAsync(
             Stream stream,
             MigrationSchema schema,
+            Dictionary<Entity, IReadOnlyList<string>> emptyColumns,
             IProgressReporter progress,
             CancellationToken cancellationToken)
         {
@@ -267,7 +270,14 @@ namespace PPDS.Migration.Formats
                         {
                             if (node is XElement row && row.Name == "record")
                             {
-                                records.Add(ParseRecord(row, entityName, entitySchema, records.Count + 1));
+                                var record = ParseRecord(row, entityName, entitySchema, records.Count + 1);
+                                records.Add(record);
+                                if (row.Attribute(CmtDataWriter.EmptyFieldsAttribute)?.Value is { } marked)
+                                {
+                                    emptyColumns[record] = marked.ToLowerInvariant()
+                                        .Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries)
+                                        .Where(column => !record.Contains(column)).ToArray();
+                                }
                             }
                             else if (node is XElement || (node is XText text && !string.IsNullOrWhiteSpace(text.Value)))
                             {

@@ -15,6 +15,21 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [2.2.0] - Unreleased
 
+## [2.1.1] - Unreleased
+
+### PPDS.Cli
+
+#### Fixed
+
+- `data import` and `data copy` keep a choice or yes/no column empty in a record they create. Such a record got the column's default. A record that already exists keeps its values, as before. `data export` now notes in the file which of these columns are empty, so export again with this version to get the fix. Files from Microsoft's Configuration Migration Tool or an earlier PPDS import as before, with the warning `DEFAULT_ON_CREATE`, and both can read the new files. `data load` has not changed: a new record still gets the default for an empty cell, with a warning. (#2649)
+- The warning `DEFAULT_ON_CREATE` no longer counts records that existed before the import, if the file says that the column is empty. (#2649)
+
+### PPDS.Migration
+
+#### Fixed
+
+- The import keeps a choice or yes/no column empty in a record it creates, if the export was made with this version. It sends an explicit empty value, and only for columns that have a default in the target. In Upsert mode it first asks the target which of these records exist, and sends the new ones as creates, so that an existing record is never cleared. Columns with column security are left out and still give the warning `DEFAULT_ON_CREATE`. (#2649)
+
 ## [2.1.0] - 2026-12-26
 
 This release is about reliability. It fixes faults that were found by using PPDS 2.0 for daily work. It also has one new command, `data create`, and gives Plugin Traces in PPDS for VS Code a new design.

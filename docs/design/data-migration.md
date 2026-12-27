@@ -111,6 +111,16 @@ A choices (multi-select) column has the type `optionsetvaluecollection` and a va
 the column leaves the target as it is. Never write a value that has no format in the file: the export fails
 and names the column (`ArchiveValueCheck`).
 
+**A record says which of its choice and yes/no columns are empty.** Dataverse returns nothing for an empty column, and
+fills the column's default when a record is created without a value. The export therefore writes
+`<record id="…" emptyFields="new_choice new_flag">`. Microsoft's tool and earlier PPDS versions skip the attribute. An
+empty field element would not do: Microsoft's tool cannot read one for a yes/no column. A column with column security is
+not marked, because there a missing value can also mean that the user may not see it. On import, a marked column is sent
+as empty only in a record that is created, and never clears one that exists. In Upsert mode the import asks which of
+these records exist, and sends the others with Create: if one exists after all, Dataverse refuses it, where an upsert
+would clear it. A record without the attribute only lacks a value, and the import warns (`DEFAULT_ON_CREATE`)
+([#2649](https://github.com/joshsmithxrm/power-platform-developer-suite/issues/2649)).
+
 The schema inside the archive comes from `CmtSchemaWriter`, the same code that writes a schema file, so a
 new setting cannot be lost in one of the two. The `timestamp` in `data.xml` is the time of the export.
 Relative dates (`dateMode`) move by the time from then until the import starts. `DateShiftPlan` works that

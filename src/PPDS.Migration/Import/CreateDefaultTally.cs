@@ -9,7 +9,7 @@ namespace PPDS.Migration.Import;
 
 /// <summary>
 /// By table, the written records that were sent without a value for a column that Dataverse fills in a new record
-/// (<see cref="ColumnDefaults"/>). The package format cannot say that such a column is empty.
+/// (<see cref="ColumnDefaults"/>). That is a record whose empty columns the file does not mark, see <see cref="EmptyOnCreate"/>.
 /// Filled by parallel workers, and reported once, after the writes.
 /// </summary>
 internal sealed class CreateDefaultTally
@@ -17,11 +17,17 @@ internal sealed class CreateDefaultTally
     private readonly ConcurrentDictionary<string, (int Missing, int Written, IReadOnlyList<string> Columns)> _tables =
         new(StringComparer.OrdinalIgnoreCase);
 
+    private readonly ConcurrentDictionary<(string Table, Guid Id), byte> _existing = new();
+
+    /// <summary>Notes a record that was in the target before the import, so nothing is filled in it.</summary>
+    internal void AddExisting(string table, Guid id) => _existing.TryAdd((table.ToLowerInvariant(), id), 0);
+
     /// <summary>Adds written records of a table. The rows of a table in a cycle can come in several parts.</summary>
     internal void Add(string table, IEnumerable<string> filledColumns, IEnumerable<Entity> written)
     {
         var records = written.ToArray();
-        var (missing, columns) = ColumnDefaults.Missing(filledColumns, records);
+        var (missing, columns) = ColumnDefaults.Missing(filledColumns,
+            records.Where(record => !_existing.ContainsKey((table.ToLowerInvariant(), record.Id))).ToArray());
         _tables.AddOrUpdate(table, (missing, records.Length, columns), (_, sum) =>
             (sum.Missing + missing, sum.Written + records.Length,
                 sum.Columns.Union(columns, StringComparer.OrdinalIgnoreCase).ToArray()));

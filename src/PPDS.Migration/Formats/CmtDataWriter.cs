@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
 using System.IO.Compression;
@@ -19,6 +20,12 @@ namespace PPDS.Migration.Formats
     /// </summary>
     internal class CmtDataWriter : ICmtDataWriter
     {
+        /// <summary>
+        /// The attribute of a record that names its empty columns, separated by spaces. An addition of PPDS: Microsoft's tool
+        /// and earlier PPDS versions skip it. An empty field element is no choice, because Microsoft's tool cannot read one.
+        /// </summary>
+        internal const string EmptyFieldsAttribute = "emptyFields";
+
         private readonly ILogger<CmtDataWriter>? _logger;
 
         /// <summary>
@@ -193,7 +200,7 @@ namespace PPDS.Migration.Formats
 
                 foreach (var record in records)
                 {
-                    await WriteRecordAsync(writer, record).ConfigureAwait(false);
+                    await WriteRecordAsync(writer, record, data.EmptyColumns.GetValueOrDefault(record)).ConfigureAwait(false);
                 }
 
                 await writer.WriteEndElementAsync().ConfigureAwait(false); // records
@@ -217,10 +224,14 @@ namespace PPDS.Migration.Formats
             await writer.FlushAsync().ConfigureAwait(false);
         }
 
-        private async Task WriteRecordAsync(XmlWriter writer, Entity record)
+        private async Task WriteRecordAsync(XmlWriter writer, Entity record, IReadOnlyList<string>? emptyColumns)
         {
             await writer.WriteStartElementAsync(null, "record", null).ConfigureAwait(false);
             await writer.WriteAttributeStringAsync(null, "id", null, record.Id.ToString()).ConfigureAwait(false);
+            if (emptyColumns is { Count: > 0 })
+            {
+                await writer.WriteAttributeStringAsync(null, EmptyFieldsAttribute, null, string.Join(" ", emptyColumns)).ConfigureAwait(false);
+            }
 
             foreach (var attribute in record.Attributes)
             {
