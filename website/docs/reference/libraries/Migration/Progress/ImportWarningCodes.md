@@ -26,6 +26,21 @@ Entity does not support bulk operations, fell back to individual operations.
 
 Column in source but not in target (skipped).
 
+#### DefaultOnCreate
+
+`string DefaultOnCreate`
+
+Written records have no value for a choice or yes/no column that has a default in the target, and a new record gets
+that default. One warning per table with their number, the number of written records and the columns. None if all
+records of the table existed already.
+
+#### InactiveInTarget
+
+`string InactiveInTarget`
+
+Records are active in the source but not in the target, and kept their state and status reason there. One warning
+per table with their number and the number of active records, and one per record.
+
 #### LaterPhasesSkipped
 
 `string LaterPhasesSkipped`
@@ -58,11 +73,25 @@ Emitted by RelationshipProcessor when cross-environment role lookup by ID fails.
 
 Non-fatal schema differences detected.
 
+#### SkipUpdateIgnored
+
+`string SkipUpdateIgnored`
+
+The package marks tables with the Configuration Migration Tool's setting "Do not update existing records"
+(`skipupdate`), which the import does not apply. One warning that names the tables.
+
 #### SourceSkipped
 
 `string SourceSkipped`
 
 The source of an association was filtered or its table was skipped.
+
+#### StateNotSet
+
+`string StateNotSet`
+
+Written records have a state in the source that the import does not set, such as an active quote or an invoiced
+order. One warning per table with their number and the number of written records.
 
 #### TablesNotStarted
 

@@ -2,7 +2,7 @@
 
 # clear-filter
 
-Remove all filter conditions from a view
+Remove the filter from a view. Find columns of a Quick Find view and filters on related tables stay.
 
 ## Usage
 

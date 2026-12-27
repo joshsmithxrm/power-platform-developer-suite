@@ -11,6 +11,8 @@ Use --filter-file to apply a &lt;filter&gt; XML fragment from a file:
 
 Use --condition for a quick single-condition filter: --condition "statecode:eq:0"
 
+Only the filter of the same kind is replaced: an ordinary filter keeps the find columns of a Quick Find view, and a filter with isquickfindfields="1" replaces the find columns and keeps the ordinary filter.
+
 ## Usage
 
 ```
