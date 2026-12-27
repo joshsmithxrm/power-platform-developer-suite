@@ -15,7 +15,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [2.2.0] - Unreleased
 
-## [2.1.1] - Unreleased
+## [2.1.1] - 2026-12-27
+
+This is a small release with fixes. The main one is for `data import` and `data copy`: a choice or yes/no column that is empty in the source now stays empty in a record they create. Such a record got the column's default. Export again with 2.1.1 to get this: older files don't say which columns are empty.
+
+This release contains a security fix. Its description follows in the project's [security advisories](https://github.com/joshsmithxrm/power-platform-developer-suite/security/advisories).
+
+**Check your scripts before you update** if they run `webresources pull` or `webresources push` in a folder with links. Some links are now refused: see the entry that starts with "Breaking".
+
+PPDS for VS Code 2.1.1 contains CLI 2.1.1; nothing else in it changed. PPDS.Plugins has not changed and stays at 3.1.2.
 
 ### PPDS.Cli
 
