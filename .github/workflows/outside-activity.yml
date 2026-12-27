@@ -50,6 +50,16 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: python scripts/ci/check_outside_activity.py --since "$(date -u -d '3 days ago' +%Y-%m-%dT%H:%M:%SZ)"
+      - name: Temporary permission trial
+        if: github.event_name == 'pull_request'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          for path in "security-advisories?state=published" "security-advisories?state=triage" security-advisories/GHSA-wq3g-xvw8-hccv/comments security-advisories/GHSA-2222-2222-2222/comments; do
+            for repo in power-platform-developer-suite ppds-demo; do
+              echo "$repo $path $(gh api -i "repos/joshsmithxrm/$repo/$path" 2>/dev/null | head -1)"
+            done
+          done
       - name: Check, and wake Claude when there is something to report
         id: check
         if: github.event_name != 'pull_request'
