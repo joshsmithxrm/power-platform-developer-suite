@@ -5,24 +5,23 @@
 It makes three tables of its own with rows that broke earlier versions, and then runs the given ppds:
 
   1. data schema and data export
-  2. data import into the emptied tables
-  3. data import over changed rows, with the package's dates moved by a week
+  2. data import where some rows are changed and some are gone, with the package's dates moved by a week
+  3. data import into the emptied tables, twice
   4. data load of the same rows, into the emptied tables
 
 What Dataverse holds is written and read directly through its Web API, never through ppds, so a fault in ppds can't hide
-itself. After each step every column, file and link must be as before. Everything it made is deleted at the end, also
+itself. After each step every column and link must be as before. Everything it made is deleted at the end, also
 after a failure. Exit code: 0 nothing differs, 1 something differs, 2 the test could not run or clean up.
 
 Sign-in: the variables ppds reads itself, PPDS_CLIENT_ID, PPDS_CLIENT_SECRET, PPDS_TENANT_ID and PPDS_ENVIRONMENT_URL.
 
-Not covered: products, quotes, orders, cases and other tables with rules of their own; image columns (#2117); record owners;
+Not covered: the contents of file columns, which these commands leave out (step 1 checks that data schema says so); products, quotes, orders, cases and other tables with rules of their own; image columns (#2117); record owners;
 duplicate detection rules; packages from Microsoft's own tool; data copy.
 """
 from __future__ import annotations
 
 import argparse
 import csv
-import hashlib
 import json
 import os
 import re
@@ -40,6 +39,7 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
+from typing import NamedTuple
 
 PREFIX = "agtrt"
 SOLUTION = PUBLISHER = "agenttestroundtrip"
@@ -99,7 +99,7 @@ class Dataverse:
 
     def send(self, method: str, path: str, body=None, headers: dict | None = None, missing_ok=False) -> bytes | None:
         """Sends one request. Repeats a write only when Dataverse says that it did not run (throttled or locked)."""
-        address = path if path.startswith("https://") else self.api + path
+        address = (path if path.startswith("https://") else self.api + path).replace(" ", "%20")
         if not address.startswith(self.url + "/"):
             raise CannotRun("Dataverse named an address outside the environment")
         data = body if body is None or isinstance(body, bytes) else to_json(body).encode()
@@ -149,24 +149,27 @@ class Dataverse:
             targets = [{"@odata.type": f"Microsoft.Dynamics.CRM.{table}", **row} for row in rows[start:start + 500]]
             self.send("POST", f"{self.set_of(table)}/Microsoft.Dynamics.CRM.{message}", {"Targets": targets})
 
-    def empty(self, table: str) -> None:
-        """Deletes every row of one of our own tables."""
+    def delete(self, table: str, ids: list[str]) -> None:
+        """Deletes rows of one of our own tables."""
         assert table in TABLES
         entity_set = self.set_of(table)
 
-        def delete(ids: list[str]) -> None:
+        def send(some: list[str]) -> None:
             parts = "".join(
                 "--part\r\nContent-Type: application/http\r\nContent-Transfer-Encoding: binary\r\n\r\n"
-                f"DELETE /api/data/v9.2/{entity_set}({key}) HTTP/1.1\r\n\r\n\r\n" for key in ids)
+                f"DELETE /api/data/v9.2/{entity_set}({key}) HTTP/1.1\r\n\r\n\r\n" for key in some)
             self.send("POST", "$batch", (parts + "--part--\r\n").encode(),
                       {"Content-Type": 'multipart/mixed; boundary="part"', "Prefer": "odata.continue-on-error"})
 
+        with ThreadPoolExecutor(4) as pool:
+            list(pool.map(send, [ids[i:i + 50] for i in range(0, len(ids), 50)]))
+
+    def empty(self, table: str) -> None:
         for _ in range(4):
-            left = [row[f"{table}id"] for row in self.all_rows(f"{entity_set}?$select={table}id")]
+            left = [row[f"{table}id"] for row in self.all_rows(f"{self.set_of(table)}?$select={table}id")]
             if not left:
                 return
-            with ThreadPoolExecutor(4) as pool:
-                list(pool.map(delete, [left[i:i + 50] for i in range(0, len(left), 50)]))
+            self.delete(table, left)
         raise CannotRun(f"{table} could not be emptied")
 
 
@@ -285,8 +288,6 @@ def make_tables(dv: Dataverse) -> None:
 # --- Rows -------------------------------------------------------------------------------------------------------------
 
 FULL, CUSTOM, INACTIVE, ARCHIVE, EMPTY, BELOW = range(301, 307)
-SMALL_FILE = b"agenttest file\r\n\x00\xff"
-LARGE_FILE = hashlib.shake_256(b"agenttest").digest(5 * 1024 * 1024)  # more than one block of 4 MB
 
 
 class Bindings:
@@ -329,32 +330,25 @@ def make_rows(dv: Dataverse) -> None:
         ARCHIVE: named({"dec": Decimal(0), "yes": True, "pick": 100000003}),
         # The choice has a default and so has the yes/no column, and both are empty here.
         EMPTY: named({"text": None, "yes": None, "pick": None, "multi": None, "local": None}),
-        BELOW: named({"yes": True, "pick": 100000001}) | link(ABOVE, ROW, FULL),
+        BELOW: named({"yes": True, "pick": 100000001}),
     }
     dv.write("CreateMultiple", ROW, [
         {f"{ROW}id": row_id(n), **named({"name": f"agenttest-r{n}"}), **values} for n, values in special.items()])
     dv.write("CreateMultiple", ROW, [
         {f"{ROW}id": row_id(1000 + n), "statuscode": APPROVED if n % 3 == 0 else 1,
-         **named({"name": f"agenttest-many {n}", "whole": n, "yes": n % 2 == 0, "pick": 100000001 + n % 3}),
+         **named({"name": f"agenttest-many {n}", "whole": n, "yes": None if n % 7 == 0 else n % 2 == 0,
+                  "pick": None if n % 5 == 0 else 100000001 + n % 3}),
          **link(UNDER, PARENT, 201 + n % 2)} for n in range(MANY)])
 
-    # Files first: an inactive row takes none.
-    upload(dv, FULL, "agenttest & file.bin", LARGE_FILE)
-    upload(dv, INACTIVE, "agenttest.txt", SMALL_FILE)
     # A loop of two rows, a chain through the many rows, and the inactive ones.
     dv.write("UpdateMultiple", ROW, [
-        {f"{ROW}id": row_id(FULL), **link(ABOVE, ROW, BELOW)},
+        {f"{ROW}id": row_id(FULL), **link(ABOVE, ROW, BELOW)}, {f"{ROW}id": row_id(BELOW), **link(ABOVE, ROW, FULL)},
         {f"{ROW}id": row_id(INACTIVE), "statecode": 1, "statuscode": 2},
         {f"{ROW}id": row_id(ARCHIVE), "statecode": 1, "statuscode": ARCHIVED},
         *({f"{ROW}id": row_id(1000 + n), **link(ABOVE, ROW, 1000 + n - 1),
            **({"statecode": 1, "statuscode": ARCHIVED} if n % 50 == 0 else {})} for n in range(1, MANY))])
     for name, one, other in ((ROW_TAG, FULL, 211), (ROW_TAG, FULL, 212), (ROW_TAG, CUSTOM, 212), (ROW_SELF, FULL, CUSTOM)):
         connect(dv, name, one, other)
-
-
-def upload(dv: Dataverse, number: int, name: str, content: bytes) -> None:
-    dv.send("PATCH", f"{dv.set_of(ROW)}({row_id(number)})/{FILE}", content,
-            {"Content-Type": "application/octet-stream", "x-ms-file-name": name})
 
 
 def link_path(dv: Dataverse, relationship: str, one: int, other: int) -> tuple[str, str]:
@@ -374,8 +368,15 @@ def disconnect(dv: Dataverse, relationship: str, one: int, other: int) -> None:
     dv.send("DELETE", f"{path}({row_id(other)})/$ref")
 
 
-def change_rows(dv: Dataverse, before: dict) -> None:
-    """Gives every value that the package holds another one. An empty value is not in the package, so it stays."""
+GONE = [row_id(1000 + n) for n in range(2, MANY, 4)]  # rows that the import over changed rows has to create again
+ONLY_IN_TARGET = {f"{PREFIX}_text": "only in the target", f"{PREFIX}_pick": 100000001, f"{PREFIX}_yes": False}
+
+
+def change_rows(dv: Dataverse, before: dict) -> dict:
+    """Gives every value that the package holds another one, and deletes some rows. Returns what an import should make of it.
+
+    An import never clears a value of an existing row, so the row that is empty in the package keeps what it gets here.
+    """
     link = Bindings(dv).to
     other = named({
         "text": "changed", "memo": "changed", "whole": 7, "big": 7, "dec": Decimal("7.5"), "float": Decimal("7.5"),
@@ -399,9 +400,11 @@ def change_rows(dv: Dataverse, before: dict) -> None:
     dv.write("UpdateMultiple", ROW, changed)
     dv.write("UpdateMultiple", ROW, [{f"{ROW}id": row_id(FULL), **link(POLY, TAG, 212)},
                                      {f"{ROW}id": row_id(CUSTOM), **link(POLY, PARENT, 201)}])
-    upload(dv, FULL, "changed.bin", b"changed")
     disconnect(dv, ROW_TAG, FULL, 211)
     disconnect(dv, ROW_SELF, FULL, CUSTOM)
+    dv.write("UpdateMultiple", ROW, [{f"{ROW}id": row_id(EMPTY), **ONLY_IN_TARGET}])
+    dv.delete(ROW, GONE)
+    return before | {(ROW, row_id(EMPTY)): before[ROW, row_id(EMPTY)] | ONLY_IN_TARGET}
 
 
 # --- Read and compare -------------------------------------------------------------------------------------------------
@@ -412,9 +415,6 @@ def read(dv: Dataverse) -> dict:
     for table in (PARENT, TAG, ROW):
         for row in dv.all_rows(dv.set_of(table)):
             values = {name: value for name, value in row.items() if "@" not in name or name.endswith(LOOKUP_TABLE)}
-            if values.get(FILE):  # the file's id is new after each upload; its content must not be
-                content = dv.send("GET", f"{dv.set_of(ROW)}({row[f'{ROW}id']})/{FILE}/$value")
-                values[FILE] = f"{len(content)} bytes, SHA-256 {hashlib.sha256(content).hexdigest()}"
             rows[table, row[f"{table}id"]] = values
     for name in (ROW_TAG, ROW_SELF):
         for link in dv.all_rows(dv.set_of(name)):
@@ -424,22 +424,28 @@ def read(dv: Dataverse) -> dict:
     return rows
 
 
-def compare(expected: dict, actual: dict, only: set[str] | None = None) -> list[str]:
-    """One line per difference. `only` limits it to some columns."""
+class Difference(NamedTuple):
+    where: str  # table and id
+    column: str
+    text: str
+
+
+def compare(expected: dict, actual: dict, only: set[str] | None = None) -> list[Difference]:
+    """`only` limits it to some columns."""
     differences = []
     for key in sorted(expected.keys() | actual.keys()):
         where = f"{key[0].removeprefix(PREFIX + '_agenttest')} {key[1]}"
         if key not in actual:
-            differences.append(f"{where}: missing")
+            differences.append(Difference(where, "", "missing"))
         elif key not in expected:
-            differences.append(f"{where}: not there before")
+            differences.append(Difference(where, "", "not there before"))
         else:
             old, new = expected[key], actual[key]
             for name in sorted(old.keys() | new.keys()):
                 if name in SET_BY_DATAVERSE or (only is not None and name not in only):
                     continue
                 if old.get(name) != new.get(name):
-                    differences.append(f"{where}: {name} was {show(old.get(name))}, is {show(new.get(name))}")
+                    differences.append(Difference(where, name, f"was {show(old.get(name))}, is {show(new.get(name))}"))
     return differences
 
 
@@ -475,23 +481,14 @@ class Ppds:
         except (OSError, subprocess.SubprocessError) as error:
             raise CannotRun(f"{self.path} does not start: {error}") from None
 
-    def run(self, *arguments: str) -> bool:
+    def run(self, *arguments: str) -> tuple[bool, str]:
+        """Whether it succeeded, and what it said on stderr."""
         done = subprocess.run([self.path, *arguments, "--environment", self.environment], capture_output=True, text=True,
                               encoding="utf-8", errors="replace", stdin=subprocess.DEVNULL, timeout=3600, env=self.variables)
         if done.returncode != 0:
             said = (done.stderr.strip() or done.stdout.strip())[-1500:]
             self.problems.append(f"ppds {' '.join(arguments[:2])} ended with exit code {done.returncode}:\n{said}")
-        return done.returncode == 0
-
-
-def add_file_column(schema: Path) -> None:
-    """data schema leaves file columns out, with a warning, so the file column is added as a user would."""
-    tree = ET.parse(schema)
-    fields = tree.find(f"entity[@name='{ROW}']/fields")
-    if fields is None:
-        raise CannotRun("the schema file has no fields for our table")
-    ET.SubElement(fields, "field", {"displayname": "agenttest-Doc", "name": FILE, "type": "file"})
-    tree.write(schema, encoding="utf-8", xml_declaration=True)
+        return done.returncode == 0, done.stderr
 
 
 def move_dates(package: Path, moved_package: Path, days: int) -> None:
@@ -520,15 +517,12 @@ def move_dates(package: Path, moved_package: Path, days: int) -> None:
 LOADED = ["name", "text", "memo", "whole", "big", "dec", "float", "cash", "yes", "day", "zone", "local", "localday", "moves", "pick"]
 
 
-def cell(name: str, value) -> str:
+def cell(value) -> str:
     if value is None:
         return ""
     if isinstance(value, bool):
         return "true" if value else "false"
-    if isinstance(value, Decimal):
-        return f"{value:f}"
-    # A day in a user local column is a moment, and the CSV file has to say which.
-    return f"{value}T00:00:00Z" if name == f"{PREFIX}_localday" else str(value)
+    return f"{value:f}" if isinstance(value, Decimal) else str(value)
 
 
 def load(ppds: Ppds, before: dict, folder: Path) -> tuple[dict, set[str]]:
@@ -536,38 +530,46 @@ def load(ppds: Ppds, before: dict, folder: Path) -> tuple[dict, set[str]]:
     names = [f"{PREFIX}_{name}" for name in LOADED]
     lookups = {UNDER: f"_{UNDER}_value", ABOVE: f"_{ABOVE}_value"}
 
-    def run(table: str, columns: dict[str, str], step: str) -> None:
+    def run(table: str, columns: dict[str, str], step: str) -> bool:
         file = folder / f"{step}.csv"
         with file.open("w", encoding="utf-8", newline="") as target:
             writer = csv.writer(target)
             writer.writerow(columns)
             for (owner, _), row in before.items():
                 if owner == table:
-                    writer.writerow(["" if name == "statuscode" and row["statecode"] else cell(name, row.get(source))
+                    writer.writerow(["" if name == "statuscode" and row["statecode"] else cell(row.get(source))
                                      for name, source in columns.items()])
-        ppds.run("data", "load", "--entity", table, "--file", str(file))
+        return ppds.run("data", "load", "--entity", table, "--file", str(file))[0]
 
-    run(PARENT, {name: name for name in (f"{PARENT}id", names[0])}, "parents")
     # A row can't point at one that isn't there yet, so the lookup to the same table follows in a second load, an update.
     first = {name: name for name in (f"{ROW}id", *names, "statuscode")} | {UNDER: lookups[UNDER]}
-    run(ROW, first, "rows")
-    run(ROW, {f"{ROW}id": f"{ROW}id", ABOVE: lookups[ABOVE]}, "above")
+    (run(PARENT, {name: name for name in (f"{PARENT}id", names[0])}, "parents")
+     and run(ROW, first, "rows")
+     and run(ROW, {f"{ROW}id": f"{ROW}id", ABOVE: lookups[ABOVE]}, "above"))
 
-    expected = {key: {**row, "statecode": 0, "statuscode": 1 if row["statecode"] else row["statuscode"]}
-                for key, row in before.items() if key[0] in (PARENT, ROW)}
+    # An empty cell is not sent, so a new row gets the column's default. That is intended (#2649).
+    defaults = {f"{PREFIX}_pick": 100000002, f"{PREFIX}_yes": True}
+    expected = {key: row for key, row in before.items() if key[0] == PARENT}
+    for key, row in before.items():
+        if key[0] == ROW:
+            filled = {name: value for name, value in defaults.items() if row[name] is None}
+            expected[key] = {**row, **filled, "statecode": 0, "statuscode": 1 if row["statecode"] else row["statuscode"]}
     return expected, {*names, "statecode", "statuscode", *lookups.values()}
 
 
 # --- The test ---------------------------------------------------------------------------------------------------------
 
-def report(step: str, differences: list[str], ppds: Ppds) -> bool:
+def report(step: str, differences: list[Difference], ppds: Ppds) -> bool:
     print(f"{'FAILED' if differences or ppds.problems else 'ok    '}  {step}")
     for problem in ppds.problems:
         print("  " + problem.replace("\n", "\n    "))
-    for line in differences[:25]:
-        print("  " + line)
-    if len(differences) > 25:
-        print(f"  25 of {len(differences):,} differences shown")
+    groups: dict = {}
+    for one in differences:
+        groups.setdefault((one.where.split()[0], one.column or one.text), []).append(one)
+    for (table, what), found in groups.items():
+        print(f"  {table}: {what}: {len(found):,}" + (" (3 shown)" if len(found) > 3 else ""))
+        for one in found[:3]:
+            print(f"    {one.where.split(maxsplit=1)[1]}: {one.text}")
     good = not differences and not ppds.problems
     ppds.problems.clear()
     return good
@@ -589,28 +591,31 @@ def round_trip(dv: Dataverse, ppds: Ppds, folder: Path) -> bool:
 
     note("Exporting")
     schema, package, earlier = folder / "schema.xml", folder / "data.zip", folder / "earlier.zip"
-    exported = ppds.run("data", "schema", "--entities", ",".join((PARENT, TAG, ROW)), "--output", str(schema))
+    exported, said = ppds.run("data", "schema", "--entities", ",".join((PARENT, TAG, ROW)), "--output", str(schema))
+    if exported and FILE not in said:
+        ppds.problems.append(f"ppds data schema left the file column {FILE} out and did not say so")
     if exported:
-        add_file_column(schema)
-        exported = ppds.run("data", "export", "--schema", str(schema), "--output", str(package))
+        exported, _ = ppds.run("data", "export", "--schema", str(schema), "--output", str(package))
     results = [report("export", [], ppds)]
     if exported:
         note("Importing over changed rows")
         move_dates(package, earlier, MOVED_DAYS)
-        change_rows(dv, before)
-        unchanged = len(before) - len({line.split(": ")[0] for line in compare(before, read(dv))})
+        expected = change_rows(dv, before)
+        unchanged = len(before) - len({one.where for one in compare(before, read(dv))})
         if unchanged != 2 + 2 + 2:  # the parents, the tags and two of the links
             raise CannotRun(f"{unchanged} rows and links stayed as they were before the import, not 6")
         ppds.run("data", "import", "--data", str(earlier))
-        results.append(report("import over changed rows", compare(moved(before, MOVED_DAYS), read(dv)), ppds))
+        results.append(report("import over changed rows and gone ones", compare(moved(expected, MOVED_DAYS), read(dv)), ppds))
 
         note("Importing into empty tables")
         for table in TABLES:
             dv.empty(table)
         ppds.run("data", "import", "--data", str(package))
         results.append(report("import into empty tables", compare(before, read(dv)), ppds))
+        ppds.run("data", "import", "--data", str(package))
+        results.append(report("the same import again", compare(before, read(dv)), ppds))
     else:
-        print("not run: both imports, because there is no package")
+        print("not run: the imports, because there is no package")
 
     note("Loading CSV files")
     for table in TABLES:

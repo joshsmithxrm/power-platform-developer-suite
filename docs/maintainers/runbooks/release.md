@@ -125,8 +125,8 @@ dotnet build src/PPDS.Cli/PPDS.Cli.csproj -c Release -f net10.0 -v q
 python tests/live/data_round_trip.py --environment <url> --ppds src/PPDS.Cli/bin/Release/net10.0/ppds
 ```
 
-It makes its own tables and more than 5,000 rows, compares every column after an export, two imports and a load, and
-deletes everything it made. The start of the file says what it needs, and what it does not cover. It uses the sign-in
+In about 20 minutes it makes its own tables and more than 5,000 rows, compares every column after an export, three imports
+and a load, and deletes everything it made. The start of the file says what it needs, and what it does not cover. It uses the sign-in
 variables that `ppds` reads, so an agent whose cloud environment has them needs nothing from the maintainer. Exit code 0
 means that nothing differs. With 1, do not release: a value that comes back different is wrong data. Name the result in the
 request for the approval. If a run was interrupted, the same command with `--clean-up` deletes what it left.

@@ -17,15 +17,14 @@ KEY = (trip.ROW, trip.row_id(1))
     ("agtrt_yes", None, True),
     ("agtrt_text", "  spaces  ", "spaces"),
     ("agtrt_dec", Decimal("-12345678.0123456789"), Decimal("-12345678.012345679")),
-    ("agtrt_doc", "5 bytes, SHA-256 a", None),
 ])
 def test_a_changed_value_is_a_difference(name, old, new):
     assert len(trip.compare({KEY: {name: old}}, {KEY: {name: new}})) == 1
 
 
 def test_a_missing_row_an_extra_row_and_a_turned_link_are_differences():
-    assert trip.compare({KEY: {}}, {}) == [f"row {KEY[1]}: missing"]
-    assert trip.compare({}, {KEY: {}}) == [f"row {KEY[1]}: not there before"]
+    assert trip.compare({KEY: {}}, {}) == [(f"row {KEY[1]}", "", "missing")]
+    assert trip.compare({}, {KEY: {}}) == [(f"row {KEY[1]}", "", "not there before")]
     one, other = (trip.ROW_SELF, "1 to 2"), (trip.ROW_SELF, "2 to 1")
     assert len(trip.compare({one: {"link": True}}, {other: {"link": True}})) == 2
 
