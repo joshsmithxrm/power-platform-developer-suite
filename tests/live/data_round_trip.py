@@ -15,8 +15,9 @@ after a failure. Exit code: 0 nothing differs, 1 something differs, 2 the test c
 
 Sign-in: the variables ppds reads itself, PPDS_CLIENT_ID, PPDS_CLIENT_SECRET, PPDS_TENANT_ID and PPDS_ENVIRONMENT_URL.
 
-Not covered: the contents of file columns, which these commands leave out (step 1 checks that data schema says so); products, quotes, orders, cases and other tables with rules of their own; image columns (#2117); record owners;
-duplicate detection rules; packages from Microsoft's own tool; data copy.
+Not covered: products, quotes, orders, cases and other tables with rules of their own; the contents of file columns, which
+these commands leave out (step 1 checks that data schema says so); image columns; record owners; duplicate detection rules;
+packages from Microsoft's own tool; data copy.
 """
 from __future__ import annotations
 
