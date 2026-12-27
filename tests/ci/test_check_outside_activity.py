@@ -52,7 +52,7 @@ def github(monkeypatch):
 @pytest.fixture
 def wakes(monkeypatch):
     calls = []
-    monkeypatch.setattr(check, "wake_claude", lambda: calls.append("wake") or True)
+    monkeypatch.setattr(check, "wake_claude", lambda task: calls.append(task))
     return calls
 
 
@@ -133,7 +133,7 @@ def test_news_wakes_claude_and_keeps_outside_text_out_of_the_log(github, wakes, 
     now = check.format_time(datetime.now(timezone.utc))
     github[(f"{SUITE}/issues", "all")] = [item(created=now)]
     assert check.main(["--scheduled"]) == 0
-    assert wakes == ["wake"]
+    assert wakes == [check.NEWS_TASK]
     assert "SECRET" not in capsys.readouterr().out
 
 
@@ -146,19 +146,49 @@ def test_news_wakes_claude_and_keeps_outside_text_out_of_the_log(github, wakes, 
 def test_an_incomplete_check_never_looks_like_nothing_new(github, wakes, capsys, path, answer):
     github[path] = answer
     assert check.main(["--scheduled"]) == 1
-    assert wakes == ["wake"]
+    assert wakes == [check.NEWS_TASK]
     output = capsys.readouterr().out
-    assert "INCOMPLETE" in output and "\nCOMPLETE" not in output
+    assert output.splitlines()[-1] == check.FAILURE and "\nCOMPLETE" not in output
+    if "/runs" not in path:
+        assert check.main(["--since", "2026-12-25T00:00:00Z"]) == 1
+        assert "\nINCOMPLETE: " in capsys.readouterr().out
 
 
-def test_a_private_report_wakes_claude_and_leaves_no_trace_in_the_log(github, wakes, capsys):
-    assert check.main(["--scheduled"]) == 0
-    without = capsys.readouterr().out.splitlines()[1:]
+def add_private_report(github):
     now = check.format_time(datetime.now(timezone.utc))
     github[(f"{SUITE}/security-advisories", "triage")] = [{"created_at": now}]
+
+
+def scheduled_log(capsys, expected):
+    assert check.main(["--scheduled"]) == expected
+    return capsys.readouterr().out.splitlines()[1:]  # Without the "Since" line, which holds the time.
+
+
+def test_a_private_report_starts_its_own_task_and_leaves_no_trace_in_the_log(github, wakes, capsys):
+    without = scheduled_log(capsys, 0)
+    add_private_report(github)
+    assert scheduled_log(capsys, 0) == without
+    assert wakes == [check.PRIVATE_REPORT_TASK]
+
+
+def test_public_news_or_a_failed_check_does_not_hide_a_private_report(github, wakes):
+    add_private_report(github)
+    github[(f"{SUITE}/issues", "all")] = [item(created=check.format_time(datetime.now(timezone.utc)))]
     assert check.main(["--scheduled"]) == 0
-    assert wakes == ["wake"]
-    assert capsys.readouterr().out.splitlines()[1:] == without
+    github[f"{SUITE}/issues/comments"] = check.CheckError("no answer")
+    assert check.main(["--scheduled"]) == 1
+    assert wakes == [check.PRIVATE_REPORT_TASK, check.NEWS_TASK] * 2
+
+
+def test_a_failed_start_for_a_private_report_looks_like_any_other_failure(github, monkeypatch, capsys, tmp_path):
+    monkeypatch.setenv("GITHUB_OUTPUT", str(tmp_path / "output"))
+    monkeypatch.setattr(check, "wake_claude", lambda task: "HTTP 500")
+    add_private_report(github)
+    with_report = scheduled_log(capsys, 1)
+    github[(f"{SUITE}/security-advisories", "triage")] = []
+    github[f"{SUITE}/issues/comments"] = check.CheckError("no answer")
+    assert scheduled_log(capsys, 1) == with_report == [check.FAILURE]
+    assert (tmp_path / "output").read_text() == "reported=false\n" * 2
 
 
 def test_an_old_private_report_wakes_nobody(github, wakes):
@@ -167,12 +197,20 @@ def test_an_old_private_report_wakes_nobody(github, wakes):
     assert wakes == []
 
 
+def test_a_failed_start_for_a_private_report_is_handed_to_the_news_task(github, monkeypatch):
+    calls = []
+    monkeypatch.setattr(check, "wake_claude", lambda task: calls.append(task) or ("HTTP 500" if len(calls) == 1 else None))
+    add_private_report(github)
+    assert check.main(["--scheduled"]) == 1
+    assert calls == [check.PRIVATE_REPORT_TASK, check.NEWS_TASK]
+
+
 def test_a_token_that_cannot_see_private_reports_is_noticed(github, wakes, monkeypatch, capsys):
     github[(f"{SUITE}/security-advisories", "closed")] = []
     assert check.main(["--scheduled"]) == 1
     monkeypatch.delenv("PRIVATE_REPORTS_TOKEN")
     assert check.main(["--scheduled"]) == 1
-    assert wakes == ["wake", "wake"]
+    assert wakes == [check.NEWS_TASK] * 2
     assert "\nCOMPLETE" not in capsys.readouterr().out
 
 
@@ -231,16 +269,25 @@ def test_wakes_once_and_never_prints_the_token(monkeypatch, capsys, codes, expec
 
     monkeypatch.setattr(check.urllib.request, "urlopen", urlopen)
     monkeypatch.setattr(check.time, "sleep", lambda _: None)
-    monkeypatch.setenv("CLAUDE_WAKE_URL", "https://example.invalid/fire")
-    monkeypatch.setenv("CLAUDE_WAKE_TOKEN", "TOKEN")
-    assert check.wake_claude() is expected
+    monkeypatch.setenv("CLAUDE_PRIVATE_WAKE_URL", "https://example.invalid/fire")
+    monkeypatch.setenv("CLAUDE_PRIVATE_WAKE_TOKEN", "TOKEN")
+    problem = check.wake_claude(check.PRIVATE_REPORT_TASK)
+    assert (problem is None) is expected and "TOKEN" not in str(problem)
     assert len(seen) == calls
     assert seen[0].get_header("Authorization") == "Bearer TOKEN"
     assert "TOKEN" not in capsys.readouterr().out
 
 
-def test_pull_requests_never_get_the_tokens():
+def test_a_test_start_names_the_task_that_failed(monkeypatch, capsys):
+    monkeypatch.setattr(check, "wake_claude", lambda task: f"{task}: HTTP 401" if "PRIVATE" in task else None)
+    assert check.main(["--test-wake"]) == 1
+    assert capsys.readouterr().out == "CLAUDE_PRIVATE_WAKE: HTTP 401\n"
+
+
+def test_only_the_job_that_is_tied_to_main_gets_the_tokens():
     text = (REPO_ROOT / ".github" / "workflows" / check.WORKFLOW).read_text(encoding="utf-8")
-    steps = yaml.safe_load(text)["jobs"]["check"]["steps"]
-    holders = [step for step in steps if "secrets." in str(step)]
-    assert [step["if"] for step in holders] == ["github.event_name != 'pull_request'"]
+    jobs = yaml.safe_load(text)["jobs"]
+    assert [name for name, job in jobs.items() if "secrets." in str(job)] == ["check"]
+    assert jobs["check"]["environment"] == {"name": "outside-activity", "deployment": False}
+    assert "github.event_name != 'pull_request'" in jobs["check"]["if"]
+    assert "github.ref == 'refs/heads/main'" in jobs["check"]["if"]
