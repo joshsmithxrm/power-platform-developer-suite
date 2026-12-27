@@ -13,6 +13,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [2.2.0] - Unreleased
+
 ## [2.1.0] - 2026-12-26
 
 This release is about reliability. It fixes faults that were found by using PPDS 2.0 for daily work. It also has one new command, `data create`, and gives Plugin Traces in PPDS for VS Code a new design.

@@ -72,7 +72,7 @@ The attribute's name as written in the file.
 
 `string EntityName { get; }`
 
-The logical name of the table whose element holds the attribute.
+The logical name of the table whose element holds the attribute; empty for an attribute of the whole file.
 
 #### ErrorCode
 

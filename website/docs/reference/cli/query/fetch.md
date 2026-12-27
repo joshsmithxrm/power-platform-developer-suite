@@ -28,7 +28,7 @@ ppds query fetch [<fetchxml>] [options]
 | `--output` | `-o` | `string` |  | Save the CSV to this new file as UTF-8 instead of writing it to stdout. Needs --output-format Csv |
 | `--output-format` | `-f` | `OutputFormat` |  | Output format |
 | `--page` |  | `int?` |  | Page number (1-based) for paged results |
-| `--paging-cookie` |  | `string` |  | Paging cookie from previous query for continuation |
+| `--paging-cookie` |  | `string` |  | Paging cookie of the previous page; give it together with --page |
 | `--profile` | `-p` | `string` |  | Authentication profile name |
 | `--quiet` | `-q` | `bool` |  | Show only warnings and errors |
 | `--stdin` |  | `bool` |  | Read FetchXML from standard input |

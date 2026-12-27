@@ -33,8 +33,8 @@ ppds metadata entity add-statusreason [<entity>] [options]
 | `--publish` |  | `bool` |  | Publish the entity after the change |
 | `--quiet` | `-q` | `bool` |  | Show only warnings and errors |
 | `--solution` | `-s` | `string` |  | [Required when --value is omitted] Solution unique name; publisher prefix × 10,000 is used to derive the option value |
-| `--state` |  | `string` |  | State the reason belongs to: Active or Inactive (use this OR --state-code, not both) |
-| `--state-code` |  | `int?` |  | State code directly: 0 (Active) or 1 (Inactive) (use this OR --state, not both) |
+| `--state` |  | `string` |  | Name of the state the reason belongs to, as the table calls it: Active or Inactive on most tables (use this OR --state-code, not both) |
+| `--state-code` |  | `int?` |  | State code directly: 0 or 1, usually Active and Inactive (use this OR --state, not both) |
 | `--value` |  | `int?` |  | Explicit option value (mutually exclusive with --solution for derivation) |
 | `--verbose` | `-v` | `bool` |  | Show detailed output including debug messages |
 

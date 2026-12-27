@@ -26,7 +26,7 @@ ppds custom-apis update <unique-name-or-id> [options]
 | `--description` |  | `string` |  | New description |
 | `--display-name` |  | `string` |  | New display name |
 | `--environment` | `-e` | `string` |  | Override the environment URL. Takes precedence over profile's bound environment. |
-| `--is-function` |  | `bool?` |  | Mark as function (returns a value) |
+| `--is-function` |  | `bool?` |  | Accepted only with the value the Custom API already has: Dataverse sets this at registration. To change it, unregister and register again |
 | `--is-private` |  | `bool?` |  | Mark as private |
 | `--output-format` | `-f` | `OutputFormat` |  | Output format |
 | `--profile` | `-p` | `string` |  | Authentication profile name |

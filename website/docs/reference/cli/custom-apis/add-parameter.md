@@ -27,7 +27,7 @@ ppds custom-apis add-parameter <api-name> <param-name> [options]
 | `--description` |  | `string` |  | Description (defaults to the display name) |
 | `--direction` |  | `string` |  | [Required] Direction: input or output |
 | `--display-name` |  | `string` |  | Display name (defaults to param-name) |
-| `--entity` |  | `string` |  | Logical entity name (required for Entity, EntityCollection, EntityReference types) |
+| `--entity` |  | `string` |  | Logical entity name (required for EntityReference; without it, Entity and EntityCollection are open types) |
 | `--environment` | `-e` | `string` |  | Override the environment URL. Takes precedence over profile's bound environment. |
 | `--optional` |  | `bool` |  | Mark the parameter as optional (input parameters only) |
 | `--output-format` | `-f` | `OutputFormat` |  | Output format |
