@@ -12,6 +12,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 - The documentation of `CustomApiParameterAttribute.LogicalEntityName` says that an `Entity` or `EntityCollection` parameter may leave it out (an open type). It said that these types need it. The code has not changed.
+- The documentation of `PluginStepAttribute.FilteringAttributes` says that it applies to `Create`, `CreateMultiple`, `Update`, `UpdateMultiple` and `OnExternalUpdated`. It named only `Update`. The code has not changed. (#2687)
 
 ## [3.1.2] - 2026-12-24
 

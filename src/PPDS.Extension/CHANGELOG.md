@@ -8,6 +8,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [2.2.0] - Unreleased
 
+## [2.1.2] - Unreleased
+
+### Fixed
+
+- Plugin Registration: the step form accepts filtering columns for `Create`, `CreateMultiple` and `OnExternalUpdated` steps too. The field was locked for them, even if the step had a filter. (#2687)
+
 ## [2.1.0] - 2026-12-26
 
 Plugin Traces has a new design, the first of the screens that get one (#2577). The rest of this release makes the other screens more reliable.

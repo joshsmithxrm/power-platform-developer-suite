@@ -54,9 +54,13 @@ describe('registering a step', () => {
     });
 
     it('leaves out filtering columns and job deletion where they do not apply', () => {
-        const step = stepRegistration({ ...blank, message: 'Create', filteringAttributes: 'name', asyncAutoDelete: true });
+        const step = stepRegistration({ ...blank, message: 'Delete', filteringAttributes: 'name', asyncAutoDelete: true });
         expect(step).not.toHaveProperty('filteringAttributes');
         expect(step).not.toHaveProperty('asyncAutoDelete');
+    });
+
+    it.each(['Create', 'CreateMultiple', 'Update', 'UpdateMultiple', 'OnExternalUpdated', ' create '])('sends filtering columns for %j', message => {
+        expect(stepRegistration({ ...blank, message, filteringAttributes: 'name' })).toMatchObject({ filteringAttributes: 'name' });
     });
 
     it.each(['Queue', 'Topic', 'EventHub'])('a step on a %s runs only asynchronously, after the operation', contract => {

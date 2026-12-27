@@ -304,14 +304,14 @@ public sealed class PluginDiffReconciliationTests
     }
 
     [Fact]
-    public async Task RealCommand_Version1NonUpdateStep_StoredFilteringAttributesIsDriftAndGuidanceOffersOnlyAcceptedOptions()
+    public async Task RealCommand_Version1StepOnAMessageWithoutFilter_StoredFilteringAttributesIsDriftAndGuidanceOffersOnlyAcceptedOptions()
     {
         var f = Fixture();
-        f.Env.Message = "Create";
+        f.Env.Message = "Delete";
         f.Env.FilteringAttributes = "name";
         f.Service.Setup(s => s.ListImagesForStepAsync(f.Env.Id, It.IsAny<CancellationToken>())).ReturnsAsync([]);
 
-        var input = FileJson("1.0", AssemblyJson(message: "Create", images: false));
+        var input = FileJson("1.0", AssemblyJson(message: "Delete", images: false));
         var (exit, output, _) = await Invoke(f.Service.Object, input, json: true);
         Assert.Equal(1, exit);
         using (var document = JsonDocument.Parse(output))
@@ -331,14 +331,37 @@ public sealed class PluginDiffReconciliationTests
         Assert.DoesNotContain("set filteringAttributes in the file", error);
 
         // The option it does not offer is the one the validator rejects for this message.
-        var setToMatch = FileJson("1.0", AssemblyJson(message: "Create", step: ",\"filteringAttributes\":\"name\"", images: false));
+        var setToMatch = FileJson("1.0", AssemblyJson(message: "Delete", step: ",\"filteringAttributes\":\"name\"", images: false));
         Assert.Equal(3, (await Invoke(f.Service.Object, setToMatch, json: true)).Exit);
         // The option it offers is accepted: the reset is managed (still drift until deploy clears it), no guidance.
-        var reset = FileJson("1.0", AssemblyJson(message: "Create", step: ",\"resetFields\":[\"filteringAttributes\"]", images: false));
+        var reset = FileJson("1.0", AssemblyJson(message: "Delete", step: ",\"resetFields\":[\"filteringAttributes\"]", images: false));
         (exit, output, _) = await Invoke(f.Service.Object, reset, json: true);
         Assert.Equal(1, exit);
         using var resetDocument = JsonDocument.Parse(output);
         Assert.Empty(resetDocument.RootElement.GetProperty("data")[0].GetProperty("warnings").EnumerateArray());
+    }
+
+    [Theory]
+    [InlineData("Create")]
+    [InlineData("CreateMultiple")]
+    [InlineData("OnExternalUpdated")]
+    public async Task RealCommand_Version1CreateStep_StoredFilterCanBeSetInTheFile(string message)
+    {
+        var f = Fixture();
+        f.Env.Message = message;
+        f.Env.FilteringAttributes = "name";
+        f.Service.Setup(s => s.ListImagesForStepAsync(f.Env.Id, It.IsAny<CancellationToken>())).ReturnsAsync([]);
+
+        // Omitted in the file: still drift, and the guidance offers to set it.
+        var omitted = FileJson("1.0", AssemblyJson(message: message, images: false));
+        var (exit, _, error) = await Invoke(f.Service.Object, omitted, json: false);
+        Assert.Equal(1, exit);
+        Assert.Contains(PluginLegacyPreservationService.FilterableStepOption, error);
+        Assert.DoesNotContain(PluginLegacyPreservationService.OtherStepOption, error);
+
+        // What it offers is accepted, and matches.
+        var set = FileJson("1.0", AssemblyJson(message: message, step: ",\"filteringAttributes\":\"name\"", images: false));
+        Assert.Equal(0, (await Invoke(f.Service.Object, set, json: true)).Exit);
     }
 
     [Theory]

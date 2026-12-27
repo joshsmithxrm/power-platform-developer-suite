@@ -15,6 +15,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [2.2.0] - Unreleased
 
+## [2.1.2] - Unreleased
+
+### PPDS.Cli
+
+#### Fixed
+
+- `plugins diff`, `plugins deploy`, `plugins register step` and `plugins update step` accept filtering attributes on steps for `Create`, `CreateMultiple` and `OnExternalUpdated` again, not only `Update` and `UpdateMultiple`. Since 2.0.0 they refused the whole registration file with "filteringAttributes requires Update or UpdateMultiple". Dataverse applies such a filter: the step runs only if the new record is sent with at least one of the columns. If you removed the filter from your file to get past the error, put it back and deploy again, because steps created meanwhile have none. On other messages, such as `Delete`, PPDS still refuses a filter, because Dataverse ignores it there. (#2687)
+
 ## [2.1.1] - Unreleased
 
 ### PPDS.Cli
