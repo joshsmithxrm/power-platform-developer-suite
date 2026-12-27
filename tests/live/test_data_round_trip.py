@@ -1,6 +1,10 @@
 """What data_round_trip.py decides without Dataverse: it must see a difference, and must not invent one."""
 from __future__ import annotations
 
+import http.client
+import io
+import urllib.error
+import urllib.request
 import zipfile
 from decimal import Decimal
 
@@ -64,6 +68,75 @@ def test_it_refuses_an_environment_that_the_sign_in_is_not_for(monkeypatch, caps
     monkeypatch.setattr("sys.argv", ["trip", "--environment", "https://two.crm.dynamics.com"])
     assert trip.main() == 2
     assert "another environment" in capsys.readouterr().err
+
+
+def http_error(code: int) -> urllib.error.HTTPError:
+    return urllib.error.HTTPError("https://one.crm.dynamics.com", code, "x", http.client.HTTPMessage(), io.BytesIO(b"x"))
+
+
+def signed_in(monkeypatch, *answers) -> tuple[trip.Dataverse, list]:
+    """Dataverse that gives these answers, one after another."""
+    left = list(answers)
+
+    def answer(request, *_, **__):
+        found = left.pop(0)
+        if isinstance(found, Exception):
+            raise found
+        return io.BytesIO(found)
+
+    monkeypatch.setattr(trip, "PAUSE", 0)
+    monkeypatch.setattr(urllib.request, "urlopen", answer)
+    dv = trip.Dataverse("https://one.crm.dynamics.com")
+    dv._token, dv._until = "x", float("inf")
+    return dv, left
+
+
+LOST = [http.client.IncompleteRead(b""), urllib.error.URLError("x"), http_error(503)]
+
+
+@pytest.mark.parametrize("error", LOST)
+@pytest.mark.parametrize("method", ["GET", "DELETE"])
+def test_a_read_and_a_delete_are_sent_again(monkeypatch, method, error):
+    dv, left = signed_in(monkeypatch, error, b"done")
+    assert dv.send(method, "x") == b"done" and not left
+
+
+@pytest.mark.parametrize("error", LOST)
+def test_a_write_that_may_have_run_is_not_sent_again(monkeypatch, error):
+    dv, left = signed_in(monkeypatch, error, b"done")
+    with pytest.raises(trip.CannotRun):
+        dv.send("POST", "x")
+    assert left == [b"done"]
+
+
+@pytest.mark.parametrize("error", LOST)
+def test_the_sign_in_is_tried_again_and_a_refusal_is_not(monkeypatch, error):
+    for name in ("PPDS_CLIENT_ID", "PPDS_CLIENT_SECRET", "PPDS_TENANT_ID"):
+        monkeypatch.setenv(name, "x")
+    dv, left = signed_in(monkeypatch, error, b'{"access_token": "new", "expires_in": 3600}', http_error(401), b"unused")
+    dv._until = 0
+    assert dv.token() == "new"
+    dv._until = 0
+    with pytest.raises(trip.CannotRun, match="401"):
+        dv.token()
+    assert left == [b"unused"]
+
+
+@pytest.mark.parametrize("where", ["claim", "round_trip", "clean_up"])
+def test_an_unexpected_error_never_looks_like_changed_data(monkeypatch, where):
+    for name in ("PPDS_CLIENT_ID", "PPDS_CLIENT_SECRET", "PPDS_TENANT_ID"):
+        monkeypatch.setenv(name, "x")
+    monkeypatch.setenv("PPDS_ENVIRONMENT_URL", "https://one.crm.dynamics.com")
+    monkeypatch.setattr("sys.argv", ["trip", "--environment", "https://one.crm.dynamics.com"])
+    monkeypatch.setattr(trip.signal, "signal", lambda *_: None)
+    monkeypatch.setattr(trip.Dataverse, "get", lambda *_, **__: {"Detail": {"OrganizationType": "Developer"}})
+    monkeypatch.setattr(trip.Ppds, "version", lambda _: "x")
+    cleaned = []
+    for name, result in (("claim", None), ("round_trip", False), ("clean_up", None)):
+        monkeypatch.setattr(trip, name, lambda *_, name=name, result=result: cleaned.append(name) or (
+            {}["unexpected"] if name == where else result))
+    assert trip.main() == 2
+    assert ("clean_up" in cleaned) == (where != "claim")
 
 
 def test_clean_up_deletes_only_what_this_test_makes():

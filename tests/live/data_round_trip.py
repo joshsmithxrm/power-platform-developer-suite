@@ -17,12 +17,14 @@ Sign-in: the variables ppds reads itself, PPDS_CLIENT_ID, PPDS_CLIENT_SECRET, PP
 
 Not covered: products, quotes, orders, cases and other tables with rules of their own; the contents of file columns, which
 these commands leave out (step 1 checks that data schema says so); image columns; record owners; duplicate detection rules;
-packages from Microsoft's own tool; data copy.
+activity tables; packages from Microsoft's own tool; CSV files with a byte order mark; mapping files, so also names in
+another case; data copy.
 """
 from __future__ import annotations
 
 import argparse
 import csv
+import http.client
 import json
 import os
 import re
@@ -31,6 +33,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import traceback
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -50,6 +53,8 @@ ROW_TAG, ROW_SELF = f"{PREFIX}_agenttestrowtag", f"{PREFIX}_agenttestrowself"
 ABOVE, UNDER, POLY = f"{PREFIX}_above", f"{PREFIX}_parent", f"{PREFIX}_poly"
 FILE = f"{PREFIX}_doc"
 MOVES = f"{PREFIX}_moves"  # the one date that moves with the package in step 3
+TRIES, PAUSE = 5, 10  # seconds between them
+NO_ANSWER = (OSError, http.client.HTTPException)  # HTTP errors are among the first, cut-off answers among the second
 DEVELOPMENT_TYPES = {"Developer", "CustomerTest", "CustomerFreeTest", "EmailTrial", "Trial"}
 MANY = 5100  # more than one page of 5,000
 MOVED_DAYS = 7
@@ -89,17 +94,27 @@ class Dataverse:
                 "grant_type": "client_credentials", "scope": self.url + "/.default",
                 "client_id": os.environ["PPDS_CLIENT_ID"], "client_secret": os.environ["PPDS_CLIENT_SECRET"]})
             tenant = urllib.parse.quote(os.environ["PPDS_TENANT_ID"], safe="")
-            try:
-                with urllib.request.urlopen(f"https://login.microsoftonline.com/{tenant}/oauth2/v2.0/token",
-                                            form.encode(), timeout=60) as answer:
-                    signed_in = json.load(answer)
-            except urllib.error.HTTPError as error:
-                raise CannotRun(f"sign-in failed: HTTP {error.code}") from None
+            request = urllib.request.Request(f"https://login.microsoftonline.com/{tenant}/oauth2/v2.0/token", form.encode())
+            for attempt in range(TRIES):
+                try:
+                    with urllib.request.urlopen(request, timeout=60) as answer:
+                        signed_in = json.load(answer)
+                    break
+                except NO_ANSWER as error:
+                    code = getattr(error, "code", 503)  # an HTTP error has one, a lost connection has none
+                    if attempt == TRIES - 1 or (code < 500 and code != 429):
+                        raise CannotRun(f"sign-in failed: {error}") from None
+                    time.sleep(PAUSE)
             self._token, self._until = signed_in["access_token"], time.monotonic() + signed_in["expires_in"] / 2
         return self._token
 
-    def send(self, method: str, path: str, body=None, headers: dict | None = None, missing_ok=False) -> bytes | None:
-        """Sends one request. Repeats a write only when Dataverse says that it did not run (throttled or locked)."""
+    def send(self, method: str, path: str, body=None, headers: dict | None = None, missing_ok=False,
+             repeatable: bool | None = None) -> bytes | None:
+        """Sends one request. Repeats it when Dataverse says that it did not run (throttled or locked).
+
+        After a server error or a lost answer it may have run, so then only a read or a delete is sent again.
+        """
+        repeatable = method in ("GET", "DELETE") if repeatable is None else repeatable
         address = (path if path.startswith("https://") else self.api + path).replace(" ", "%20")
         if not address.startswith(self.url + "/"):
             raise CannotRun("Dataverse named an address outside the environment")
@@ -113,18 +128,23 @@ class Dataverse:
                                             timeout=600) as answer:
                     return answer.read()
             except urllib.error.HTTPError as error:
-                text = error.read().decode(errors="replace")
+                try:
+                    text = error.read().decode(errors="replace")
+                except NO_ANSWER:
+                    text = "(the answer was cut off)"
                 if missing_ok and error.code == 404:
                     return None
                 # 0x80071151 and 0x8004f06x: another change of tables or solutions is running.
                 if attempt < 11 and (error.code == 429 or re.search(r"0x80071151|0x8004f06\d|0x80090412", text, re.I)):
                     time.sleep(min(int(error.headers.get("Retry-After") or 15), 300))
                     continue
-                raise CannotRun(f"{method} {path[:200]}: HTTP {error.code} {text[:1000]}") from None
-            except OSError as error:  # no answer: only a read or a delete can safely be sent again
-                if attempt >= 4 or method not in ("GET", "DELETE"):
-                    raise CannotRun(f"{method} {path[:200]}: {error}") from None
-                time.sleep(10)
+                if not repeatable or error.code < 500 or attempt >= TRIES - 1:
+                    raise CannotRun(f"{method} {path[:200]}: HTTP {error.code} {text[:1000]}") from None
+                time.sleep(PAUSE)
+            except NO_ANSWER as error:
+                if not repeatable or attempt >= TRIES - 1:
+                    raise CannotRun(f"{method} {path[:200]}: {error!r}") from None
+                time.sleep(PAUSE)
         raise AssertionError("unreachable")
 
     def get(self, path: str, **options):
@@ -160,7 +180,8 @@ class Dataverse:
                 "--part\r\nContent-Type: application/http\r\nContent-Transfer-Encoding: binary\r\n\r\n"
                 f"DELETE /api/data/v9.2/{entity_set}({key}) HTTP/1.1\r\n\r\n\r\n" for key in some)
             self.send("POST", "$batch", (parts + "--part--\r\n").encode(),
-                      {"Content-Type": 'multipart/mixed; boundary="part"', "Prefer": "odata.continue-on-error"})
+                      {"Content-Type": 'multipart/mixed; boundary="part"', "Prefer": "odata.continue-on-error"},
+                      repeatable=True)
 
         with ThreadPoolExecutor(4) as pool:
             list(pool.map(send, [ids[i:i + 50] for i in range(0, len(ids), 50)]))
@@ -366,7 +387,7 @@ def connect(dv: Dataverse, relationship: str, one: int, other: int) -> None:
 
 def disconnect(dv: Dataverse, relationship: str, one: int, other: int) -> None:
     path, _ = link_path(dv, relationship, one, other)
-    dv.send("DELETE", f"{path}({row_id(other)})/$ref")
+    dv.send("DELETE", f"{path}({row_id(other)})/$ref", missing_ok=True)
 
 
 GONE = [row_id(1000 + n) for n in range(2, MANY, 4)]  # rows that the import over changed rows has to create again
@@ -580,6 +601,10 @@ def note(text: str) -> None:
     print(text, file=sys.stderr, flush=True)
 
 
+def explain(what: str, error: Exception) -> None:
+    note(f"{what}: {error}" if isinstance(error, CannotRun) else f"{what}:\n{''.join(traceback.format_exception(error))}")
+
+
 def round_trip(dv: Dataverse, ppds: Ppds, folder: Path) -> bool:
     note("Making tables")
     make_tables(dv)
@@ -655,19 +680,19 @@ def main() -> int:
         with tempfile.TemporaryDirectory(prefix="ppds-round-trip-") as name:
             ppds = Ppds(options.ppds, dv.url, Path(name))
             print(f"ppds {ppds.version()}", flush=True)
-            claim(dv)
             signal.signal(signal.SIGTERM, lambda *_: sys.exit(2))  # so that the tables are deleted then too
+            claim(dv)
             try:
                 same = round_trip(dv, ppds, Path(name))
-            except CannotRun as error:  # said now, because the clean-up can fail too
-                note(f"Could not go on: {error}")
+            except Exception as error:  # said now, because the clean-up can fail too
+                explain("Could not go on", error)
                 return 2
             finally:
                 note("Deleting the tables")
                 clean_up(dv)
         return 0 if same else 1
-    except (CannotRun, subprocess.TimeoutExpired) as error:
-        note(f"Could not run: {error}")
+    except Exception as error:  # never exit code 1, which says that ppds changed data
+        explain("Could not run", error)
         return 2
 
 
