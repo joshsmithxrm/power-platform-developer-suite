@@ -118,7 +118,8 @@ empty field element would not do: Microsoft's tool cannot read one for a yes/no 
 not marked, because there a missing value can also mean that the user may not see it. On import, a marked column is sent
 as empty only in a record that is created, and never clears one that exists. In Upsert mode the import asks which of
 these records exist, and sends the others with Create: if one exists after all, Dataverse refuses it, where an upsert
-would clear it. A record without the attribute only lacks a value, and the import warns (`DEFAULT_ON_CREATE`)
+would clear it. That also happens to a record that the user of the import can't see. Before, it was sent as an upsert;
+now it is an error, and without `ContinueOnError` the import stops there. A record without the attribute only lacks a value, and the import warns (`DEFAULT_ON_CREATE`)
 ([#2649](https://github.com/joshsmithxrm/power-platform-developer-suite/issues/2649)).
 
 The schema inside the archive comes from `CmtSchemaWriter`, the same code that writes a schema file, so a

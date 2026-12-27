@@ -937,10 +937,21 @@ namespace PPDS.Migration.Import
                         {
                             var groups = context.Lookups!.OrderedGroups(entityName, records);
                             // New records with empty columns are sent as creates, after the others of their level.
-                            var newRecords = effectiveMode == ImportMode.Upsert
-                                ? await EmptyOnCreate.FindNewAsync(entityName, records, entityFieldMetadata, context,
-                                    _connectionPool, _logger, ct).ConfigureAwait(false)
-                                : new HashSet<Entity>();
+                            IReadOnlySet<Entity> newRecords = new HashSet<Entity>();
+                            if (effectiveMode == ImportMode.Upsert)
+                            {
+                                try
+                                {
+                                    newRecords = await EmptyOnCreate.FindNewAsync(entityName, records, entityFieldMetadata, context,
+                                        _connectionPool, _logger, ct).ConfigureAwait(false);
+                                }
+                                catch (OperationCanceledException)
+                                {
+                                    // Nothing was sent: the table is reported with those that were never started.
+                                    reached.TryRemove(entityName, out _);
+                                    throw;
+                                }
+                            }
                             if (newRecords.Count > 0)
                             {
                                 groups = (groups ?? [records])
