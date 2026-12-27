@@ -1,8 +1,12 @@
 """Behavior tests for the check that wakes Claude when someone outside the project writes."""
 from __future__ import annotations
 
+import base64
 import http.client
 import io
+import json
+import os
+import shutil
 import subprocess
 import sys
 import urllib.error
@@ -35,8 +39,6 @@ def github(monkeypatch):
                f"{SUITE}/commits": [{"commit": {"committer": {"date": IN_WINDOW}}}],
                f"{SUITE}/actions/workflows/{check.WORKFLOW}/runs": {"workflow_runs": []}}
 
-    answers[(f"{SUITE}/security-advisories", "closed")] = [{"created_at": BEFORE}]
-
     def get(endpoint, token=None):
         path, _, query = endpoint.partition("?")
         state = query.partition("state=")[2].partition("&")[0]
@@ -46,8 +48,16 @@ def github(monkeypatch):
         return answer
 
     monkeypatch.setattr(check, "_get", get)
-    monkeypatch.setenv("PRIVATE_REPORTS_TOKEN", "PRIVATE-TOKEN")
+    monkeypatch.setattr(check, "private_reports_token", lambda repository: "PRIVATE-TOKEN")
     return answers
+
+
+@pytest.fixture
+def github_with_real_app(monkeypatch):
+    """GitHub without anything new, but with the real way to get a token for private reports."""
+    monkeypatch.setattr(check, "last_good_start", lambda now: SINCE)
+    monkeypatch.setattr(check, "check_public", lambda since, now: ([], False))
+    monkeypatch.setattr(check, "_get", lambda endpoint, token=None: [])
 
 
 @pytest.fixture
@@ -206,13 +216,101 @@ def test_a_failed_start_for_a_private_report_is_handed_to_the_news_task(github, 
     assert calls == [check.PRIVATE_REPORT_TASK, check.NEWS_TASK]
 
 
-def test_a_token_that_cannot_see_private_reports_is_noticed(github, wakes, monkeypatch, capsys):
-    github[(f"{SUITE}/security-advisories", "closed")] = []
+def app_answers(repository=check.SUITE, permission="read"):
+    return [{"id": 5}, {"token": "PRIVATE-TOKEN", "permissions": {"repository_advisories": permission},
+                        "repositories": [{"full_name": repository}]}]
+
+
+@pytest.fixture
+def app(monkeypatch):
+    """GitHub's answers to the App, in order, and what the App asked."""
+    asked, answers = [], app_answers()
+
+    def urlopen(request, timeout):
+        answer = answers[len(asked)]
+        asked.append(request)
+        if isinstance(answer, int):
+            raise urllib.error.HTTPError(request.full_url, answer, "no", {}, io.BytesIO(b"SECRET"))
+        return io.BytesIO(json.dumps(answer).encode())
+
+    monkeypatch.setattr(check.urllib.request, "urlopen", urlopen)
+    monkeypatch.setattr(check.time, "sleep", lambda _: None)
+    monkeypatch.setattr(check, "_app_proof", lambda client_id, key, now: f"{client_id}+{key.strip()}")
+    monkeypatch.setenv("PRIVATE_REPORTS_CLIENT_ID", "ID")
+    monkeypatch.setenv("PRIVATE_REPORTS_KEY", "KEY\n")
+    return asked, answers
+
+
+def test_the_app_asks_for_one_permission_in_one_repository(app):
+    asked, _ = app
+    assert check.private_reports_token(check.SUITE) == "PRIVATE-TOKEN"
+    assert [request.full_url for request in asked] == [
+        f"https://api.github.com/{SUITE}/installation", "https://api.github.com/app/installations/5/access_tokens"]
+    assert {request.get_header("Authorization") for request in asked} == {"Bearer ID+KEY"}
+    assert json.loads(asked[1].data) == {"repositories": ["power-platform-developer-suite"],
+                                         "permissions": {"repository_advisories": "read"}}
+
+
+@pytest.mark.parametrize("answers", [
+    [401], [404], [{"id": 5}, 422], [500, 502, 503],
+    app_answers(permission=None), app_answers(repository="joshsmithxrm/ppds-demo"),
+    [{"id": 5}, {"token": "PRIVATE-TOKEN", "permissions": {"metadata": "read"}, "repositories": []}],
+])
+def test_an_app_without_the_permission_never_reads_as_no_reports(app, github_with_real_app, wakes, capsys, answers):
+    asked, given = app
+    given[:] = answers
     assert check.main(["--scheduled"]) == 1
-    monkeypatch.delenv("PRIVATE_REPORTS_TOKEN")
+    assert len(asked) == len(answers)
+    assert wakes == [check.NEWS_TASK]
+    lines = capsys.readouterr().out.splitlines()
+    assert lines[1:] == [check.FAILURE]
+
+
+@pytest.mark.parametrize("name", ["PRIVATE_REPORTS_CLIENT_ID", "PRIVATE_REPORTS_KEY"])
+def test_a_missing_key_is_a_failed_check(app, github_with_real_app, wakes, monkeypatch, name):
+    monkeypatch.delenv(name)
     assert check.main(["--scheduled"]) == 1
-    assert wakes == [check.NEWS_TASK] * 2
-    assert "\nCOMPLETE" not in capsys.readouterr().out
+    assert app[0] == [] and wakes == [check.NEWS_TASK]
+
+
+def test_trouble_at_github_is_retried(app):
+    app[1][:] = [502, *app_answers()]
+    assert check.private_reports_token(check.SUITE) == "PRIVATE-TOKEN"
+
+
+@pytest.mark.skipif(os.name == "nt" or not shutil.which("openssl"), reason="needs openssl and /dev/stdin")
+def test_the_proof_is_signed_with_the_key(tmp_path):
+    key, public = tmp_path / "key.pem", tmp_path / "public.pem"
+    subprocess.run(["openssl", "genrsa", "-out", key, "2048"], check=True, capture_output=True)
+    subprocess.run(["openssl", "rsa", "-in", key, "-pubout", "-out", public], check=True, capture_output=True)
+
+    def decode(part):
+        return base64.urlsafe_b64decode(part + "=" * (-len(part) % 4))
+
+    header, claims, signature = (proof := check._app_proof("ID", key.read_text(), 1000)).split(".")
+    assert json.loads(decode(header)) == {"alg": "RS256", "typ": "JWT"}
+    assert json.loads(decode(claims)) == {"iat": 940, "exp": 1300, "iss": "ID"}
+    (tmp_path / "signature").write_bytes(decode(signature))
+    (tmp_path / "text").write_text(proof.rpartition(".")[0])
+    subprocess.run(["openssl", "dgst", "-sha256", "-verify", public, "-signature", tmp_path / "signature",
+                    tmp_path / "text"], check=True, capture_output=True)
+    with pytest.raises(check.CheckError, match="not a usable private key"):
+        check._app_proof("ID", "SECRET", 1000)
+
+
+@pytest.mark.parametrize("drafts,code,text", [
+    ([{}], 0, "Draft advisories that the App sees there: 1\n"), ([], 1, "The App sees no draft advisory there.\n")])
+def test_the_app_can_be_tried_on_a_test_repository(github, wakes, capsys, drafts, code, text):
+    github[("repos/joshsmithxrm/throwaway/security-advisories", "draft")] = drafts
+    assert check.main(["--test-private", "joshsmithxrm/throwaway"]) == code
+    assert capsys.readouterr().out == text
+    assert wakes == []
+
+
+def test_the_trial_refuses_the_real_repositories(github, capsys):
+    github[(f"{SUITE}/security-advisories", "draft")] = [{}]
+    assert check.main(["--test-private", check.SUITE.upper()]) == 1
+    assert "sees" not in capsys.readouterr().out
 
 
 def test_the_private_token_reaches_only_its_own_requests(monkeypatch):

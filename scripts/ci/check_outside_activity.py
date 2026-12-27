@@ -9,15 +9,19 @@ public, and such text could hold workflow commands. A private report starts a ta
 nothing else can hide it, and the log of a scheduled run must not give it away: every failure prints
 the same line, whatever its cause. A list that does not end in COMPLETE is
 incomplete, and the exit code is then 1, so a broken check never reads as "nothing new".
+
+--test-wake and --test-private show that the tokens and the key work. Run them after each change to one.
 """
 from __future__ import annotations
 
 import argparse
+import base64
 import http.client
 import json
 import os
 import subprocess
 import sys
+import tempfile
 import time
 import urllib.error
 import urllib.request
@@ -38,7 +42,7 @@ QUIET_NOTICES = (timedelta(days=45), timedelta(days=52))
 RETRY_DELAYS = (5, 20)
 # The scheduled tasks: each has an address and a token in the environment, under these prefixes.
 NEWS_TASK, PRIVATE_REPORT_TASK = "CLAUDE_WAKE", "CLAUDE_PRIVATE_WAKE"
-FAILURE = ("NOT COMPLETE: GitHub or Claude did not answer, or a token is missing, has expired or lacks its "
+FAILURE = ("NOT COMPLETE: GitHub or Claude did not answer, or a token or key is missing, has expired or lacks its "
            "permission. Run this check with --since to look closer.")
 
 
@@ -158,18 +162,77 @@ def check_repository(repository: str, since: datetime, now: datetime) -> list[st
     return news
 
 
+def _app_proof(client_id: str, key: str, now: int) -> str:
+    """The signed proof (a JWT) that a request comes from the GitHub App."""
+    def encode(data: bytes) -> str:
+        return base64.urlsafe_b64encode(data).rstrip(b"=").decode()
+
+    # GitHub allows ten minutes at most, and advises starting a minute early because clocks differ.
+    claims = {"iat": now - 60, "exp": now + 300, "iss": client_id}
+    text = ".".join(encode(json.dumps(part).encode()) for part in ({"alg": "RS256", "typ": "JWT"}, claims))
+    with tempfile.TemporaryDirectory() as folder:
+        path = os.path.join(folder, "text")
+        with open(path, "w", encoding="ascii") as file:
+            file.write(text)
+        # The key goes in through standard input, so that it is never written to disk.
+        try:
+            result = subprocess.run(["openssl", "dgst", "-sha256", "-sign", "/dev/stdin", path],
+                                    input=key.encode(), capture_output=True)
+        except OSError:
+            raise CheckError("openssl can't be started") from None
+    if result.returncode != 0:
+        raise CheckError("PRIVATE_REPORTS_KEY is not a usable private key")
+    return f"{text}.{encode(result.stdout)}"
+
+
+def _ask_as_app(endpoint: str, proof: str, body: dict | None = None) -> dict:
+    # gh can't send this kind of proof.
+    request = urllib.request.Request(
+        f"https://api.github.com/{endpoint}", data=json.dumps(body).encode() if body else None,
+        headers={"Authorization": f"Bearer {proof}", "Accept": "application/vnd.github+json",
+                 "Content-Type": "application/json"})
+    for delay in (*RETRY_DELAYS, None):
+        try:
+            with urllib.request.urlopen(request, timeout=60) as response:
+                return json.load(response)
+        except (OSError, http.client.HTTPException, ValueError) as error:
+            # A refusal (an HTTPError) stays a refusal; only GitHub's own trouble may pass.
+            refused = isinstance(error, urllib.error.HTTPError) and error.code < 500 and error.code != 429
+            if refused or delay is None:
+                raise CheckError(f"no answer for the App ({type(error).__name__})") from None
+        time.sleep(delay)
+    raise CheckError("no answer for the App")
+
+
+def private_reports_token(repository: str) -> str:
+    """A token that surely may read the repository's private reports. It lasts an hour."""
+    client_id, key = (os.environ.get(f"PRIVATE_REPORTS_{name}", "").strip() for name in ("CLIENT_ID", "KEY"))
+    if not client_id or not key:
+        raise CheckError("PRIVATE_REPORTS_CLIENT_ID or PRIVATE_REPORTS_KEY is not set")
+    proof = _app_proof(client_id, key + "\n", int(time.time()))
+    installation = _ask_as_app(f"repos/{repository}/installation", proof)["id"]
+    answer = _ask_as_app(f"app/installations/{installation}/access_tokens", proof, {
+        "repositories": [repository.split("/")[1]], "permissions": {"repository_advisories": "read"}})
+    # A token without the permission gets an empty list of reports, not an error. So believe the list
+    # only if GitHub says that this token has the permission for this repository.
+    if (answer["permissions"].get("repository_advisories") != "read"
+            or [found["full_name"] for found in answer["repositories"]] != [repository]):
+        raise CheckError("the App may not read private reports")
+    return answer["token"]
+
+
+def _advisories(repository: str, state: str, token: str) -> list[dict]:
+    # This list has cursors instead of page numbers. The newest come first, so one page is enough.
+    found = _get(f"repos/{repository}/security-advisories?per_page=100&state={state}", token)
+    if not isinstance(found, list):
+        raise CheckError("expected a list of advisories")
+    return found
+
+
 def has_private_report(since: datetime) -> bool:
     """Whether someone privately reported a vulnerability in PPDS since then."""
-    token = os.environ.get("PRIVATE_REPORTS_TOKEN", "").strip()
-    if not token:
-        raise CheckError("PRIVATE_REPORTS_TOKEN is not set")
-    # This list has cursors instead of page numbers. The newest reports come first, so one page is enough.
-    endpoint = f"repos/{SUITE}/security-advisories?per_page=100&state="
-    # A token without the permission gets an empty list, not an error. A closed advisory that was never
-    # published is kept in the repository so that a token that can't see it is noticed.
-    if not _get(endpoint + "closed", token):
-        raise CheckError("PRIVATE_REPORTS_TOKEN can't see private reports")
-    return any(parse_time(report["created_at"]) >= since for report in _get(endpoint + "triage", token))
+    reports = _advisories(SUITE, "triage", private_reports_token(SUITE))
+    return any(parse_time(report["created_at"]) >= since for report in reports)
 
 
 def last_good_start(now: datetime) -> datetime:
@@ -287,6 +350,19 @@ def run_test_wake() -> int:
     return 1 if problems else 0
 
 
+def run_test_private(repository: str) -> int:
+    """Show that the App sees an unpublished advisory, in a repository made for this test."""
+    if repository.lower() in (known.lower() for known in REPOSITORIES):
+        print("Use a repository made for this test. The log is public and would give away a real report.")
+        return 1
+    found, problem = attempt(lambda: _advisories(repository, "draft", private_reports_token(repository)))
+    if problem or not found:
+        print(problem or "The App sees no draft advisory there.")
+        return 1
+    print(f"Draft advisories that the App sees there: {len(found)}")
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     mode = parser.add_mutually_exclusive_group(required=True)
@@ -294,9 +370,13 @@ def main(argv: list[str] | None = None) -> int:
     mode.add_argument("--scheduled", action="store_true",
                       help="start at the last successful scheduled run and wake Claude when something is new")
     mode.add_argument("--test-wake", action="store_true", help="start both tasks without checking anything")
+    mode.add_argument("--test-private", metavar="OWNER/NAME",
+                      help="show that the App sees a draft advisory in a repository made for this test")
     options = parser.parse_args(argv)
     if options.test_wake:
         return run_test_wake()
+    if options.test_private:
+        return run_test_private(options.test_private)
     return run_scheduled() if options.scheduled else run_since(options.since)
 
 

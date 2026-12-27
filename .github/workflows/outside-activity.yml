@@ -14,6 +14,9 @@ on:
         description: Wake Claude without checking first
         type: boolean
         default: false
+      test_private:
+        description: Instead, show that the App sees a draft advisory in this test repository (owner/name)
+        type: string
   pull_request:
     paths:
       - .github/workflows/outside-activity.yml
@@ -82,9 +85,17 @@ jobs:
           CLAUDE_WAKE_TOKEN: ${{ secrets.CLAUDE_WAKE_TOKEN }}
           CLAUDE_PRIVATE_WAKE_URL: https://api.anthropic.com/v1/claude_code/routines/trig_01PXmXpoTaxDEwde2iWVccEE/fire
           CLAUDE_PRIVATE_WAKE_TOKEN: ${{ secrets.CLAUDE_PRIVATE_WAKE_TOKEN }}
-          # github.token can't be given this permission. This one reads repository security advisories, nothing else.
-          PRIVATE_REPORTS_TOKEN: ${{ secrets.PRIVATE_REPORTS_TOKEN }}
-        run: python scripts/ci/check_outside_activity.py ${{ inputs.test_wake && '--test-wake' || '--scheduled' }}
+          # github.token can't be given the permission to read private reports. This GitHub App has only that one.
+          PRIVATE_REPORTS_CLIENT_ID: ${{ vars.PRIVATE_REPORTS_CLIENT_ID }}
+          PRIVATE_REPORTS_KEY: ${{ secrets.PRIVATE_REPORTS_KEY }}
+          TEST_PRIVATE: ${{ inputs.test_private }}
+          TEST_WAKE: ${{ inputs.test_wake }}
+        shell: bash
+        run: |
+          mode=(--scheduled)
+          if [[ "$TEST_WAKE" == true ]]; then mode=(--test-wake); fi
+          if [[ -n "$TEST_PRIVATE" ]]; then mode=("--test-private=$TEST_PRIVATE"); fi
+          python scripts/ci/check_outside_activity.py "${mode[@]}"
 
   report:
     needs: check
