@@ -245,7 +245,7 @@ public sealed class PluginRoundTripConvergenceTests
         Assert.DoesNotContain(InMemoryRegistrationStore.SecureValue, diffOutput);
     }
 
-    // GH #2687: Dataverse stores and applies a filter on these messages too, but 2.0.0 to 2.1.x refused the whole file.
+    // GH #2687: Dataverse stores and applies a filter on these messages too, but 2.0.0 to 2.1.1 refused the whole file.
     [Theory]
     [InlineData("1.0", "Create")]
     [InlineData("1.0", "CreateMultiple")]
