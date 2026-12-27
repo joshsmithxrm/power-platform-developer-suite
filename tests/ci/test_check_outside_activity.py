@@ -298,12 +298,13 @@ def test_the_proof_is_signed_with_the_key(tmp_path):
         check._app_proof("ID", "SECRET", 1000)
 
 
-@pytest.mark.parametrize("drafts,code,text", [
-    ([{}], 0, "Draft advisories that the App sees there: 1\n"), ([], 1, "The App sees no draft advisory there.\n")])
-def test_the_app_can_be_tried_on_a_test_repository(github, wakes, capsys, drafts, code, text):
-    github[("repos/joshsmithxrm/throwaway/security-advisories", "draft")] = drafts
+@pytest.mark.parametrize("reports,drafts,code", [([{}], [], 0), ([], [{}, {}], 0), ([], [], 1)])
+def test_the_app_can_be_tried_on_a_test_repository(github, wakes, capsys, reports, drafts, code):
+    advisories = "repos/joshsmithxrm/throwaway/security-advisories"
+    github[(advisories, "triage")], github[(advisories, "draft")] = reports, drafts
     assert check.main(["--test-private", "joshsmithxrm/throwaway"]) == code
-    assert capsys.readouterr().out == text
+    assert capsys.readouterr().out == (
+        f"The App sees there: {len(reports)} private reports, {len(drafts)} draft advisories\n")
     assert wakes == []
 
 

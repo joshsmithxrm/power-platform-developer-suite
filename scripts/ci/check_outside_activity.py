@@ -351,16 +351,21 @@ def run_test_wake() -> int:
 
 
 def run_test_private(repository: str) -> int:
-    """Show that the App sees an unpublished advisory, in a repository made for this test."""
+    """Show that the App sees what isn't public, in a repository made for this test."""
     if repository.lower() in (known.lower() for known in REPOSITORIES):
         print("Use a repository made for this test. The log is public and would give away a real report.")
         return 1
-    found, problem = attempt(lambda: _advisories(repository, "draft", private_reports_token(repository)))
-    if problem or not found:
-        print(problem or "The App sees no draft advisory there.")
+
+    def count() -> dict[str, int]:
+        token = private_reports_token(repository)
+        return {state: len(_advisories(repository, state, token)) for state in ("triage", "draft")}
+
+    found, problem = attempt(count)
+    if problem:
+        print(problem)
         return 1
-    print(f"Draft advisories that the App sees there: {len(found)}")
-    return 0
+    print(f"The App sees there: {found['triage']} private reports, {found['draft']} draft advisories")
+    return 0 if any(found.values()) else 1
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -371,7 +376,7 @@ def main(argv: list[str] | None = None) -> int:
                       help="start at the last successful scheduled run and wake Claude when something is new")
     mode.add_argument("--test-wake", action="store_true", help="start both tasks without checking anything")
     mode.add_argument("--test-private", metavar="OWNER/NAME",
-                      help="show that the App sees a draft advisory in a repository made for this test")
+                      help="show that the App sees a private report or a draft in a repository made for this test")
     options = parser.parse_args(argv)
     if options.test_wake:
         return run_test_wake()

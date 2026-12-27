@@ -15,7 +15,7 @@ on:
         type: boolean
         default: false
       test_private:
-        description: Instead, show that the App sees a draft advisory in this test repository (owner/name)
+        description: Instead, show that the App sees a private report or a draft in this test repository (owner/name)
         type: string
   pull_request:
     paths:
