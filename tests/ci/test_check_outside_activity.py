@@ -34,8 +34,7 @@ def github(monkeypatch):
                f"{SUITE}/commits": [{"commit": {"committer": {"date": IN_WINDOW}}}],
                f"{SUITE}/actions/workflows/{check.WORKFLOW}/runs": {"workflow_runs": []}}
 
-    for repository in check.REPOSITORIES:
-        answers[(f"repos/{repository}/security-advisories", "closed")] = [{"created_at": BEFORE}]
+    answers[(f"{SUITE}/security-advisories", "closed")] = [{"created_at": BEFORE}]
 
     def get(endpoint, token=None):
         path, _, query = endpoint.partition("?")
@@ -156,7 +155,7 @@ def test_a_private_report_wakes_claude_and_leaves_no_trace_in_the_log(github, wa
     assert check.main(["--scheduled"]) == 0
     without = capsys.readouterr().out.splitlines()[1:]
     now = check.format_time(datetime.now(timezone.utc))
-    github[("repos/joshsmithxrm/ppds-demo/security-advisories", "triage")] = [{"created_at": now}]
+    github[(f"{SUITE}/security-advisories", "triage")] = [{"created_at": now}]
     assert check.main(["--scheduled"]) == 0
     assert wakes == ["wake"]
     assert capsys.readouterr().out.splitlines()[1:] == without
@@ -169,7 +168,7 @@ def test_an_old_private_report_wakes_nobody(github, wakes):
 
 
 def test_a_token_that_cannot_see_private_reports_is_noticed(github, wakes, monkeypatch, capsys):
-    github[("repos/joshsmithxrm/ppds-demo/security-advisories", "closed")] = []
+    github[(f"{SUITE}/security-advisories", "closed")] = []
     assert check.main(["--scheduled"]) == 1
     monkeypatch.delenv("PRIVATE_REPORTS_TOKEN")
     assert check.main(["--scheduled"]) == 1

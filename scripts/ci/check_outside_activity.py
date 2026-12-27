@@ -152,14 +152,14 @@ def check_repository(repository: str, since: datetime, now: datetime) -> list[st
     return news
 
 
-def has_private_report(repository: str, since: datetime, token: str) -> bool:
-    """Whether someone privately reported a vulnerability since then. Say nothing about it in the log."""
+def has_private_report(since: datetime, token: str) -> bool:
+    """Whether someone privately reported a vulnerability in PPDS since then. Say nothing about it in the log."""
     # This list has cursors instead of page numbers. The newest reports come first, so one page is enough.
-    endpoint = f"repos/{repository}/security-advisories?per_page=100&state="
+    endpoint = f"repos/{SUITE}/security-advisories?per_page=100&state="
     # A token without the permission gets an empty list, not an error. A closed advisory that was never
-    # published is kept in each repository so that a token that can't see it is noticed.
+    # published is kept in the repository so that a token that can't see it is noticed.
     if not _get(endpoint + "closed", token):
-        raise CheckError(f"the token can't see private reports in {repository}")
+        raise CheckError("PRIVATE_REPORTS_TOKEN can't see private reports")
     return any(parse_time(report["created_at"]) >= since for report in _get(endpoint + "triage", token))
 
 
@@ -237,8 +237,7 @@ def main(argv: list[str] | None = None) -> int:
             token = os.environ.get("PRIVATE_REPORTS_TOKEN")
             if not token:
                 raise CheckError("PRIVATE_REPORTS_TOKEN is not set")
-            # A list, so that a problem in one repository shows whatever the other one holds.
-            private = any([has_private_report(repository, since, token) for repository in REPOSITORIES])
+            private = has_private_report(since, token)
     except CheckError as error:
         failed = True
         print(f"INCOMPLETE: {error}")
