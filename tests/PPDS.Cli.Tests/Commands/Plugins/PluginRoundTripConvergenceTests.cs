@@ -245,6 +245,48 @@ public sealed class PluginRoundTripConvergenceTests
         Assert.DoesNotContain(InMemoryRegistrationStore.SecureValue, diffOutput);
     }
 
+    // GH #2687: Dataverse stores and applies a filter on these messages too, but 2.0.0 to 2.1.1 refused the whole file.
+    [Theory]
+    [InlineData("1.0", "Create")]
+    [InlineData("1.0", "CreateMultiple")]
+    [InlineData("1.0", "UpdateMultiple")]
+    [InlineData("1.0", "OnExternalUpdated")]
+    [InlineData("2.0", "Create")]
+    [InlineData("2.0", "CreateMultiple")]
+    [InlineData("2.0", "UpdateMultiple")]
+    [InlineData("2.0", "OnExternalUpdated")]
+    public async Task FilterOnAMessageOtherThanUpdate_IsDeployedKeptAndMatched(string version, string message)
+    {
+        using var store = new InMemoryRegistrationStore(version, message);
+        store.SetStep("filteringAttributes", JsonValue.Create("telephone1, NAME"));
+
+        var (before, _) = await store.DiffAsync(json: true);
+        Assert.Equal(1, before); // the stored step has no filter yet
+
+        for (var run = 0; run < 2; run++) // the second deployment finds the filter in place and keeps it
+        {
+            var exit = await store.DeployAsync();
+            Assert.True(exit == 0, store.LastDeployOutput);
+            Assert.Equal("name,telephone1", store.StoredStepAttribute("filteringattributes"));
+            var (after, output) = await store.DiffAsync(json: true);
+            Assert.True(after == 0, output);
+        }
+    }
+
+    [Theory]
+    [InlineData("1.0")]
+    [InlineData("2.0")]
+    public async Task FilterOnAMessageThatIgnoresIt_IsRefusedBeforeAnyWrite(string version)
+    {
+        using var store = new InMemoryRegistrationStore(version, "Delete");
+        store.SetStep("filteringAttributes", JsonValue.Create("name"));
+
+        Assert.Equal(3, await store.DeployAsync());
+        Assert.Contains("filteringAttributes requires Create, CreateMultiple, Update, UpdateMultiple or OnExternalUpdated.", store.LastDeployOutput);
+        Assert.Equal(0, store.Writes);
+        Assert.Equal(3, (await store.DiffAsync(json: true)).Exit);
+    }
+
     private static void AssertDeployVerificationMatched(string output)
     {
         using var deploy = JsonDocument.Parse(output);
@@ -299,6 +341,7 @@ public sealed class PluginRoundTripConvergenceTests
         private readonly Mock<IPooledClient> _client = new();
         private readonly Mock<IPluginRegistrationService> _service = new(MockBehavior.Strict);
         private readonly JsonNode _config;
+        private readonly string _message;
 
         public Guid UserId { get; } = Guid.NewGuid();
         public int Deletes { get; private set; }
@@ -308,15 +351,17 @@ public sealed class PluginRoundTripConvergenceTests
         public int Connections { get; private set; }
         public string LastDeployOutput { get; private set; } = "";
 
-        public InMemoryRegistrationStore(string version)
+        public InMemoryRegistrationStore(string version, string message = "Update")
         {
+            _message = message;
             Directory.CreateDirectory(_directory);
             File.WriteAllBytes(Path.Combine(_directory, "fixture.dll"), PluginPackageTestFixture.CreateAssembly(AssemblyName));
             _config = JsonNode.Parse($$"""
                 {"version":"{{version}}","assemblies":[{"name":"{{AssemblyName}}","type":"Assembly","path":"fixture.dll",
-                  "types":[{"typeName":"{{TypeName}}","steps":[{"name":"{{StepName}}","message":"Update","entity":"account",
+                  "types":[{"typeName":"{{TypeName}}","steps":[{"name":"{{StepName}}","message":"{{message}}","entity":"account",
                     "stage":"PostOperation","mode":"Asynchronous","images":[{"name":"{{ImageName}}","imageType":"PreImage"}]}]}]}]}
                 """)!;
+            if (!HasImage) Step.Remove("images");
             Seed();
             ConfigureClient();
             ConfigureService();
@@ -453,6 +498,9 @@ public sealed class PluginRoundTripConvergenceTests
 
         public void Dispose() => Directory.Delete(_directory, recursive: true);
 
+        /// <summary>The pre-image belongs to an update; other messages get a step without images.</summary>
+        private bool HasImage => _message == "Update";
+
         private JsonObject Step => _config["assemblies"]![0]!["types"]![0]!["steps"]![0]!.AsObject();
         private JsonObject Image => Step["images"]![0]!.AsObject();
 
@@ -484,10 +532,10 @@ public sealed class PluginRoundTripConvergenceTests
                 ["name"] = ImageName, ["imagetype"] = new OptionSetValue(0), ["entityalias"] = ImageName,
                 ["messagepropertyname"] = "Target", ["ismanaged"] = false
             };
-            _tables["sdkmessageprocessingstepimage"][image.Id] = image;
+            if (HasImage) _tables["sdkmessageprocessingstepimage"][image.Id] = image;
             _tables["systemuser"][UserId] = new Entity("systemuser", UserId) { ["fullname"] = "Synthetic User" };
             // Joined by the step list query; identity comes from these rows, not from constants.
-            _tables["sdkmessage"][_messageId] = new Entity("sdkmessage", _messageId) { ["name"] = "Update" };
+            _tables["sdkmessage"][_messageId] = new Entity("sdkmessage", _messageId) { ["name"] = _message };
             _tables["sdkmessagefilter"][_filterId] = new Entity("sdkmessagefilter", _filterId)
             {
                 ["primaryobjecttypecode"] = "account", ["secondaryobjecttypecode"] = "none"
@@ -608,7 +656,7 @@ public sealed class PluginRoundTripConvergenceTests
                 .ReturnsAsync(() => { Writes++; return _assemblyId; });
             _service.Setup(s => s.UpsertPluginTypeAsync(_assemblyId, TypeName, It.IsAny<CancellationToken>()))
                 .ReturnsAsync(() => { Writes++; return _typeId; });
-            _service.Setup(s => s.GetSdkMessageIdAsync("Update", It.IsAny<CancellationToken>())).ReturnsAsync(_messageId);
+            _service.Setup(s => s.GetSdkMessageIdAsync(_message, It.IsAny<CancellationToken>())).ReturnsAsync(_messageId);
             _service.Setup(s => s.GetSdkMessageFilterIdAsync(_messageId, "account", null, It.IsAny<CancellationToken>())).ReturnsAsync(_filterId);
 
             // Everything that reads or writes step/image state is the actual registration service.

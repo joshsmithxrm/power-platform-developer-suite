@@ -8,6 +8,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [2.2.0] - Unreleased
 
+## [2.1.2] - Unreleased
+
+### Fixed
+
+- Plugin Registration: the step form accepts filtering columns for `Create`, `CreateMultiple` and `OnExternalUpdated` steps too. The field was locked for them, even if the step had a filter. (#2687)
+
 ## [2.1.1] - 2026-12-27
 
 Nothing in the extension itself changed. It contains PPDS CLI 2.1.1, whose messages hide more kinds of secrets. [The changelog of the CLI](https://github.com/joshsmithxrm/power-platform-developer-suite/blob/main/CHANGELOG.md) has its other fixes.

@@ -99,7 +99,8 @@ export interface StepFormAccess {
     canUseReadOnlyConnection: boolean;
 }
 
-const FILTERING_MESSAGES: ReadonlySet<string> = new Set(['update', 'updatemultiple']);
+// The CLI has the same list (PluginRegistrationNormalizer): on other messages Dataverse ignores a filter.
+const FILTERING_MESSAGES: ReadonlySet<string> = new Set(['create', 'createmultiple', 'update', 'updatemultiple', 'onexternalupdated']);
 
 /** Which of the step form's inputs and options can be used, for what is chosen in it now. */
 export function stepFormAccess(

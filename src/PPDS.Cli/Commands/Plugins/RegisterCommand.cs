@@ -448,7 +448,8 @@ public static class RegisterCommand
 
         var filteringAttributesOption = new Option<string?>("--filtering-attributes")
         {
-            Description = "Comma-separated list of attributes that trigger this step (for Update message)"
+            Description = "Comma-separated list of attributes that trigger this step (for " +
+                PluginRegistrationNormalizer.FilterableMessageList + ")"
         };
 
         var nameOption = new Option<string?>("--name")

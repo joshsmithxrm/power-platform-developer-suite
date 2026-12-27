@@ -51,10 +51,19 @@ internal static class PluginRegistrationNormalizer
         return LegacyComparedImageFields.Where(f => !legacy.ContainsKey(f)).ToList();
     }
 
+    // The messages for which Microsoft's Plug-in Registration Tool offers filtering attributes. Dataverse stores a filter
+    // on other messages too, but ignores it there and runs the step every time (seen with Delete and Assign, GH #2687).
+    private static readonly HashSet<string> FilterableMessages = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "Create", "CreateMultiple", "Update", "UpdateMultiple", "OnExternalUpdated"
+    };
+
+    /// <summary>The messages <see cref="SupportsFilteringAttributes"/> accepts, for messages to the user.</summary>
+    internal const string FilterableMessageList = "Create, CreateMultiple, Update, UpdateMultiple or OnExternalUpdated";
+
     /// <summary>Whether a supplied non-empty filteringAttributes is accepted for this step message.</summary>
     internal static bool SupportsFilteringAttributes(string? message) =>
-        string.Equals(message, "Update", StringComparison.OrdinalIgnoreCase) ||
-        string.Equals(message, "UpdateMultiple", StringComparison.OrdinalIgnoreCase);
+        message != null && FilterableMessages.Contains(message);
 
     /// <summary>Whether diff compares this omitted legacy field (and so reports it as drift, not advisory).</summary>
     internal static bool IsLegacyComparedField(string field, bool onImage) =>
@@ -126,7 +135,7 @@ internal static class PluginRegistrationNormalizer
         }
         if (fields.TryGetValue("filteringAttributes", out var attributes) && !string.IsNullOrWhiteSpace(attributes as string) &&
             !SupportsFilteringAttributes(config.Message))
-            throw Invalid("filteringAttributes requires Update or UpdateMultiple.");
+            throw Invalid($"filteringAttributes requires {FilterableMessageList}.");
         return fields;
     }
 

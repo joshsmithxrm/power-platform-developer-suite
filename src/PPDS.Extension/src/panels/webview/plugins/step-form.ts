@@ -60,7 +60,7 @@ function stepFields(content: HTMLElement, step: PluginStepDetail | undefined, { 
     const order = numberInput(initial.executionOrder);
     const filteringAttributes = textArea(initial.filteringAttributes);
     const columns = columnPicker(
-        'Filtering Columns (comma-separated; Update messages only)', filteringAttributes,
+        'Filtering Columns (comma-separated; Create and Update messages only)', filteringAttributes,
         () => tableOf(primaryEntity.value), 'Enter a table first', table => load({ list: 'columns', table }),
     );
     const deployment = select(withStored(STEP_DEPLOYMENTS, initial.deployment), initial.deployment);

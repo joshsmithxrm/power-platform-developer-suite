@@ -57,7 +57,8 @@ namespace PPDS.Plugins
 
         /// <summary>
         /// Gets or sets the comma-separated list of attributes that trigger this plugin.
-        /// Only applicable for Update message. If empty, triggers on any attribute change.
+        /// Applies to the Create, CreateMultiple, Update, UpdateMultiple and OnExternalUpdated messages: the plugin runs
+        /// only if the request contains at least one of these attributes. If empty, it runs for every request.
         /// </summary>
         public string? FilteringAttributes { get; set; }
 
