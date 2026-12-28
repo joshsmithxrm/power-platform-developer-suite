@@ -375,7 +375,7 @@ The following NPM packages are production dependencies of the `power-platform-de
 | @types/trusted-types | 2.0.7 | MIT | https://github.com/DefinitelyTyped/DefinitelyTyped |
 | @vscode/codicons | 0.0.45 | CC-BY-4.0 (icons), MIT (code) | https://github.com/microsoft/vscode-codicons |
 | @vscode/webview-ui-toolkit | 1.4.0 | MIT | https://github.com/microsoft/vscode-webview-ui-toolkit |
-| dompurify | 3.5.1 | MPL-2.0 OR Apache-2.0 | https://github.com/cure53/DOMPurify |
+| dompurify | 3.5.2 | MPL-2.0 OR Apache-2.0 | https://github.com/cure53/DOMPurify |
 | exenv-es6 | 1.1.1 | MIT | https://github.com/chrisdholt/exenv-es6 |
 | marked | 14.0.0 | MIT | https://github.com/markedjs/marked |
 | monaco-editor | 0.55.1 | MIT | https://github.com/microsoft/monaco-editor |

@@ -23,6 +23,12 @@ updates:
       - dependency-name: "*"
         update-types:
           - "version-update:semver-major"
+      # Has to match the version that Microsoft.Data.SqlClient asks for. Change both together.
+      - dependency-name: "Microsoft.Identity.Client.NativeInterop"
+        update-types:
+          - "version-update:semver-patch"
+          - "version-update:semver-minor"
+          - "version-update:semver-major"
 
   # GitHub Actions
   - package-ecosystem: "github-actions"
@@ -62,6 +68,13 @@ updates:
     ignore:
       - dependency-name: "*"
         update-types:
+          - "version-update:semver-major"
+      # esbuild.js replaces a file inside Monaco, so an update can break the build and needs a look at
+      # the query editor. Do it by hand.
+      - dependency-name: "monaco-editor"
+        update-types:
+          - "version-update:semver-patch"
+          - "version-update:semver-minor"
           - "version-update:semver-major"
       # @types/vscode must not exceed engines.vscode (vsce rejects it at publish).
       # Bump both together, manually, when raising the supported VS Code minimum. (#1274)
