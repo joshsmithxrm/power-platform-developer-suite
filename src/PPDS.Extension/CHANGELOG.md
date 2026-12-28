@@ -8,6 +8,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [2.2.0] - Unreleased
 
+## [2.1.3] - 2026-12-28
+
+This release updates one library. It contains PPDS CLI 2.1.3, which uses a certificate file without copying it to the Windows key and certificate stores: see [the changelog of the CLI](https://github.com/joshsmithxrm/power-platform-developer-suite/blob/main/CHANGELOG.md).
+
 ### Changed
 
 - Updated `dompurify`, which cleans HTML before it is shown, to 3.5.2.

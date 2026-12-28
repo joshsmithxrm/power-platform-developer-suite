@@ -15,6 +15,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [2.2.0] - Unreleased
 
+## [2.1.3] - 2026-12-28
+
+This is a small release with one fix and library updates. If you sign in with a certificate file, PPDS now uses it without copying it to the Windows key and certificate stores. Earlier versions left copies there: [Remove what earlier versions left](https://github.com/joshsmithxrm/power-platform-developer-suite/blob/main/website/docs/guides/authentication.md#remove-what-earlier-versions-left) says how to find and delete them, and what to keep.
+
+Signing in was not tried on macOS with the updated sign-in libraries. PPDS.Plugins has not changed and stays at 3.1.2.
+
 ### PPDS.Cli
 
 #### Changed
@@ -31,6 +37,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 #### Changed
 
 - Updated the Microsoft libraries it uses: the `Microsoft.Extensions` packages and `System.Security.Cryptography.Pkcs` to 10.0.16, `Microsoft.Identity.Client` to 4.94.0 and `System.IdentityModel.Tokens.Jwt` to 8.26.0.
+- Updated the SQL Server client from 6.1.4 to 6.1.8. It rejects malformed server responses and no longer looks up the server name an extra time when connecting.
 
 #### Fixed
 
