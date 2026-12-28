@@ -8,7 +8,7 @@
     <PackageVersion Include="Microsoft.Data.SqlClient" Version="6.1.8" />
     <PackageVersion Include="Microsoft.Identity.Client" Version="4.94.0" />
     <PackageVersion Include="Microsoft.Identity.Client.Extensions.Msal" Version="4.94.0" />
-    <!-- Comes with Microsoft.Data.SqlClient. PPDS.Cli and PPDS.Mcp leave its native files out. -->
+    <!-- Comes with Microsoft.Data.SqlClient. PPDS.Cli and PPDS.Mcp leave its files out. -->
     <PackageVersion Include="Microsoft.Identity.Client.NativeInterop" Version="0.20.6" />
     <PackageVersion Include="Microsoft.PowerPlatform.Dataverse.Client" Version="1.2.27" />
     <PackageVersion Include="System.IdentityModel.Tokens.Jwt" Version="8.26.0" />
