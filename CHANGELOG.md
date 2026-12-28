@@ -37,6 +37,7 @@ Signing in was not tried on macOS with the updated sign-in libraries. PPDS.Plugi
 #### Changed
 
 - Updated the Microsoft libraries it uses: the `Microsoft.Extensions` packages and `System.Security.Cryptography.Pkcs` to 10.0.16, `Microsoft.Identity.Client` to 4.94.0 and `System.IdentityModel.Tokens.Jwt` to 8.26.0.
+- Updated the SQL Server client from 6.1.4 to 6.1.8. It rejects malformed server responses and no longer looks up the server name an extra time when connecting.
 
 #### Fixed
 
