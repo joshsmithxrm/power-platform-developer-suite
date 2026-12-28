@@ -118,8 +118,8 @@ PPDS reads the certificate into memory each time it signs in, and copies it to n
 
 #### Remove what earlier versions left
 
-Before CLI 2.0.0, MCP server 1.3.0 and PPDS.Auth 1.2.1, each use of a certificate file could leave a copy of its private
-key on the computer, without the file's password. Connecting also added the certificate to your personal certificate
+In PPDS 2.1.2 and earlier, each use of a certificate file could leave a copy of its private key on the computer, without
+the file's password. Connecting also added the certificate to your personal certificate
 store. If you used a certificate file with an earlier version, update PPDS, close it, and remove the copies.
 
 **Windows.** First remove the certificate from your personal store. Skip this step if you installed it there yourself,
