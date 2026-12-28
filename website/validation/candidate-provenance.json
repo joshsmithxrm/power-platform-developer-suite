@@ -1,22 +1,22 @@
 {
-  "status": "generated-from-the-published-2.1.2-packages",
-  "source_commit": "aa8dfdce8268deb1ce22fbcb3bade3d3af3c7c1f",
-  "generator_commit": "aa8dfdce8268deb1ce22fbcb3bade3d3af3c7c1f",
+  "status": "generated-from-the-published-2.1.3-packages",
+  "source_commit": "dbac8a3757c7a51e4d25be0f51e90553cfc64ddc",
+  "generator_commit": "dbac8a3757c7a51e4d25be0f51e90553cfc64ddc",
   "generator_target": "net8.0 generators launched with DOTNET_ROLL_FORWARD=LatestMajor to load net10.0 inputs, on Ubuntu 24.04",
-  "runtime_artifacts": "Published packages from nuget.org. The extension pages come from package.json at the v2.1.2 tag.",
+  "runtime_artifacts": "Published packages from nuget.org. The extension pages come from package.json at the v2.1.3 tag.",
   "package_versions": {
-    "PPDS.Cli": "2.1.2",
-    "PPDS.Mcp": "2.1.2",
-    "PPDS.Dataverse": "2.1.2",
-    "PPDS.Migration": "2.1.2",
+    "PPDS.Cli": "2.1.3",
+    "PPDS.Mcp": "2.1.3",
+    "PPDS.Dataverse": "2.1.3",
+    "PPDS.Migration": "2.1.3",
     "PPDS.Plugins": "3.1.2",
-    "extension": "2.1.2"
+    "extension": "2.1.3"
   },
   "binary_sha256": {
-    "ppds.dll": "a2be3369e844c907334488568aaf13d1f8b0fc0c73a1022443e13d451a60412f",
-    "ppds-mcp-server.dll": "80cb5b14d2f62f6be71c0c38382ed3807ef90b45e128a4c9e274d5816d748e50",
-    "PPDS.Dataverse.dll": "148a54cb10f7aa27c45c2eb80dd297c9313d9c10119ff842301c69526f65dd6b",
-    "PPDS.Migration.dll": "edb70835ec9b656b7abf48d1d903f047efffa1f1c3d6f9d7a7324467ac544bea",
+    "ppds.dll": "d3fad2431eb9e4d5a9af386889d0ebfaf7848e19eaef3a6a8ee0250bda783148",
+    "ppds-mcp-server.dll": "149b96a3147e70bc3e98e46f9b2acf4b3d754d577759ea36b6ee770813aa6d15",
+    "PPDS.Dataverse.dll": "cc2f2798d0957f64bd1c83ca60e9023ba44bf04443b53521144772405fbdbab4",
+    "PPDS.Migration.dll": "cd736a6215330488aae39db44db589093562d775a0d54f74a485bc9969cabf20",
     "PPDS.Plugins.dll": "c20230f8675d71a04d4df6b2bab30897bfa234bde3fc4bbbc9f5993e7039920c"
   },
   "generated_file_counts": {
