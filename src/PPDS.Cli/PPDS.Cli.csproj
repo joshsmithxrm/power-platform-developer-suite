@@ -67,6 +67,10 @@
                       ReferenceOutputAssembly="false" />
     <PackageReference Include="CsvHelper" />
     <PackageReference Include="Microsoft.Data.SqlClient" />
+    <!-- SqlClient brings the Windows sign-in broker: 63 MB of native files and a library
+         whose licence doesn't let us distribute it. PPDS gives SqlClient a token and never uses its
+         sign-in, so all of it stays out of the package. -->
+    <PackageReference Include="Microsoft.Identity.Client.NativeInterop" ExcludeAssets="runtime;native" />
     <PackageReference Include="Microsoft.Extensions.DependencyInjection" />
     <PackageReference Include="Microsoft.Extensions.Logging.Console" />
     <PackageReference Include="MinVer" PrivateAssets="all" />

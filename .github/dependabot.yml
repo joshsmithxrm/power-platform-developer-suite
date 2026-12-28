@@ -12,30 +12,17 @@ updates:
       - "nuget"
     commit-message:
       prefix: "deps"
-    # Group related dependencies to reduce PR noise
+    # One pull request a week. Security updates are not affected by "ignore".
     groups:
-      microsoft-extensions:
+      nuget:
         patterns:
-          - "Microsoft.Extensions.*"
-      msal:
-        patterns:
-          - "Microsoft.Identity.Client"
-          - "Microsoft.Identity.Client.Extensions.Msal"
-      test-infrastructure:
-        # Major updates to unrelated test tools need separate compatibility decisions.
-        update-types: ["minor", "patch"]
-        patterns:
-          - "Microsoft.NET.Test.Sdk"
-          - "xunit*"
-          - "coverlet.*"
-          - "Moq"
-          - "FluentAssertions"
-      dataverse:
-        patterns:
-          - "Microsoft.PowerPlatform.Dataverse.*"
-      fakexrmeasy:
-        patterns:
-          - "FakeXrmEasy*"
+          - "*"
+    ignore:
+      # Majors are a decision, not a routine update, and an open major hides the fixes of the line
+      # we use. How to look for them: docs/maintainers/runbooks/dependency-review.md.
+      - dependency-name: "*"
+        update-types:
+          - "version-update:semver-major"
 
   # GitHub Actions
   - package-ecosystem: "github-actions"
@@ -68,7 +55,14 @@ updates:
       - "javascript"
     commit-message:
       prefix: "deps(extension)"
+    groups:
+      extension:
+        patterns:
+          - "*"
     ignore:
+      - dependency-name: "*"
+        update-types:
+          - "version-update:semver-major"
       # @types/vscode must not exceed engines.vscode (vsce rejects it at publish).
       # Bump both together, manually, when raising the supported VS Code minimum. (#1274)
       - dependency-name: "@types/vscode"
@@ -88,3 +82,11 @@ updates:
       - "javascript"
     commit-message:
       prefix: "deps(website)"
+    groups:
+      website:
+        patterns:
+          - "*"
+    ignore:
+      - dependency-name: "*"
+        update-types:
+          - "version-update:semver-major"

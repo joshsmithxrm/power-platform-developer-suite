@@ -15,6 +15,31 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [2.2.0] - Unreleased
 
+### PPDS.Cli
+
+#### Changed
+
+- Updated the Microsoft libraries it uses: the `Microsoft.Extensions` packages and `System.Security.Cryptography.Pkcs` to 10.0.16, `Microsoft.Identity.Client` to 4.94.0 and `System.IdentityModel.Tokens.Jwt` to 8.26.0.
+- Updated the SQL Server client from 6.1.4 to 6.1.8. It rejects malformed server responses and no longer looks up the server name an extra time when connecting.
+
+### PPDS.Mcp
+
+#### Changed
+
+- Updated the Microsoft libraries it uses: the `Microsoft.Extensions` packages and `System.Security.Cryptography.Pkcs` to 10.0.16, `Microsoft.Identity.Client` to 4.94.0 and `System.IdentityModel.Tokens.Jwt` to 8.26.0.
+
+### PPDS.Dataverse
+
+#### Changed
+
+- Updated the Microsoft libraries it uses: the `Microsoft.Extensions` packages and `System.Security.Cryptography.Pkcs` to 10.0.16, `Microsoft.Identity.Client` to 4.94.0 and `System.IdentityModel.Tokens.Jwt` to 8.26.0.
+
+### PPDS.Migration
+
+#### Changed
+
+- Updated the `Microsoft.Extensions` packages it uses to 10.0.16 and `Microsoft.Identity.Client` to 4.94.0.
+
 ## [2.1.2] - 2026-12-28
 
 This is a small release with one fix: PPDS accepts filtering attributes on `Create`, `CreateMultiple` and `OnExternalUpdated` steps again. If you removed them from your registration file to get past the error, put them back and deploy again: a step without them runs on every create.
