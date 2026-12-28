@@ -34,14 +34,10 @@ def test_version_updates_target_the_default_branch(ecosystem, directory):
         assert (package / "package-lock.json").is_file()
 
 
-def test_nuget_majors_only_group_named_families():
+def test_package_updates_come_in_one_pull_request_without_majors():
     config = yaml.safe_load(DEPENDABOT_CONFIG.read_text(encoding="utf-8"))
-    groups = next(entry["groups"] for entry in config["updates"] if entry["package-ecosystem"] == "nuget")
-    major_patterns = {
-        pattern for group in groups.values() if "major" in group.get("update-types", ["major"])
-        for pattern in group.get("patterns", ["*"])
-    }
-    assert major_patterns == {
-        "Microsoft.Extensions.*", "Microsoft.PowerPlatform.Dataverse.*", "FakeXrmEasy*",
-        "Microsoft.Identity.Client", "Microsoft.Identity.Client.Extensions.Msal",
-    }
+    entries = [entry for entry in config["updates"] if entry["package-ecosystem"] in ("nuget", "npm")]
+    assert len(entries) == 3
+    for entry in entries:
+        assert [group["patterns"] for group in entry["groups"].values()] == [["*"]]
+        assert {"dependency-name": "*", "update-types": ["version-update:semver-major"]} in entry["ignore"]

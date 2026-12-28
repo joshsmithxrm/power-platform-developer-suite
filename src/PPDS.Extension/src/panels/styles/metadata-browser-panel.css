@@ -4,6 +4,7 @@
 
 .split-pane {
     display: flex;
+
     /* What the toolbar leaves, also when that takes several lines. */
     flex: 1;
     min-height: 0;
