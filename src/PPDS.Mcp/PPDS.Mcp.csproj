@@ -42,6 +42,8 @@
 
   <ItemGroup>
     <PackageReference Include="ModelContextProtocol" />
+    <!-- Not needed: see the same line in PPDS.Cli.csproj. -->
+    <PackageReference Include="Microsoft.Identity.Client.NativeInterop" ExcludeAssets="runtime;native" />
     <PackageReference Include="Microsoft.Extensions.Hosting" />
     <PackageReference Include="MinVer" PrivateAssets="all" />
     <ProjectReference Include="..\PPDS.Auth\PPDS.Auth.csproj" />

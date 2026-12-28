@@ -6,9 +6,14 @@ It cannot approve a change. If the proposed group conflicts with the policy, ret
 checks and hold the proposal for maintainer review. Record the discrepancy.
 Keep the policy unchanged during triage.
 
-Routine version updates run weekly on Monday. NuGet groups packages from the same
-release family, including the MSAL pair. Test tooling shares minor and patch PRs;
-unrelated majors get individual PRs.
+Routine version updates run weekly on Monday: one grouped PR of minor and patch updates each for NuGet,
+the extension and the website. Security updates get their own PR at any version.
+
+Dependabot does not propose majors for these three. Look for them when planning a minor release, with
+`dotnet list PPDS.sln package --outdated` and, in `src/PPDS.Extension` and `website`, `npm outdated`.
+Take one only for a stated benefit. Packages versioned with .NET (`Microsoft.Extensions.*`, `System.*`,
+`Microsoft.Bcl.*`) stay on the 10.x line while PPDS runs on .NET 10, because the published libraries pass
+their versions on to the people who use them.
 
 ## Check the release and branch first
 
