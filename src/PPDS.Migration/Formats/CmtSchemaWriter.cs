@@ -1,4 +1,5 @@
 using System;
+using System.Globalization;
 using System.IO;
 using System.Text;
 using System.Threading;
@@ -13,7 +14,7 @@ namespace PPDS.Migration.Formats
     /// <summary>
     /// Writes CMT-compatible schema files.
     /// </summary>
-    public class CmtSchemaWriter : ICmtSchemaWriter
+    internal class CmtSchemaWriter : ICmtSchemaWriter
     {
         private readonly ILogger<CmtSchemaWriter>? _logger;
 
@@ -124,6 +125,12 @@ namespace PPDS.Migration.Formats
                 await writer.WriteAttributeStringAsync(null, "importMode", null, importModeStr).ConfigureAwait(false);
             }
 
+            // Kept, so that an import of the package still warns about it
+            if (entity.SkipUpdate)
+            {
+                await writer.WriteAttributeStringAsync(null, "skipupdate", null, "true").ConfigureAwait(false);
+            }
+
             // Write fields
             await writer.WriteStartElementAsync(null, "fields", null).ConfigureAwait(false);
             foreach (var field in entity.Fields)
@@ -170,6 +177,11 @@ namespace PPDS.Migration.Formats
                 await writer.WriteAttributeStringAsync(null, "lookupType", null, field.LookupEntity).ConfigureAwait(false);
             }
 
+            if (field.MaxFileSizeKB.HasValue)
+            {
+                await writer.WriteAttributeStringAsync(null, "maxFileSizeKB", null, field.MaxFileSizeKB.Value.ToString(CultureInfo.InvariantCulture)).ConfigureAwait(false);
+            }
+
             // Write validity flags (only when false to minimize file size; true is the default)
             if (!field.IsValidForCreate)
             {
@@ -187,8 +199,8 @@ namespace PPDS.Migration.Formats
                 var dateModeStr = field.DateMode switch
                 {
                     DateMode.Relative => "relative",
-                    DateMode.RelativeDaily => "relativedaily",
-                    DateMode.RelativeExact => "relativeexact",
+                    DateMode.RelativeDaily => "relativeDaily",
+                    DateMode.RelativeExact => "relativeExact",
                     _ => null
                 };
                 if (dateModeStr != null)

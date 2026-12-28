@@ -134,6 +134,7 @@ public sealed class CurrencyPlacesTests : IDisposable
     [Theory]
     [InlineData("price=10.5,transactioncurrencyid=" + Dollar, true)]
     [InlineData("TransactionCurrencyId=" + Dollar + ",price=10.5", true)]
+    [InlineData("price=10.5,transactioncurrencyid=transactioncurrency:" + Dollar, true)]
     [InlineData("price=10.5,transactioncurrencyid=" + Yen, false)]
     [InlineData("price=10.5", false)]
     [InlineData("price=10.5,transactioncurrencyid=null", false)]

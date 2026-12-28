@@ -7,5 +7,4 @@ public sealed record ComponentSelectionOptions(
     bool All,
     IReadOnlyList<string> ComponentNames,
     string? Solution,
-    bool Publish,
-    bool Confirm = false);
+    bool Publish);

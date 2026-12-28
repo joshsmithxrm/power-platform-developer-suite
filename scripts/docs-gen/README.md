@@ -1,12 +1,12 @@
 # scripts/docs-gen
 
-Documentation generators for the PPDS platform. Reflect over product source and emit Markdown for review. See [`specs/docs-generation.md`](../../specs/docs-generation.md) for the full design.
+Documentation generators for the PPDS platform. Reflect over product source and emit Markdown for review.
 
 ## Generators
 
 | Tool | Input | Output | Test project |
 |---|---|---|---|
-| [`cli-reflect/`](./cli-reflect/) | `PPDS.Cli.dll` | `docs/reference/cli/{group}/{command}.md` | `tests/PPDS.DocsGen.Cli.Tests/` |
+| [`cli-reflect/`](./cli-reflect/) | `PPDS.Cli.dll` | `docs/reference/cli/{group}/{command}.md`, and `{command}/{subcommand}.md` below it | `tests/PPDS.DocsGen.Cli.Tests/` |
 | [`libs-reflect/`](./libs-reflect/) | Library DLLs + .xml doc files | `docs/reference/libraries/{package}/{namespace}/{type}.md` | `tests/PPDS.DocsGen.Libs.Tests/` |
 | [`mcp-reflect/`](./mcp-reflect/) | `PPDS.Mcp.dll` | `docs/reference/mcp/tools/{tool}.md` | `tests/PPDS.DocsGen.Mcp.Tests/` |
 | [`ext-reflect/`](./ext-reflect/) (Node) | `src/PPDS.Extension/package.json` | `docs/reference/extension/{commands,configuration,views}.md` | `tests/PPDS.DocsGen.Extension.Tests/` |
@@ -55,15 +55,15 @@ Each generator writes diagnostics to stderr and a deterministic file list to std
 
 ### Complete library coverage for a companion refresh
 
-The ordinary `--assemblies` command reflects one directory. It includes Query in
-the default package list, but it does not establish coverage of every target
+The ordinary `--assemblies` command reflects one directory with
+the default package list, and it does not establish coverage of every target
 framework. The existing `docs-release.yml` builds CLI/MCP at net10.0; its ordinary
-library output alone is not the five-library, thirteen-framework stable handoff.
+library output alone is not the three-library stable handoff.
 The workflow's activation and publishing behavior are unchanged by this route.
 
 For a complete refresh, prepare a schema-1 input manifest using
 [`library-coverage-manifest.example.json`](library-coverage-manifest.example.json).
-Supply all thirteen pairs: Auth, Dataverse, Migration and Query at net8.0/net9.0/net10.0,
+Supply all seven pairs: Dataverse and Migration at net8.0/net9.0/net10.0,
 and Plugins at net462. Each entry names its package, TFM, relative DLL path,
 actual DLL SHA-256 and adjacent XML-doc SHA-256. Replace every example hash;
 examples are not execution evidence. Preserve the source/package provenance and
@@ -121,7 +121,7 @@ The Phase 0 triage decides per type whether it's **customer-facing** (annotate f
 
 ## Release preview
 
-Follow the [manual preview and separate baseline review](../../docs/runbooks/docs-release.md).
+Follow the [manual preview and separate baseline review](../../docs/maintainers/runbooks/docs-release.md).
 The workflow generates artifacts only.
 
 ## Recovering a broken `PublicAPI.Shipped.txt` baseline
@@ -179,9 +179,3 @@ A new `Command`/`AsyncCommand` subclass was added without setting `Description`.
 ### PPDS016: "MCP tool requires Name/Description"
 
 A `[McpServerTool]` method is missing metadata. Set `Name` via the attribute's named argument, then supply a description via a sibling `[System.ComponentModel.Description("...")]` attribute on the same method (the PPDS codebase convention).
-
-## Design references
-
-- [`specs/docs-generation.md`](../../specs/docs-generation.md) — the full spec with 30 ACs
-- [`specs/CONSTITUTION.md`](../../specs/CONSTITUTION.md) — architecture principles and spec process
-- [`specs/analyzers.md`](../../specs/analyzers.md) — PPDS.Analyzers project conventions (extended by PPDS015/016)

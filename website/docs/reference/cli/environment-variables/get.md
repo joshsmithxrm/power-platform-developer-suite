@@ -7,7 +7,7 @@ Get environment variable details
 ## Usage
 
 ```
-ppds environment-variables get [options]
+ppds environment-variables get <schemaName> [options]
 ```
 
 ## Arguments

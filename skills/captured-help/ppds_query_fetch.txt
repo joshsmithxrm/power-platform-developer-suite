@@ -8,18 +8,19 @@ Arguments:
   <fetchxml>  FetchXML query string. Can be omitted if using --file or --stdin.
 
 Options:
-  --file <file>                        Read FetchXML from a file
-  --stdin                              Read FetchXML from standard input
-  -p, --profile <profile>              Authentication profile name
-  -env, --environment <environment>    Override the environment URL. Takes precedence over profile's bound environment.
-  -t, --top <top>                      Limit the number of results returned
-  --page <page>                        Page number (1-based) for paged results
-  --paging-cookie <paging-cookie>      Paging cookie from previous query for continuation
-  -c, --count                          Include total record count in results
-  -q, --quiet                          Show only warnings and errors
-  -v, --verbose                        Show detailed output including debug messages
-  --debug                              Show trace-level diagnostic output
-  --correlation-id <correlation-id>    Correlation ID for distributed tracing
-  -f, --output-format <Text|Json|Csv>  Output format [default: Text]
-  -?, -h, --help                       Show help and usage information
+  --file <file>                          Read FetchXML from a file
+  --stdin                                Read FetchXML from standard input
+  -p, --profile <profile>                Authentication profile name
+  -e, -env, --environment <environment>  Override the environment URL. Takes precedence over profile's bound environment.
+  --top <top>                            Limit the number of results returned (at most 5000 per request; use --page to read further)
+  --page <page>                          Page number (1-based) for paged results
+  --paging-cookie <paging-cookie>        Paging cookie from previous query for continuation
+  --count                                Include total record count in results
+  -q, --quiet                            Show only warnings and errors
+  -v, --verbose                          Show detailed output including debug messages
+  --debug                                Show trace-level diagnostic output
+  --correlation-id <correlation-id>      Correlation ID for distributed tracing
+  -f, --output-format <Text|Json|Csv>    Output format [default: Text]
+  -o, --output <output>                  Save the CSV to this new file as UTF-8 instead of writing it to stdout. Needs --output-format Csv
+  -?, -h, --help                         Show help and usage information
 

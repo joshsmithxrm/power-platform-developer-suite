@@ -29,7 +29,6 @@ public sealed partial class FormService : IFormService
     private readonly ILogger<FormService> _logger;
     private readonly IEnvironmentConfirmationService _confirmation;
     private readonly IOrganizationBaseLanguageProvider _language;
-    private readonly FormMutationCoordinator? _mutations;
 
     private const int MainFormType = 2;
     private const int SystemFormComponentType = 60;
@@ -39,18 +38,20 @@ public sealed partial class FormService : IFormService
         IMetadataQueryService metadataService,
         ILogger<FormService> logger,
         IEnvironmentConfirmationService? confirmation = null,
-        FormMutationCoordinator? mutations = null,
         IOrganizationBaseLanguageProvider? baseLanguage = null)
     {
         _pool = pool ?? throw new ArgumentNullException(nameof(pool));
         _metadataService = metadataService ?? throw new ArgumentNullException(nameof(metadataService));
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
         _confirmation = confirmation ?? MissingEnvironmentConfirmationService.Instance;
-        _mutations = mutations;
         _language = baseLanguage ?? new OrganizationBaseLanguageProvider(pool);
     }
 
     // ── Read ──────────────────────────────────────────────────────────────
+
+    /// <summary>The fingerprint of a form's XML, which <c>forms get --unpublished</c> reports.</summary>
+    public static string ComputeDraftHash(string xml)
+        => Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(xml))).ToLowerInvariant();
 
     public async Task<ListResult<FormInfo>> ListAsync(string entityLogicalName, CancellationToken ct = default)
     {
@@ -63,6 +64,8 @@ public sealed partial class FormService : IFormService
             };
             query.Criteria.AddCondition("objecttypecode", ConditionOperator.Equal, entityLogicalName);
 
+            // Dataverse promises no order for a query that names none, so pages could overlap and miss a form.
+            query.AddOrder("formid", OrderType.Ascending);
             query.PageInfo = new PagingInfo { Count = 5000, PageNumber = 1 };
             var records = new List<Entity>();
             while (true)
@@ -130,8 +133,7 @@ public sealed partial class FormService : IFormService
         catch (PpdsException) { throw; }
         catch (Exception ex)
         {
-            throw new PpdsException(FormErrorCodes.FormNotFound,
-                $"Failed to get form '{formName}' for entity '{entityLogicalName}': {ex.Message}", ex);
+            throw Failed($"Failed to get form '{formName}' for entity '{entityLogicalName}'", ex);
         }
     }
 
@@ -148,7 +150,7 @@ public sealed partial class FormService : IFormService
 
             reporter?.ReportPhase("Validating", "Validating form XML");
             var doc = XDocument.Parse(request.FormXml);
-            FormXmlValidator.Validate(doc);
+            ReportWarnings(FormXmlValidator.Validate(doc), reporter);
 
             reporter?.ReportPhase("Writing", "Updating systemform record");
             await SubmitFormXmlAsync(request.FormXml, formId, versions, ct);
@@ -159,8 +161,7 @@ public sealed partial class FormService : IFormService
         catch (PpdsException) { throw; }
         catch (Exception ex)
         {
-            throw new PpdsException(FormErrorCodes.InvalidFormXml,
-                $"Failed to set form XML for '{request.FormName}': {ex.Message}", ex);
+            throw Failed($"Failed to set form XML for '{request.FormName}'", ex);
         }
     }
 
@@ -182,7 +183,7 @@ public sealed partial class FormService : IFormService
                 .Attribute("id")?.Value ?? string.Empty;
 
             reporter?.ReportPhase("Writing", $"Adding tab '{request.Label}'");
-            await WriteFormXmlAsync(doc, formId, versions, entityLogicalName, request.SolutionUniqueName, request.Publish, ct);
+            await WriteFormXmlAsync(doc, formId, versions, entityLogicalName, request.SolutionUniqueName, request.Publish, reporter, ct);
 
             return new TabResult(Guid.TryParse(newTabId.Trim('{', '}'), out var g) ? g : Guid.Empty, request.Label);
         }
@@ -190,8 +191,7 @@ public sealed partial class FormService : IFormService
         catch (PpdsException) { throw; }
         catch (Exception ex)
         {
-            throw new PpdsException(FormErrorCodes.InvalidFormXml,
-                $"Failed to add tab to form '{request.FormName}': {ex.Message}", ex);
+            throw Failed($"Failed to add tab to form '{request.FormName}'", ex);
         }
     }
 
@@ -208,14 +208,13 @@ public sealed partial class FormService : IFormService
             FormXmlEditor.UpdateTab(doc, request, await _language.GetBaseLanguageAsync(ct));
 
             reporter?.ReportPhase("Writing", $"Updating tab '{request.TabLabel}'");
-            await WriteFormXmlAsync(doc, formId, versions, entityLogicalName, request.SolutionUniqueName, request.Publish, ct);
+            await WriteFormXmlAsync(doc, formId, versions, entityLogicalName, request.SolutionUniqueName, request.Publish, reporter, ct);
         }
         catch (OperationCanceledException) { throw; }
         catch (PpdsException) { throw; }
         catch (Exception ex)
         {
-            throw new PpdsException(FormErrorCodes.InvalidFormXml,
-                $"Failed to update tab '{request.TabLabel}' on form '{request.FormName}': {ex.Message}", ex);
+            throw Failed($"Failed to update tab '{request.TabLabel}' on form '{request.FormName}'", ex);
         }
     }
 
@@ -232,14 +231,13 @@ public sealed partial class FormService : IFormService
             FormXmlEditor.RemoveTab(doc, request.TabLabel, await _language.GetBaseLanguageAsync(ct));
 
             reporter?.ReportPhase("Writing", $"Removing tab '{request.TabLabel}'");
-            await WriteFormXmlAsync(doc, formId, versions, entityLogicalName, request.SolutionUniqueName, request.Publish, ct);
+            await WriteFormXmlAsync(doc, formId, versions, entityLogicalName, request.SolutionUniqueName, request.Publish, reporter, ct);
         }
         catch (OperationCanceledException) { throw; }
         catch (PpdsException) { throw; }
         catch (Exception ex)
         {
-            throw new PpdsException(FormErrorCodes.InvalidFormXml,
-                $"Failed to remove tab '{request.TabLabel}' from form '{request.FormName}': {ex.Message}", ex);
+            throw Failed($"Failed to remove tab '{request.TabLabel}' from form '{request.FormName}'", ex);
         }
     }
 
@@ -272,8 +270,7 @@ public sealed partial class FormService : IFormService
         catch (PpdsException) { throw; }
         catch (Exception ex)
         {
-            throw new PpdsException(FormErrorCodes.FormNotFound,
-                $"Failed to find tab '{request.TabLabel}' on form '{request.FormName}': {ex.Message}", ex);
+            throw Failed($"Failed to find tab '{request.TabLabel}' on form '{request.FormName}'", ex);
         }
     }
 
@@ -289,14 +286,12 @@ public sealed partial class FormService : IFormService
                 await FetchFormRecordAsync(request.EntityLogicalName, request.FormName, requireMainForm: true, ct, requireCustomizable: true);
 
             var doc = XDocument.Parse(formXmlStr!);
-            FormXmlEditor.AddSection(doc, request, await _language.GetBaseLanguageAsync(ct));
-
-            var newSection = doc.Descendants("section").Last();
+            var newSection = FormXmlEditor.AddSectionElement(doc, request, await _language.GetBaseLanguageAsync(ct));
             var sectionIdStr = (string?)newSection.Attribute("id") ?? string.Empty;
             Guid.TryParse(sectionIdStr.Trim('{', '}'), out var sectionId);
 
             reporter?.ReportPhase("Writing", $"Adding section '{request.Label}'");
-            await WriteFormXmlAsync(doc, formId, versions, entityLogicalName, request.SolutionUniqueName, request.Publish, ct);
+            await WriteFormXmlAsync(doc, formId, versions, entityLogicalName, request.SolutionUniqueName, request.Publish, reporter, ct);
 
             return new SectionResult(sectionId, request.Label, request.TabLabel);
         }
@@ -304,8 +299,7 @@ public sealed partial class FormService : IFormService
         catch (PpdsException) { throw; }
         catch (Exception ex)
         {
-            throw new PpdsException(FormErrorCodes.InvalidFormXml,
-                $"Failed to add section to form '{request.FormName}': {ex.Message}", ex);
+            throw Failed($"Failed to add section to form '{request.FormName}'", ex);
         }
     }
 
@@ -322,14 +316,13 @@ public sealed partial class FormService : IFormService
             FormXmlEditor.UpdateSection(doc, request, await _language.GetBaseLanguageAsync(ct));
 
             reporter?.ReportPhase("Writing", $"Updating section '{request.SectionLabel}'");
-            await WriteFormXmlAsync(doc, formId, versions, entityLogicalName, request.SolutionUniqueName, request.Publish, ct);
+            await WriteFormXmlAsync(doc, formId, versions, entityLogicalName, request.SolutionUniqueName, request.Publish, reporter, ct);
         }
         catch (OperationCanceledException) { throw; }
         catch (PpdsException) { throw; }
         catch (Exception ex)
         {
-            throw new PpdsException(FormErrorCodes.InvalidFormXml,
-                $"Failed to update section '{request.SectionLabel}' on form '{request.FormName}': {ex.Message}", ex);
+            throw Failed($"Failed to update section '{request.SectionLabel}' on form '{request.FormName}'", ex);
         }
     }
 
@@ -346,14 +339,13 @@ public sealed partial class FormService : IFormService
             FormXmlEditor.RemoveSection(doc, request.SectionLabel, await _language.GetBaseLanguageAsync(ct));
 
             reporter?.ReportPhase("Writing", $"Removing section '{request.SectionLabel}'");
-            await WriteFormXmlAsync(doc, formId, versions, entityLogicalName, request.SolutionUniqueName, request.Publish, ct);
+            await WriteFormXmlAsync(doc, formId, versions, entityLogicalName, request.SolutionUniqueName, request.Publish, reporter, ct);
         }
         catch (OperationCanceledException) { throw; }
         catch (PpdsException) { throw; }
         catch (Exception ex)
         {
-            throw new PpdsException(FormErrorCodes.InvalidFormXml,
-                $"Failed to remove section '{request.SectionLabel}' from form '{request.FormName}': {ex.Message}", ex);
+            throw Failed($"Failed to remove section '{request.SectionLabel}' from form '{request.FormName}'", ex);
         }
     }
 
@@ -392,8 +384,7 @@ public sealed partial class FormService : IFormService
         catch (PpdsException) { throw; }
         catch (Exception ex)
         {
-            throw new PpdsException(FormErrorCodes.FormNotFound,
-                $"Failed to find section '{request.SectionLabel}' on form '{request.FormName}': {ex.Message}", ex);
+            throw Failed($"Failed to find section '{request.SectionLabel}' on form '{request.FormName}'", ex);
         }
     }
 
@@ -463,11 +454,11 @@ public sealed partial class FormService : IFormService
             {
                 reporter?.ReportPhase("Writing", $"Adding {added.Count} field(s) to section '{request.SectionLabel}'");
                 ct.ThrowIfCancellationRequested();
-                await WriteFormXmlAsync(doc, formId, versions, entityLogicalName, request.SolutionUniqueName, request.Publish, ct);
+                await WriteFormXmlAsync(doc, formId, versions, entityLogicalName, request.SolutionUniqueName, request.Publish, reporter, ct);
             }
             else
             {
-                FormXmlValidator.Validate(doc);
+                ReportWarnings(FormXmlValidator.Validate(doc), reporter);
                 reporter?.ReportPhase("Unchanged", $"Requested fields are already present in section '{request.SectionLabel}'.");
                 ct.ThrowIfCancellationRequested();
                 // Explicit solution/publication requests keep their established effects, without an XML update.
@@ -485,8 +476,7 @@ public sealed partial class FormService : IFormService
         catch (PpdsException) { throw; }
         catch (Exception ex)
         {
-            throw new PpdsException(FormErrorCodes.InvalidFormXml,
-                $"Failed to add fields to form '{request.FormName}': {ex.Message}", ex);
+            throw Failed($"Failed to add fields to form '{request.FormName}'", ex);
         }
     }
 
@@ -505,14 +495,13 @@ public sealed partial class FormService : IFormService
             FormXmlEditor.RemoveField(doc, request.FieldLogicalName, section);
 
             reporter?.ReportPhase("Writing", $"Removing field '{request.FieldLogicalName}'");
-            await WriteFormXmlAsync(doc, formId, versions, entityLogicalName, request.SolutionUniqueName, request.Publish, ct);
+            await WriteFormXmlAsync(doc, formId, versions, entityLogicalName, request.SolutionUniqueName, request.Publish, reporter, ct);
         }
         catch (OperationCanceledException) { throw; }
         catch (PpdsException) { throw; }
         catch (Exception ex)
         {
-            throw new PpdsException(FormErrorCodes.InvalidFormXml,
-                $"Failed to remove field '{request.FieldLogicalName}' from form '{request.FormName}': {ex.Message}", ex);
+            throw Failed($"Failed to remove field '{request.FieldLogicalName}' from form '{request.FormName}'", ex);
         }
     }
 
@@ -550,14 +539,13 @@ public sealed partial class FormService : IFormService
             var doc = XDocument.Parse(formXmlStr!);
             FormXmlEditor.AddSubgrid(doc, request, await _language.GetBaseLanguageAsync(ct));
 
-            await WriteFormXmlAsync(doc, formId, versions, entityLogicalName, request.SolutionUniqueName, request.Publish, ct);
+            await WriteFormXmlAsync(doc, formId, versions, entityLogicalName, request.SolutionUniqueName, request.Publish, reporter, ct);
         }
         catch (OperationCanceledException) { throw; }
         catch (PpdsException) { throw; }
         catch (Exception ex)
         {
-            throw new PpdsException(FormErrorCodes.FormNotFound,
-                $"Failed to add subgrid to form '{request.FormName}': {ex.Message}", ex);
+            throw Failed($"Failed to add subgrid to form '{request.FormName}'", ex);
         }
     }
 
@@ -572,14 +560,13 @@ public sealed partial class FormService : IFormService
             var doc = XDocument.Parse(formXmlStr!);
             FormXmlEditor.RemoveSubgrid(doc, request.Label, await _language.GetBaseLanguageAsync(ct));
 
-            await WriteFormXmlAsync(doc, formId, versions, entityLogicalName, request.SolutionUniqueName, request.Publish, ct);
+            await WriteFormXmlAsync(doc, formId, versions, entityLogicalName, request.SolutionUniqueName, request.Publish, reporter, ct);
         }
         catch (OperationCanceledException) { throw; }
         catch (PpdsException) { throw; }
         catch (Exception ex)
         {
-            throw new PpdsException(FormErrorCodes.FormNotFound,
-                $"Failed to remove subgrid '{request.Label}' from form '{request.FormName}': {ex.Message}", ex);
+            throw Failed($"Failed to remove subgrid '{request.Label}' from form '{request.FormName}'", ex);
         }
     }
 
@@ -656,7 +643,7 @@ public sealed partial class FormService : IFormService
                 $"Form '{formName}' not found for entity '{entityLogicalName}'.");
 
         if (result.Entities.Count > 1)
-            throw new PpdsException("Forms.AmbiguousForm", $"More than one form matches '{formName}'. Use its form ID.");
+            throw new PpdsException(FormErrorCodes.AmbiguousForm, $"More than one form matches '{formName}'. Use its form ID.");
 
         var form = result.Entities[0];
         var formType = form.GetAttributeValue<OptionSetValue>("type")?.Value ?? 0;
@@ -683,14 +670,21 @@ public sealed partial class FormService : IFormService
         string entityLogicalName,
         string? solutionUniqueName,
         bool publish,
+        IProgressReporter? reporter,
         CancellationToken ct)
     {
         var xml = doc.ToString(SaveOptions.DisableFormatting);
-        FormXmlValidator.Validate(XDocument.Parse(xml));
+        ReportWarnings(FormXmlValidator.Validate(XDocument.Parse(xml)), reporter);
 
         await SubmitFormXmlAsync(xml, formId, versions, ct);
 
         await ApplyRequestedSideEffectsAsync(formId, entityLogicalName, solutionUniqueName, publish, formXmlWritten: true, ct);
+    }
+
+    private static void ReportWarnings(IReadOnlyList<string> warnings, IProgressReporter? reporter)
+    {
+        foreach (var warning in warnings)
+            reporter?.ReportWarning(warning);
     }
 
     /// <summary>
@@ -739,6 +733,13 @@ public sealed partial class FormService : IFormService
             }
         }
     }
+
+    /// <summary>
+    /// What stopped a form command, with the code of that failure. <see cref="FormErrorCodes.InvalidFormXml"/> is only for
+    /// form XML that cannot be read, not for a lost connection or a refusal by Dataverse (#1672).
+    /// </summary>
+    private static PpdsException Failed(string what, Exception ex)
+        => new(ex is System.Xml.XmlException ? FormErrorCodes.InvalidFormXml : ExceptionMapper.Map(ex).Code, $"{what}: {ex.Message}", ex);
 
     private readonly record struct FormVersions(string? Published, string? Draft);
 
@@ -858,7 +859,7 @@ public sealed partial class FormService : IFormService
             Guid.TryParse(idStr.Trim('{', '}'), out var sectionId);
             var sectionName = (string?)section.Attribute("name") ?? string.Empty;
             var label = FormXmlEditor.GetLabel(section, languageCode) ?? string.Empty;
-            var columns = int.TryParse((string?)section.Attribute("columns"), out var c) ? c : 1;
+            var columns = ParseSectionColumns((string?)section.Attribute("columns"));
 
             var fields = new List<FieldDetail>();
             var subgrids = new List<SubgridDetail>();
@@ -896,6 +897,11 @@ public sealed partial class FormService : IFormService
 
         return result;
     }
+
+    // Dataverse stores one "1" per column ("11" is two columns); a plain number such as "2" also occurs.
+    private static int ParseSectionColumns(string? value)
+        => !string.IsNullOrEmpty(value) && value.All(c => c == '1') ? value.Length
+            : int.TryParse(value, out var columns) ? columns : 1;
 
     private static string FormTypeName(int typeCode) => typeCode switch
     {

@@ -12,6 +12,15 @@ Statistics and health information for the connection pool.
 
 ## Members
 
+### Constructors
+
+#### PoolStatistics()
+
+`PoolStatistics()`
+
+Documentation summary unavailable. This public member is included from assembly metadata.
+
+
 ### Properties
 
 #### ActiveConnections
@@ -91,4 +100,3 @@ Gets the total backoff time accumulated from all throttle events.
 `int TotalConnections { get; set; }`
 
 Gets the total number of connections (active + idle).
-

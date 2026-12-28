@@ -1,4 +1,3 @@
-using PPDS.Cli.Commands.Query;
 using PPDS.Cli.Infrastructure.Output;
 using PPDS.Cli.Tests.TestHelpers;
 using PPDS.Dataverse.Query;
@@ -16,28 +15,27 @@ namespace PPDS.Cli.Tests.Infrastructure.Output;
 [Collection(nameof(ConsoleCaptureCollection))]
 public class QueryResultTableIdTests
 {
-    public static TheoryData<int, string> TerminalWidthsAndWriters()
+    public static TheoryData<int> TerminalWidths()
     {
-        var data = new TheoryData<int, string>();
+        var data = new TheoryData<int>();
         foreach (var width in new[] { 80, 120 })
         {
-            data.Add(width, "sql");
-            data.Add(width, "fetch");
+            data.Add(width);
         }
 
         return data;
     }
 
     [Theory]
-    [MemberData(nameof(TerminalWidthsAndWriters))]
-    public void IdColumnAlone_PrintsEveryIdWhole(int terminalWidth, string writer)
+    [MemberData(nameof(TerminalWidths))]
+    public void IdColumnAlone_PrintsEveryIdWhole(int terminalWidth)
     {
         var ids = new[] { Guid.NewGuid(), Guid.NewGuid() };
         var result = Result(
             [new QueryColumn { LogicalName = "systemuserid", DataType = QueryColumnType.Guid }],
             ids.Select(id => Row(("systemuserid", QueryValue.Simple(id)))).ToArray());
 
-        var output = Render(result, writer);
+        var output = Render(result);
 
         foreach (var id in ids)
         {
@@ -48,8 +46,8 @@ public class QueryResultTableIdTests
     }
 
     [Theory]
-    [MemberData(nameof(TerminalWidthsAndWriters))]
-    public void IdColumnsBesideLongTextColumns_PrintEveryIdWhole_AndShortenTheText(int terminalWidth, string writer)
+    [MemberData(nameof(TerminalWidths))]
+    public void IdColumnsBesideLongTextColumns_PrintEveryIdWhole_AndShortenTheText(int terminalWidth)
     {
         // Each text value alone is as wide as the terminal, so the text columns, not the ids, give way.
         var longText = new string('x', terminalWidth);
@@ -69,7 +67,7 @@ public class QueryResultTableIdTests
                 ("name", QueryValue.Simple(longText)),
                 ("owner", QueryValue.Simple(ownerIds[i].ToString())))).ToArray());
 
-        var output = Render(result, writer);
+        var output = Render(result);
 
         foreach (var id in ids.Concat(ownerIds))
         {
@@ -83,8 +81,8 @@ public class QueryResultTableIdTests
     }
 
     [Theory]
-    [MemberData(nameof(TerminalWidthsAndWriters))]
-    public void LookupColumn_ShowsTheShortenedNameNotTheId(int terminalWidth, string writer)
+    [MemberData(nameof(TerminalWidths))]
+    public void LookupColumn_ShowsTheShortenedNameNotTheId(int terminalWidth)
     {
         // A lookup prints its record name, not its id, so the column keeps its usual width.
         var longName = new string('n', terminalWidth);
@@ -97,31 +95,29 @@ public class QueryResultTableIdTests
                 ("parentcustomerid", QueryValue.Lookup(Guid.NewGuid(), "account", longName)),
                 ("contactid", QueryValue.Simple(Guid.NewGuid())))]);
 
-        var output = Render(result, writer);
+        var output = Render(result);
 
         Assert.DoesNotContain(longName, output);
         Assert.Contains(new string('n', 17) + "...", output);
     }
 
     [Theory]
-    [MemberData(nameof(TerminalWidthsAndWriters))]
-    public void SingleColumnResult_PrintsEveryValueWhole(int terminalWidth, string writer)
+    [MemberData(nameof(TerminalWidths))]
+    public void SingleColumnResult_PrintsEveryValueWhole(int terminalWidth)
     {
         var longText = new string('y', terminalWidth + 5);
         var result = Result(
             [new QueryColumn { LogicalName = "name", DataType = QueryColumnType.String }],
             [Row(("name", QueryValue.Simple(longText))), Row(("name", QueryValue.Simple("short")))]);
 
-        var output = Render(result, writer);
+        var output = Render(result);
 
         Assert.Contains(longText, output);
         Assert.DoesNotContain("...", output);
     }
 
-    [Theory]
-    [InlineData("sql")]
-    [InlineData("fetch")]
-    public void SingleColumnResult_OneLongValue_DoesNotWidenTheOtherLines(string writer)
+    [Fact]
+    public void SingleColumnResult_OneLongValue_DoesNotWidenTheOtherLines()
     {
         var longText = new string('z', 20_000);
         var rows = new List<IReadOnlyDictionary<string, QueryValue>>
@@ -140,7 +136,7 @@ public class QueryResultTableIdTests
             [new QueryColumn { LogicalName = "description", DataType = QueryColumnType.Memo }],
             rows.ToArray());
 
-        var output = Render(result, writer);
+        var output = Render(result);
 
         var lines = Lines(output);
         Assert.Contains(longText, lines);
@@ -153,10 +149,8 @@ public class QueryResultTableIdTests
         AssertLengthBounded(output, longText.Length, rows.Count);
     }
 
-    [Theory]
-    [InlineData("sql")]
-    [InlineData("fetch")]
-    public void SingleColumnResult_PaddedIdText_IsWholeAndDoesNotWidenTheOtherLines(string writer)
+    [Fact]
+    public void SingleColumnResult_PaddedIdText_IsWholeAndDoesNotWidenTheOtherLines()
     {
         var id = Guid.NewGuid();
         var padding = new string(' ', 10_000);
@@ -170,7 +164,7 @@ public class QueryResultTableIdTests
             [new QueryColumn { LogicalName = "ownerid", DataType = QueryColumnType.String }],
             rows.ToArray());
 
-        var output = Render(result, writer);
+        var output = Render(result);
 
         var lines = Lines(output);
         Assert.Contains(paddedId, lines);
@@ -180,8 +174,8 @@ public class QueryResultTableIdTests
     }
 
     [Theory]
-    [MemberData(nameof(TerminalWidthsAndWriters))]
-    public void PaddedIdTextBesideText_PrintsTheIdWhole_WithoutItsPadding(int terminalWidth, string writer)
+    [MemberData(nameof(TerminalWidths))]
+    public void PaddedIdTextBesideText_PrintsTheIdWhole_WithoutItsPadding(int terminalWidth)
     {
         // Guid.TryParse ignores surrounding white space of any length.
         var padding = new string(' ', 10_000);
@@ -198,7 +192,7 @@ public class QueryResultTableIdTests
                 Row(("name", QueryValue.Simple("fourth"))),
             ]);
 
-        var output = Render(result, writer);
+        var output = Render(result);
 
         foreach (var id in ids)
         {
@@ -210,8 +204,8 @@ public class QueryResultTableIdTests
     }
 
     [Theory]
-    [MemberData(nameof(TerminalWidthsAndWriters))]
-    public void IdTextPaddedInside_DoesNotWidenItsColumn(int terminalWidth, string writer)
+    [MemberData(nameof(TerminalWidths))]
+    public void IdTextPaddedInside_DoesNotWidenItsColumn(int terminalWidth)
     {
         // The "X" form also allows white space of any length between its parts.
         var id = Guid.NewGuid();
@@ -227,7 +221,7 @@ public class QueryResultTableIdTests
                 Row(("name", QueryValue.Simple("second"))),
             ]);
 
-        var output = Render(result, writer);
+        var output = Render(result);
 
         var lines = TableLines(output);
         AssertLines(
@@ -246,23 +240,18 @@ public class QueryResultTableIdTests
     }
 
     [Theory]
-    [InlineData("D", 36, "sql")]
-    [InlineData("D", 36, "fetch")]
-    [InlineData("N", 32, "sql")]
-    [InlineData("N", 32, "fetch")]
-    [InlineData("B", 38, "sql")]
-    [InlineData("B", 38, "fetch")]
-    [InlineData("P", 38, "sql")]
-    [InlineData("P", 38, "fetch")]
-    [InlineData("X", 68, "sql")]
-    [InlineData("X", 68, "fetch")]
-    public void OversizedIdVerbatim_StandardForms_StillWidenTheirColumn(string format, int width, string writer)
+    [InlineData("D", 36)]
+    [InlineData("N", 32)]
+    [InlineData("B", 38)]
+    [InlineData("P", 38)]
+    [InlineData("X", 68)]
+    public void OversizedIdVerbatim_StandardForms_StillWidenTheirColumn(string format, int width)
     {
         var text = FixedId.ToString(format);
         Assert.Equal(width, text.Length);
         var result = OwnerAndNameResult((text, "first"), (null, "second"), ("short", "third"));
 
-        var lines = TableLines(Render(result, writer));
+        var lines = TableLines(Render(result));
 
         AssertLines(
             [
@@ -277,14 +266,11 @@ public class QueryResultTableIdTests
     }
 
     [Theory]
-    [InlineData(1, 0, "sql")]
-    [InlineData(1, 0, "fetch")]
-    [InlineData(1, 5, "sql")]
-    [InlineData(1, 5, "fetch")]
-    [InlineData(1_000, 0, "sql")]
-    [InlineData(1_000, 0, "fetch")]
+    [InlineData(1, 0)]
+    [InlineData(1, 5)]
+    [InlineData(1_000, 0)]
     public void OversizedIdVerbatim_SpacedX_PrintsExactTextAndWidensOnlyItsOwnRow(
-        int innerSpaces, int outerSpaces, string writer)
+        int innerSpaces, int outerSpaces)
     {
         var outer = new string(' ', outerSpaces);
         var oversized = outer + SpacedX(FixedId, innerSpaces) + outer;
@@ -295,7 +281,7 @@ public class QueryResultTableIdTests
         var result = OwnerAndNameResult(
             (normal, "first"), (oversized, "second"), (null, "third"), (longText, longText));
 
-        var lines = TableLines(Render(result, writer));
+        var lines = TableLines(Render(result));
 
         // The 36-character id sets the column width. The oversized id does not.
         AssertLines(
@@ -316,13 +302,10 @@ public class QueryResultTableIdTests
     }
 
     [Theory]
-    [InlineData("brokenHex", "sql")]
-    [InlineData("brokenHex", "fetch")]
-    [InlineData("trailingText", "sql")]
-    [InlineData("trailingText", "fetch")]
-    [InlineData("plainText", "sql")]
-    [InlineData("plainText", "fetch")]
-    public void OversizedIdVerbatim_LongNearMiss_IsStillShortened(string kind, string writer)
+    [InlineData("brokenHex")]
+    [InlineData("trailingText")]
+    [InlineData("plainText")]
+    public void OversizedIdVerbatim_LongNearMiss_IsStillShortened(string kind)
     {
         var nearMiss = kind switch
         {
@@ -334,7 +317,7 @@ public class QueryResultTableIdTests
         Assert.False(Guid.TryParse(nearMiss, out _));
         var result = OwnerAndNameResult((nearMiss, "first"), (null, "second"));
 
-        var lines = TableLines(Render(result, writer));
+        var lines = TableLines(Render(result));
 
         AssertLines(
             [
@@ -347,19 +330,17 @@ public class QueryResultTableIdTests
     }
 
     [Theory]
-    [InlineData(1, "sql")]
-    [InlineData(1, "fetch")]
-    [InlineData(1_000, "sql")]
-    [InlineData(1_000, "fetch")]
-    public void OversizedIdVerbatim_OtherRowsAreIdentical_AndGrowthIsBounded(int innerSpaces, string writer)
+    [InlineData(1)]
+    [InlineData(1_000)]
+    public void OversizedIdVerbatim_OtherRowsAreIdentical_AndGrowthIsBounded(int innerSpaces)
     {
         var oversized = SpacedX(FixedId, innerSpaces);
         var before = Enumerable.Range(0, 50).Select<int, (string?, string)>(i => (FixedId.ToString("D"), $"before {i}")).ToArray();
         var after = Enumerable.Range(0, 50).Select<int, (string?, string)>(i => (null, $"after {i}")).ToArray();
 
-        var withId = Render(OwnerAndNameResult([.. before, (oversized, "target"), .. after]), writer);
-        var withoutRow = Render(OwnerAndNameResult([.. before, .. after]), writer);
-        var withEmptyCell = Render(OwnerAndNameResult([.. before, (null, "target"), .. after]), writer);
+        var withId = Render(OwnerAndNameResult([.. before, (oversized, "target"), .. after]));
+        var withoutRow = Render(OwnerAndNameResult([.. before, .. after]));
+        var withEmptyCell = Render(OwnerAndNameResult([.. before, (null, "target"), .. after]));
 
         // The header and the separator come before the 50 rows above the oversized id.
         const int targetLine = 52;
@@ -419,7 +400,7 @@ public class QueryResultTableIdTests
         Assert.True(expected == widest, $"widest line {widest}, expected {expected}, for a {terminalWidth}-column terminal");
     }
 
-    private static string Render(QueryResult result, string writer)
+    private static string Render(QueryResult result)
     {
         var originalOut = Console.Out;
         var originalError = Console.Error;
@@ -429,14 +410,7 @@ public class QueryResultTableIdTests
         Console.SetError(stderr);
         try
         {
-            if (writer == "fetch")
-            {
-                FetchCommand.WriteTableOutput(result);
-            }
-            else
-            {
-                QueryResultFormatter.WriteTableOutput(result, verbose: false);
-            }
+            QueryResultFormatter.WriteTableOutput(result, verbose: false);
         }
         finally
         {

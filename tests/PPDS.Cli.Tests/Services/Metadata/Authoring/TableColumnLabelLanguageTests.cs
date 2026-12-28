@@ -12,7 +12,7 @@ namespace PPDS.Cli.Tests.Services.Metadata.Authoring;
 
 /// <summary>
 /// AC-147: table and typed-column label updates write base-language labels (here an English-base organisation, LCID 1033)
-/// with MergeLabels, never re-send an unrequested label, and report <c>BASE_LANGUAGE_LABEL_ONLY</c> when the label Dataverse
+/// with MergeLabels, never re-send an unrequested label, and report <c>MetadataAuthoring.BaseLanguageLabelOnly</c> when the label Dataverse
 /// shows the caller is a stored label in another language that differs from the requested text. A non-1033 base is
 /// covered by <see cref="BaseLanguageLabelWriteTests"/>.
 /// </summary>
@@ -23,7 +23,6 @@ public sealed class TableColumnLabelLanguageTests
     private const string Column = "new_text";
 
     [Fact]
-    [Trait("AC", "AC-147")]
     public async Task TableUpdate_ForANonEnglishUser_MergesEnglishLabels_AndReportsEachUnchangedShownLabel()
     {
         var f = new Fixture(userLanguage: 1036);
@@ -54,7 +53,6 @@ public sealed class TableColumnLabelLanguageTests
     }
 
     [Fact]
-    [Trait("AC", "AC-147")]
     public async Task TableUpdate_WithoutALabel_ReadsNothing_AndStillMerges()
     {
         var f = new Fixture(userLanguage: 1036);
@@ -73,7 +71,6 @@ public sealed class TableColumnLabelLanguageTests
     }
 
     [Fact]
-    [Trait("AC", "AC-147")]
     public async Task TableUpdate_NoNotice_ForAnEnglishUser_OrWhenTheShownLabelAlreadyReadsTheText()
     {
         Assert.Empty((await new Fixture(userLanguage: 1033).Service.UpdateTableAsync(new UpdateTableRequest
@@ -87,7 +84,6 @@ public sealed class TableColumnLabelLanguageTests
     }
 
     [Fact]
-    [Trait("AC", "AC-147")]
     public async Task TypedColumnUpdate_ForANonEnglishUser_MergesEnglishLabels_AndReportsTheUnchangedShownLabels()
     {
         var f = new Fixture(userLanguage: 1036);
@@ -106,7 +102,6 @@ public sealed class TableColumnLabelLanguageTests
     }
 
     [Fact]
-    [Trait("AC", "AC-147")]
     public async Task TypedColumnUpdate_WithoutALabel_SendsNoLabel_AndGivesNoNotice()
     {
         var f = new Fixture(userLanguage: 1036);
@@ -123,7 +118,6 @@ public sealed class TableColumnLabelLanguageTests
     }
 
     [Fact]
-    [Trait("AC", "AC-147")]
     public async Task DryRuns_ReturnNoNotices_AndSendNothing()
     {
         // Table and column update dry-runs are input-only (their documented scope): they read nothing, so they give

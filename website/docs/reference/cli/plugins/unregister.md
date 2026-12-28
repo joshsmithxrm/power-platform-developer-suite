@@ -7,7 +7,7 @@ Unregister plugin entities from Dataverse
 ## Usage
 
 ```
-ppds plugins unregister [options]
+ppds plugins unregister <type> <name-or-id> [options]
 ```
 
 ## Arguments
@@ -21,10 +21,11 @@ ppds plugins unregister [options]
 
 | Long | Short | Type | Default | Description |
 | --- | --- | --- | --- | --- |
+| `--cascade` |  | `bool` |  | Also delete everything registered under it: types, steps and images |
+| `--confirm-env` |  | `string` |  | Confirm writing to this environment, by its full URL. Not needed for a sandbox, developer or trial environment, unless it is saved as Production |
 | `--correlation-id` |  | `string` |  | Correlation ID for distributed tracing |
 | `--debug` |  | `bool` |  | Show trace-level diagnostic output |
-| `--environment` | `-env` | `string` |  | Override the environment URL. Takes precedence over profile's bound environment. |
-| `--force` | `-f` | `bool` |  | Force cascade delete of all child entities |
+| `--environment` | `-e` | `string` |  | Override the environment URL. Takes precedence over profile's bound environment. |
 | `--output-format` | `-f` | `OutputFormat` |  | Output format |
 | `--profile` | `-p` | `string` |  | Authentication profile name |
 | `--quiet` | `-q` | `bool` |  | Show only warnings and errors |

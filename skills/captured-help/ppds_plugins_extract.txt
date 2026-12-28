@@ -5,15 +5,17 @@ Usage:
   ppds plugins extract [options]
 
 Options:
-  -i, --input <input>                [Required] Path to assembly (.dll) or plugin package (.nupkg)
-  -o, --output <output>              Output file path (default: registrations.json in input directory)
-  -s, --solution <solution>          Solution unique name to add components to
-  -f, --force                        Overwrite existing file without merging
-  --reference-dir <reference-dir>    Additional directory to search for referenced assemblies (repeatable). Use when a plugin's dependencies live outside the input assembly's own folder.
-  -q, --quiet                        Show only warnings and errors
-  -v, --verbose                      Show detailed output including debug messages
-  --debug                            Show trace-level diagnostic output
-  --correlation-id <correlation-id>  Correlation ID for distributed tracing
-  -f, --output-format <Text|Json>    Output format [default: Text]
-  -?, -h, --help                     Show help and usage information
+  --input <input>                                [Required] Path to assembly (.dll) or plugin package (.nupkg)
+  -o, --output <output>                          Output file path (default: registrations.json in input directory)
+  -s, --solution <solution>                      Solution unique name to add components to
+  --overwrite                                    Replace an existing file instead of merging into it
+  --stdout                                       Print the configuration instead of writing the file. It is what would be written, so it is merged with an existing file unless --overwrite is given
+  --reference-dir <reference-dir>                Additional directory to search for referenced assemblies (repeatable). Use when a plugin's dependencies live outside the input assembly's own folder.
+  --registration-version <registration-version>  Registration contract: 1.0 (legacy: deploy preserves omitted optional properties) or 2.0 (deploy resets omitted optional properties to PPDS defaults; extraction does not inherit earlier file overrides); an existing file keeps its version unless you give this option, and a new file gets 2.0. secureConfiguration is never written to the output; it is write-only (never read back or compared), and under either version deploy preserves it when omitted, so it cannot be cleared by omission
+  -q, --quiet                                    Show only warnings and errors
+  -v, --verbose                                  Show detailed output including debug messages
+  --debug                                        Show trace-level diagnostic output
+  --correlation-id <correlation-id>              Correlation ID for distributed tracing
+  -f, --output-format <Text|Json>                Output format [default: Text]
+  -?, -h, --help                                 Show help and usage information
 

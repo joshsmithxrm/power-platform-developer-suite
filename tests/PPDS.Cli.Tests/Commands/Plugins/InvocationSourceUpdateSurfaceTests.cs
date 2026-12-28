@@ -1,3 +1,4 @@
+using PPDS.Cli.Tests.TestHelpers;
 using System.Text.Json;
 using Microsoft.Extensions.DependencyInjection;
 using Moq;
@@ -15,9 +16,9 @@ namespace PPDS.Cli.Tests.Commands.Plugins;
 public sealed class InvocationSourceUpdateSurfaceTests
 {
     [Theory]
-    [InlineData(ErrorCodes.Plugin.UpdateNotPersisted)]
-    [InlineData(ErrorCodes.Plugin.VerificationFailed)]
-    public async Task CliUpdateStep_VerificationFailureIsNonSuccess(string errorCode)
+    [InlineData(ErrorCodes.Plugin.UpdateNotPersisted, ExitCodes.Failure)]
+    [InlineData(ErrorCodes.Plugin.VerificationFailed, ExitCodes.Incomplete)]
+    public async Task CliUpdateStep_VerificationFailureIsNonSuccess(string errorCode, int expectedExit)
     {
         var stepId = Guid.NewGuid();
         var safeMessage = errorCode == ErrorCodes.Plugin.UpdateNotPersisted
@@ -41,11 +42,11 @@ public sealed class InvocationSourceUpdateSurfaceTests
             {
                 Assert.Equal(cancellation.Token, token);
                 providerCalls++;
-                return Task.FromResult(new ServiceCollection().AddSingleton(registration.Object).BuildServiceProvider());
+                return Task.FromResult(new ServiceCollection().AddEnvironmentConfirmation().AddSingleton(registration.Object).BuildServiceProvider());
             },
             outputWriter: new JsonOutputWriter(output));
 
-        Assert.Equal(ExitCodes.Failure, exit);
+        Assert.Equal(expectedExit, exit);
         using var json = JsonDocument.Parse(output.ToString());
         Assert.False(json.RootElement.GetProperty("success").GetBoolean());
         Assert.Equal(errorCode, json.RootElement.GetProperty("error").GetProperty("code").GetString());
@@ -81,7 +82,7 @@ public sealed class InvocationSourceUpdateSurfaceTests
         var exit = await UpdateCommand.ExecuteStepUpdateAsync(
             stepId.ToString(), null, null, null, null, null, null, null, "Parent", null, null, null,
             new GlobalOptionValues { OutputFormat = OutputFormat.Json }, cancellation.Token,
-            serviceProviderFactory: _ => Task.FromResult(new ServiceCollection()
+            serviceProviderFactory: _ => Task.FromResult(new ServiceCollection().AddEnvironmentConfirmation()
                 .AddSingleton(registration.Object).BuildServiceProvider()),
             outputWriter: new JsonOutputWriter(output));
 

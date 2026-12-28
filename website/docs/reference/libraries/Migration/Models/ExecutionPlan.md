@@ -12,6 +12,15 @@ Execution plan for importing data with dependency resolution.
 
 ## Members
 
+### Constructors
+
+#### ExecutionPlan()
+
+`ExecutionPlan()`
+
+Documentation summary unavailable. This public member is included from assembly metadata.
+
+
 ### Properties
 
 #### DeferredFieldCount
@@ -24,7 +33,9 @@ Gets the total number of deferred fields across all entities.
 
 `IReadOnlyDictionary<string, IReadOnlyList<string>> DeferredFields { get; set; }`
 
-Gets or sets fields that must be deferred (set to null initially, updated after all records exist).
+Gets or sets the lookup columns whose values can be set after all records are written.
+The importer decides per value: one that names a record written later in the same import waits,
+and every other value is part of the record's first write.
 Key is entity logical name, value is list of field names to defer.
 
 #### ManyToManyRelationships
@@ -44,4 +55,3 @@ Gets the total number of tiers.
 `IReadOnlyList<ImportTier> Tiers { get; set; }`
 
 Gets or sets the ordered tiers for import.
-

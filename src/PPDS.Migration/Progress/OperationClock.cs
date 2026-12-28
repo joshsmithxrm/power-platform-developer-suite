@@ -14,7 +14,7 @@ namespace PPDS.Migration.Progress;
 /// to ensure consistent timestamps.
 /// </para>
 /// </remarks>
-public static class OperationClock
+internal static class OperationClock
 {
     private static State _state = new(TimeProvider.System, null);
 

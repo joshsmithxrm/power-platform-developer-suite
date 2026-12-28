@@ -19,7 +19,6 @@ namespace PPDS.Cli.Tests.Services.Metadata.Authoring;
 public sealed partial class TableUpdateLeaseTests(ITestOutputHelper output)
 {
     [Fact]
-    [Trait("AC", "AC-93")]
     public async Task SingleSlot_UpdateAndPublish_ReturnsMutationLeaseBeforeFollowup()
     {
         using var h = new Harness(publish: true);
@@ -42,7 +41,6 @@ public sealed partial class TableUpdateLeaseTests(ITestOutputHelper output)
     }
 
     [Fact]
-    [Trait("AC", "AC-93")]
     public async Task UpdateWithoutPublish_ReturnsLeaseBeforeCacheAndSuccess()
     {
         using var h = new Harness(publish: false);
@@ -63,8 +61,6 @@ public sealed partial class TableUpdateLeaseTests(ITestOutputHelper output)
     }
 
     [Fact]
-    [Trait("AC", "AC-93")]
-    [Trait("AC", "AC-96")]
     public async Task TwoSlotControl_CompletesSameUpdateAndPublication()
     {
         using var h = new Harness(publish: true, capacity: 2);
@@ -96,7 +92,6 @@ public sealed partial class TableUpdateLeaseTests(ITestOutputHelper output)
 
     [Theory]
     [MemberData(nameof(Failures))]
-    [Trait("AC", "AC-94")]
     public async Task FailureAtEachBoundary_PreservesStageContractAndStopsLaterWork(string boundary, string kind)
     {
         // Two slots let the original code reach each injected boundary without incidental saturation.
@@ -106,8 +101,11 @@ public sealed partial class TableUpdateLeaseTests(ITestOutputHelper output)
         {
             var error = await Record.ExceptionAsync(() => operation);
             Assert.NotNull(error);
-            // #1761: a cancelled publish after the committed, confirmed update is PUBLISH_NOT_COMPLETED, not a plain cancellation.
+            // #1761: a cancelled publish after the committed, confirmed update is MetadataAuthoring.PublishNotCompleted, not a plain cancellation.
             var publishCancel = kind == "cancel" && boundary.StartsWith("publish", StringComparison.Ordinal);
+            var updateUnanswered = boundary == "update-sdk" && (kind is "cancel" or "timeout");
+            var publishUnanswered = boundary == "publish-sdk" && kind == "timeout";
+            var wrappedCancel = publishCancel || updateUnanswered;
             if (publishCancel)
             {
                 var coded = Assert.IsType<PpdsException>(error);
@@ -117,24 +115,37 @@ public sealed partial class TableUpdateLeaseTests(ITestOutputHelper output)
                 // Cancelled while acquiring the connection: the request was not sent. Cancelled in the SDK call: unknown.
                 Assert.Contains(boundary == "publish-checkout" ? "before the publish request was sent, so it is not published" : "so whether it is published is unknown", coded.Message);
             }
+            else if (boundary.StartsWith("publish", StringComparison.Ordinal))
+            {
+                // #2048: every other publish failure says that the update is saved.
+                Assert.StartsWith($"Table '{Harness.Table}' was updated. Its labels were confirmed. The change is saved", error.Message);
+                Assert.True(ReferenceEquals(h.Injected, error.InnerException) || ReferenceEquals(h.Injected, error.InnerException?.InnerException));
+            }
+            else if (updateUnanswered)
+            {
+                // #2047: the update was sent and not answered.
+                Assert.Same(h.Injected, Assert.IsType<PpdsException>(error).InnerException);
+                Assert.Contains("Dataverse may still finish it, so whether it was updated is unknown. Publication (--publish) was not attempted.", error.Message);
+            }
             else if (boundary.EndsWith("checkout", StringComparison.Ordinal) && kind is not ("coded" or "cancel"))
                 Assert.Same(h.Injected, Assert.IsAssignableFrom<PpdsException>(error).InnerException);
             else Assert.Same(h.Injected, error);
-            Assert.Equal(kind == "cancel" && !publishCancel, operation.IsCanceled);
-            Assert.Equal(kind != "cancel" || publishCancel, operation.IsFaulted);
-            if (kind == "cancel") Assert.Equal(h.Token, Assert.IsType<OperationCanceledException>(publishCancel ? error.InnerException : error).CancellationToken);
+            Assert.Equal(kind == "cancel" && !wrappedCancel, operation.IsCanceled);
+            Assert.Equal(kind != "cancel" || wrappedCancel, operation.IsFaulted);
+            if (kind == "cancel") Assert.Equal(h.Token, Assert.IsType<OperationCanceledException>(wrappedCancel ? error.InnerException : error).CancellationToken);
             var expectedCode = kind switch
             {
                 "coded" => "Synthetic.Coded",
-                "cancel" when publishCancel => MetadataErrorCodes.PublishNotCompleted,
+                _ when publishCancel || publishUnanswered => MetadataErrorCodes.PublishNotCompleted,
+                _ when updateUnanswered => MetadataErrorCodes.WriteNotConfirmed,
                 "cancel" => "Operation.Cancelled",
                 "timeout" or "pool" => "Connection.Timeout",
                 _ => "Operation.Internal"
             };
-            AssertCli(error, expectedCode, kind is "timeout" or "pool" ? 4 : 2);
+            AssertCli(error, expectedCode, wrappedCancel || publishUnanswered ? 12 : kind is "timeout" or "pool" ? 4 : 2);
             var afterUpdate = boundary.StartsWith("publish", StringComparison.Ordinal);
             Assert.Equal(afterUpdate ? "Changed" : "Existing", h.StoredLabel);
-            Assert.Equal(afterUpdate ? new[] { "list", "entity" } : [], h.Cache.Select(e => e.Name));
+            Assert.Equal(afterUpdate || updateUnanswered ? new[] { "list", "entity" } : [], h.Cache.Select(e => e.Name));
             Assert.Equal(boundary switch
             {
                 "update-checkout" => new[] { "read" },
@@ -152,7 +163,7 @@ public sealed partial class TableUpdateLeaseTests(ITestOutputHelper output)
 
     /// <summary>
     /// The label read-back after a committed table update: a failed read (checkout or SDK) or labels that were not
-    /// stored are WRITE_NOT_CONFIRMED naming what was written; publication is not attempted; the cause is kept.
+    /// stored are MetadataAuthoring.WriteNotConfirmed naming what was written; publication is not attempted; the cause is kept.
     /// </summary>
     [Theory]
     [InlineData("confirm-checkout", "ordinary")]
@@ -161,7 +172,6 @@ public sealed partial class TableUpdateLeaseTests(ITestOutputHelper output)
     [InlineData("confirm-sdk", "timeout")]
     [InlineData("confirm-sdk", "auth")]
     [InlineData("not-stored", null)]
-    [Trait("AC", "AC-148")]
     public async Task LabelReadBackFailure_IsWriteNotConfirmed_AndSkipsPublication(string boundary, string? kind)
     {
         using var h = new Harness(publish: true, capacity: 2, failureBoundary: boundary == "not-stored" ? null : boundary, failureKind: kind);
@@ -206,7 +216,6 @@ public sealed partial class TableUpdateLeaseTests(ITestOutputHelper output)
     /// </summary>
     [Theory]
     [MemberData(nameof(ReadFailures))]
-    [Trait("AC", "AC-147")]
     public async Task LabelReadFailure_KeepsItsClassification_AndStopsBeforeTheUpdate(string boundary, string kind)
     {
         using var h = new Harness(publish: true, capacity: 2, failureBoundary: boundary, failureKind: kind);
@@ -248,7 +257,6 @@ public sealed partial class TableUpdateLeaseTests(ITestOutputHelper output)
 
     /// <summary>AC-147: a read that returns no table metadata stops the update with a coded error.</summary>
     [Fact]
-    [Trait("AC", "AC-147")]
     public async Task LabelReadWithoutTableMetadata_StopsBeforeTheUpdate()
     {
         using var h = new Harness(publish: false, capacity: 2, emptyRead: true);
@@ -263,7 +271,6 @@ public sealed partial class TableUpdateLeaseTests(ITestOutputHelper output)
     [Theory]
     [InlineData("cache-list")]
     [InlineData("cache-entity")]
-    [Trait("AC", "AC-94")]
     public async Task CacheFailure_AfterReturnedMutationLease_PreservesCauseAndStopsPublication(string boundary)
     {
         using var h = new Harness(publish: true, failureBoundary: boundary, failureKind: "ordinary");
@@ -288,7 +295,6 @@ public sealed partial class TableUpdateLeaseTests(ITestOutputHelper output)
     [InlineData("missing-entity")]
     [InlineData("guard")]
     [InlineData("null")]
-    [Trait("AC", "AC-95")]
     public async Task DryRunValidationAndGuard_DoNotAcquire(string scenario)
     {
         using var h = new Harness(publish: true, blocked: scenario == "guard");
@@ -311,7 +317,6 @@ public sealed partial class TableUpdateLeaseTests(ITestOutputHelper output)
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
-    [Trait("AC", "AC-96")]
     public async Task PayloadAndSuccessMessages_RemainUnchanged(bool publish)
     {
         using var h = new Harness(publish, capacity: 2);

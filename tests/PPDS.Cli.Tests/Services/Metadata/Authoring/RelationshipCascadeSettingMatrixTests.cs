@@ -285,7 +285,7 @@ public sealed partial class RelationshipCascadeSettingMatrixTests
         service.Setup(s => s.UpdateRelationshipAsync(It.IsAny<AuthoringUpdateRelationshipRequest>(), It.IsAny<IMetadataAuthoringProgressReporter?>(), It.IsAny<CancellationToken>()))
             .Callback((AuthoringUpdateRelationshipRequest r, IMetadataAuthoringProgressReporter? _, CancellationToken _) => captured = r)
             .ReturnsAsync(new UpdateRelationshipResult { SchemaName = "new_parent_child" });
-        Task<ServiceProvider> Provider(CancellationToken _) => Task.FromResult(new ServiceCollection()
+        Task<ServiceProvider> Provider(CancellationToken _) => Task.FromResult(new ServiceCollection().AddEnvironmentConfirmation()
             .AddSingleton(service.Object)
             .AddSingleton(new ResolvedConnectionInfo { Profile = new AuthProfile { Name = "synthetic-only" }, EnvironmentUrl = "https://fixture.example.test" })
             .BuildServiceProvider());

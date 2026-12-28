@@ -68,4 +68,3 @@ Gets the maximum number of pooled connections for this source.
 
 Gets the unique name for this connection source.
 Used for logging, throttle tracking, and connection selection.
-

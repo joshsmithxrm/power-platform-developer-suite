@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.Linq;
 using System.Security;
+using System.ServiceModel;
 using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
@@ -11,6 +12,7 @@ using Microsoft.Crm.Sdk.Messages;
 using Microsoft.Extensions.Logging;
 using Microsoft.Xrm.Sdk;
 using Microsoft.Xrm.Sdk.Messages;
+using Microsoft.Xrm.Sdk.Metadata;
 using Microsoft.Xrm.Sdk.Query;
 using PPDS.Dataverse.Pooling;
 using PPDS.Dataverse.Query.Execution;
@@ -20,7 +22,7 @@ namespace PPDS.Dataverse.Query;
 /// <summary>
 /// Executes FetchXML queries against Dataverse using the connection pool.
 /// </summary>
-public class QueryExecutor : IQueryExecutor
+internal class QueryExecutor : IQueryExecutor
 {
     /// <summary>
     /// Backstop validator for Dataverse entity logical names: lowercase letter start,
@@ -78,7 +80,8 @@ public class QueryExecutor : IQueryExecutor
         var isAggregate = string.Equals(fetchElement.Attribute("aggregate")?.Value, "true", StringComparison.OrdinalIgnoreCase);
 
         // Extract column metadata before execution
-        var columns = ExtractColumns(entityElement, entityLogicalName, isAggregate);
+        NameJoinedTables(entityElement, isAggregate);
+        var columns = ExtractColumns(entityElement, isAggregate);
 
         // Resolve top/page conflict: Dataverse rejects FetchXML with both top and page attributes.
         // If top is present and we're about to add paging, convert top to count.
@@ -94,6 +97,12 @@ public class QueryExecutor : IQueryExecutor
 
         // Apply paging if specified
         var effectivePageNumber = pageNumber ?? 1;
+        var (cookieLeftOut, pageAsked) = await LeaveCookieOutAsync(fetchElement, pageNumber, pagingCookie, cancellationToken).ConfigureAwait(false);
+        if (cookieLeftOut != null)
+        {
+            pagingCookie = null;
+        }
+
         if (pageNumber.HasValue || !string.IsNullOrEmpty(pagingCookie))
         {
             fetchElement.SetAttributeValue("page", effectivePageNumber.ToString());
@@ -119,19 +128,24 @@ public class QueryExecutor : IQueryExecutor
             .ConfigureAwait(false);
 
         var fetchExpression = new FetchExpression(modifiedFetchXml);
-        var entityCollection = await client.RetrieveMultipleAsync(fetchExpression, cancellationToken)
-            .ConfigureAwait(false);
+        EntityCollection entityCollection;
+        try
+        {
+            entityCollection = await client.RetrieveMultipleAsync(fetchExpression, cancellationToken)
+                .ConfigureAwait(false);
+        }
+        catch (FaultException<OrganizationServiceFault> fault) when (cookieLeftOut != null && pageAsked > 1)
+        {
+            throw PageWithoutCookieRefused(entityLogicalName, pageAsked, cookieLeftOut, fault);
+        }
 
         stopwatch.Stop();
 
-        // Map results
-        var records = MapRecords(entityCollection, columns, isAggregate);
+        var moreRecords = MoreRowsWhenPagedByNumber(fetchElement, entityLogicalName, pageAsked, entityCollection);
 
-        // For all-attributes, infer columns from all records (attributes with null values are omitted from responses)
-        if (columns.Count == 0 && records.Count > 0)
-        {
-            columns = InferColumnsFromRecords(records);
-        }
+        // Map results
+        var records = MapRecords(entityCollection, columns, entityElement);
+        AddColumnsFromRecords(columns, records, entityElement);
 
         _logger?.LogInformation("Query returned {Count} records in {ElapsedMs}ms (moreRecords: {MoreRecords})",
             entityCollection.Entities.Count, stopwatch.ElapsedMilliseconds, entityCollection.MoreRecords);
@@ -143,12 +157,15 @@ public class QueryExecutor : IQueryExecutor
             Records = records,
             Count = records.Count,
             TotalCount = entityCollection.TotalRecordCount > 0 ? entityCollection.TotalRecordCount : null,
-            MoreRecords = entityCollection.MoreRecords,
-            PagingCookie = entityCollection.PagingCookie,
+            MoreRecords = moreRecords,
+            // No cookie for a query that is read without one: a caller that sees none pages by the number, and the
+            // checks for a distinct query without an order, which rely on there being none, apply.
+            PagingCookie = cookieLeftOut != null ? null : entityCollection.PagingCookie,
             PageNumber = effectivePageNumber,
             ExecutionTimeMs = stopwatch.ElapsedMilliseconds,
             ExecutedFetchXml = modifiedFetchXml,
-            IsAggregate = isAggregate
+            IsAggregate = isAggregate,
+            PagedByNumberOnly = cookieLeftOut != null
         };
     }
 
@@ -185,7 +202,8 @@ public class QueryExecutor : IQueryExecutor
 
         var isAggregate = string.Equals(fetchElement.Attribute("aggregate")?.Value, "true", StringComparison.OrdinalIgnoreCase);
 
-        var columns = ExtractColumns(entityElement, entityLogicalName, isAggregate);
+        NameJoinedTables(entityElement, isAggregate);
+        var columns = ExtractColumns(entityElement, isAggregate);
 
         // Resolve top/page conflict
         var topAttr = fetchElement.Attribute("top");
@@ -200,6 +218,12 @@ public class QueryExecutor : IQueryExecutor
 
         // Apply paging if specified
         var effectivePageNumber = pageNumber ?? 1;
+        var (cookieLeftOut, pageAsked) = await LeaveCookieOutAsync(fetchElement, pageNumber, pagingCookie, cancellationToken).ConfigureAwait(false);
+        if (cookieLeftOut != null)
+        {
+            pagingCookie = null;
+        }
+
         if (pageNumber.HasValue || !string.IsNullOrEmpty(pagingCookie))
         {
             fetchElement.SetAttributeValue("page", effectivePageNumber.ToString());
@@ -238,20 +262,24 @@ public class QueryExecutor : IQueryExecutor
             request.Parameters["SuppressCallbackRegistrationExpanderJob"] = true;
         }
 
-        var response = (RetrieveMultipleResponse)await client.ExecuteAsync(request, cancellationToken)
-            .ConfigureAwait(false);
-
-        var entityCollection = response.EntityCollection;
+        EntityCollection entityCollection;
+        try
+        {
+            entityCollection = ((RetrieveMultipleResponse)await client.ExecuteAsync(request, cancellationToken)
+                .ConfigureAwait(false)).EntityCollection;
+        }
+        catch (FaultException<OrganizationServiceFault> fault) when (cookieLeftOut != null && pageAsked > 1)
+        {
+            throw PageWithoutCookieRefused(entityLogicalName, pageAsked, cookieLeftOut, fault);
+        }
 
         stopwatch.Stop();
 
-        // Map results (same logic as base method)
-        var records = MapRecords(entityCollection, columns, isAggregate);
+        var moreRecords = MoreRowsWhenPagedByNumber(fetchElement, entityLogicalName, pageAsked, entityCollection);
 
-        if (columns.Count == 0 && records.Count > 0)
-        {
-            columns = InferColumnsFromRecords(records);
-        }
+        // Map results (same logic as base method)
+        var records = MapRecords(entityCollection, columns, entityElement);
+        AddColumnsFromRecords(columns, records, entityElement);
 
         _logger?.LogInformation("Query returned {Count} records in {ElapsedMs}ms (moreRecords: {MoreRecords})",
             entityCollection.Entities.Count, stopwatch.ElapsedMilliseconds, entityCollection.MoreRecords);
@@ -263,12 +291,15 @@ public class QueryExecutor : IQueryExecutor
             Records = records,
             Count = records.Count,
             TotalCount = entityCollection.TotalRecordCount > 0 ? entityCollection.TotalRecordCount : null,
-            MoreRecords = entityCollection.MoreRecords,
-            PagingCookie = entityCollection.PagingCookie,
+            MoreRecords = moreRecords,
+            // No cookie for a query that is read without one: a caller that sees none pages by the number, and the
+            // checks for a distinct query without an order, which rely on there being none, apply.
+            PagingCookie = cookieLeftOut != null ? null : entityCollection.PagingCookie,
             PageNumber = effectivePageNumber,
             ExecutionTimeMs = stopwatch.ElapsedMilliseconds,
             ExecutedFetchXml = modifiedFetchXml,
-            IsAggregate = isAggregate
+            IsAggregate = isAggregate,
+            PagedByNumberOnly = cookieLeftOut != null
         };
     }
 
@@ -346,7 +377,7 @@ public class QueryExecutor : IQueryExecutor
             columns ??= lastPage.Columns;
             foreach (var column in lastPage.Columns)
             {
-                laterPageAddsColumns |= columnNames.Add(column.Alias ?? column.LogicalName) && !isFirstPage;
+                laterPageAddsColumns |= columnNames.Add(column.EffectiveName) && !isFirstPage;
             }
 
             entityLogicalName ??= lastPage.EntityLogicalName;
@@ -370,7 +401,8 @@ public class QueryExecutor : IQueryExecutor
                     $"Paging stopped: page {pageNumber} of the {entityLogicalName} query returned no rows but reported that more rows follow.");
             }
 
-            if (!string.IsNullOrEmpty(lastPage.PagingCookie) && !seenCookies.Add(lastPage.PagingCookie))
+            // Not when the cookie is left out anyway: it is not sent, so what it holds cannot repeat a page.
+            if (!lastPage.PagedByNumberOnly && !string.IsNullOrEmpty(lastPage.PagingCookie) && !seenCookies.Add(lastPage.PagingCookie))
             {
                 throw new QueryExecutionException(
                     QueryErrorCode.ExecutionFailed,
@@ -384,13 +416,29 @@ public class QueryExecutor : IQueryExecutor
                 break;
             }
 
+            // Dataverse sends no cookie for distinct and grouped queries, and then reads the next page by its number
+            // alone. Without an order, such pages were seen to repeat rows and miss others, with the right total (#2413).
+            if (string.IsNullOrEmpty(lastPage.PagingCookie)
+                && (IsTrue(fetchDocument.Root?.Attribute("distinct")) || IsTrue(fetchDocument.Root?.Attribute("aggregate")))
+                // In the query as it was sent: an order that was added for a link counts.
+                && XDocument.Parse(lastPage.ExecutedFetchXml ?? fetchXml).Descendants("order").FirstOrDefault() == null)
+            {
+                throw new QueryExecutionException(
+                    QueryErrorCode.ExecutionFailed,
+                    $"The {entityLogicalName} query has more than one page of rows. A distinct or grouped query needs an order for that: without one, rows can come twice or be missing. {OrderToAdd(fetchDocument)}");
+            }
+
             pagingCookie = lastPage.PagingCookie;
             pageNumber++;
         }
 
         if (laterPageAddsColumns)
         {
-            columns = InferColumnsFromRecords(allRecords);
+            // The query as it was sent, because that names every joined table.
+            var entityElement = XDocument.Parse(executedFetchXml!).Root!.Element("entity")!;
+            var allColumns = ExtractColumns(entityElement, isAggregate);
+            AddColumnsFromRecords(allColumns, allRecords, entityElement);
+            columns = allColumns;
         }
 
         // Trim to the cap or top when the last page overshot it.
@@ -516,11 +564,427 @@ public class QueryExecutor : IQueryExecutor
     }
 
     /// <summary>
+    /// Names the element that orders the rows: by a column, or by the alias of a grouped column. Rows that are equal in
+    /// one column still have no order between them, so the other columns need one too.
+    /// </summary>
+    private static string OrderToAdd(XDocument fetch)
+    {
+        var isAggregate = IsTrue(fetch.Root?.Attribute("aggregate"));
+        var columns = fetch.Descendants("attribute").Where(a => !isAggregate || IsTrue(a.Attribute("groupby"))).ToList();
+        // Dataverse refuses an order on a column that holds a table's name, such as returnedtypecode.
+        var column = columns.FirstOrDefault(a => a.Attribute("name")?.Value.EndsWith("typecode", StringComparison.OrdinalIgnoreCase) != true)
+            ?? columns.FirstOrDefault();
+        var by = isAggregate ? "alias" : "attribute";
+        var name = column?.Attribute(isAggregate ? "alias" : "name")?.Value;
+
+        var add = name is null
+            ? $"Add <order {by}=\"...\" /> to the FetchXML for each column."
+            : $"Add <order {by}=\"{name}\" /> after <attribute name=\"{column!.Attribute("name")?.Value}\" ... /> in the FetchXML, and one for each other column that rows with the same '{name}' can differ in.";
+
+        return int.TryParse(fetch.Root?.Attribute("count")?.Value, out var pageSize) && pageSize < 5000
+            ? $"{add} Or remove count=\"{pageSize}\", if all the rows fit on one page of 5,000."
+            : add;
+    }
+
+    /// <summary>
+    /// Says why a page after the first must be read by its number alone, or null when the cookie can be sent; then
+    /// the cookie written in the query is removed too, and the caller drops the one it was given.
+    /// Dataverse sorts a choice column by its labels, and <c>useraworderby</c> by its numbers, but the cookie holds
+    /// the number of a value that has no label. Paged with the cookie, such a query loses rows between the pages and
+    /// still says that no more follow: 22,301 of 26,771 solution components sorted by component type. A second
+    /// order by the id does not help. Read by the page number, every row comes back.
+    /// </summary>
+    private async Task<(string? Reason, int Page)> LeaveCookieOutAsync(
+        XElement fetchElement, int? pageNumber, string? pagingCookie, CancellationToken cancellationToken)
+    {
+        // What would be sent: the caller's page and cookie, or else those written in the query.
+        var writtenCookie = fetchElement.Attribute("paging-cookie");
+        var page = pageNumber
+            ?? (string.IsNullOrEmpty(pagingCookie) && int.TryParse(fetchElement.Attribute("page")?.Value, out var written) ? written : 1);
+
+        // A query that links to several rows is read by the page number on every page, the first included: a cookie
+        // of an earlier version, given or written, would start the loss again.
+        var reason = await OrderLinkedRowsAsync(fetchElement, page, cancellationToken).ConfigureAwait(false);
+        if (reason is null && page > 1)
+        {
+            // The first page starts at the top either way. A later page is checked also when no cookie came with it:
+            // the result of such a query carries none, so that is how its next page is asked for.
+            reason = await CookieLosesRowsAsync(fetchElement, cancellationToken).ConfigureAwait(false);
+        }
+
+        if (reason != null)
+        {
+            writtenCookie?.Remove();
+        }
+
+        return (reason, page);
+    }
+
+    /// <summary>The most rows that Dataverse reads of a query that it pages by the page number alone.</summary>
+    private const int RowsByPageNumber = 50_000;
+
+    /// <summary>
+    /// Whether more rows may follow the page. Dataverse reads at most 50,000 rows of a query that is sorted by a
+    /// column of a linked table, for which it gives no paging cookie: the page that holds the 50,000th row says
+    /// that no more follow, and the next page is empty (seen: 50,000 of 56,278 solutions with their components, no
+    /// error, also for components with their solution sorted by a column of the solution). That is every query to
+    /// which the linked rows' id was added as an order. A result of exactly 50,000 rows looks the same, so the page that reaches that row reports that more
+    /// may follow, and the empty page after it is an error and not the end of the result.
+    /// </summary>
+    /// <remarks>
+    /// Not for a query without such an order, also where it is read by the page number: sorted by a choice column, or
+    /// distinct and sorted by its own id, all 56,278 rows came in 12 pages. A query that has such an order beside a
+    /// choice column or <c>useraworderby</c> is under the limit like any other with it. A page that comes back with a
+    /// cookie is left alone.
+    /// </remarks>
+    private static bool MoreRowsWhenPagedByNumber(XElement fetchElement, string table, int page, EntityCollection rows)
+    {
+        if (rows.MoreRecords || page <= 1 || !string.IsNullOrEmpty(rows.PagingCookie) || !IsSortedByALink(fetchElement))
+        {
+            return rows.MoreRecords;
+        }
+
+        // Rows before this page. A query without count gets 5,000 a page, and so does one that asks for more.
+        var pageSize = int.TryParse(fetchElement.Attribute("count")?.Value, out var count) && count > 0 ? Math.Min(count, MaxPageSize) : MaxPageSize;
+        var before = (long)(page - 1) * pageSize;
+        if (rows.Entities.Count > 0)
+        {
+            return before + rows.Entities.Count >= RowsByPageNumber;
+        }
+
+        if (before < RowsByPageNumber)
+        {
+            return false;
+        }
+
+        throw new QueryExecutionException(
+            QueryErrorCode.ExecutionFailed,
+            $"Page {page} of the {table} query starts after row 50,000 and came back empty. Dataverse reads at most 50,000 rows of a query that is " +
+            "sorted by a column of a linked table, and a query that links to several rows of another table is always sorted by the linked rows' id. " +
+            "So rows after the 50,000th may be missing from what was read, without a sign from Dataverse. To read all rows, start the query from " +
+            "the table with the many rows and sort only by that table's own columns, or narrow the query with a filter so that it returns fewer than 50,000 rows.");
+    }
+
+    /// <summary>Whether an order of the query belongs to a link: it stands in one, or names one from the main table.</summary>
+    private static bool IsSortedByALink(XElement fetchElement)
+        => fetchElement.Descendants("order").Any(order => order.Parent?.Name.LocalName == "link-entity" || order.Attribute("entityname") != null);
+
+    private async Task<string?> CookieLosesRowsAsync(XElement fetchElement, CancellationToken cancellationToken)
+    {
+        if (IsTrue(fetchElement.Attribute("useraworderby")))
+        {
+            return "the query uses useraworderby";
+        }
+
+        if (IsTrue(fetchElement.Attribute("aggregate")))
+        {
+            return null; // grouped rows are ordered by their aliases and get no cookie
+        }
+
+        foreach (var order in fetchElement.Descendants("order"))
+        {
+            var column = order.Attribute("attribute")?.Value;
+            if (string.IsNullOrWhiteSpace(column))
+            {
+                continue;
+            }
+
+            // An order on the main table can name a joined one by its alias.
+            var owner = order.Parent;
+            if (order.Attribute("entityname")?.Value.Trim() is { Length: > 0 } alias)
+            {
+                owner = fetchElement.Descendants("link-entity").FirstOrDefault(link =>
+                    string.Equals(link.Attribute("alias")?.Value.Trim(), alias, StringComparison.OrdinalIgnoreCase));
+                if (owner is null)
+                {
+                    return $"it cannot be told which table the order by {column.Trim()} of '{alias}' means";
+                }
+            }
+
+            var table = owner?.Attribute("name")?.Value;
+            if (string.IsNullOrWhiteSpace(table))
+            {
+                continue;
+            }
+
+            switch (await IsChoiceColumnAsync(table.Trim(), column.Trim(), cancellationToken).ConfigureAwait(false))
+            {
+                case true:
+                    return $"the query sorts by the choice column {column.Trim()} of {table.Trim()}";
+                case null:
+                    return $"Dataverse did not say whether the column {column.Trim()} of {table.Trim()}, which the query sorts by, is a choice";
+            }
+        }
+
+        return null;
+    }
+
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, bool> _choiceColumns = new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// Whether the column is a choice, a status or a status reason; null when Dataverse refuses to say. Then the caller
+    /// must not trust the cookie. Asked once for each column that it answers for.
+    /// </summary>
+    private async Task<bool?> IsChoiceColumnAsync(string table, string column, CancellationToken cancellationToken)
+    {
+        var key = table + "." + column;
+        if (_choiceColumns.TryGetValue(key, out var known))
+        {
+            return known;
+        }
+
+        bool isChoice;
+        try
+        {
+            await using var client = await _connectionPool.GetClientAsync(cancellationToken: cancellationToken).ConfigureAwait(false);
+            var response = (RetrieveAttributeResponse)await client.ExecuteAsync(
+                // Logical names are lower case; FetchXML is read without regard to case, a metadata request is not.
+                new RetrieveAttributeRequest { EntityLogicalName = table.ToLowerInvariant(), LogicalName = column.ToLowerInvariant() }, cancellationToken)
+                .ConfigureAwait(false);
+            isChoice = response.AttributeMetadata is PicklistAttributeMetadata or StateAttributeMetadata or StatusAttributeMetadata;
+        }
+        catch (FaultException<OrganizationServiceFault>)
+        {
+            return null; // a missing right, or no such column: not knowing is no reason to send the cookie
+        }
+
+        _choiceColumns[key] = isChoice;
+        return isChoice;
+    }
+
+    /// <summary>
+    /// Adds, as the last order inside each link that can give several rows for one row of its parent, the id of the
+    /// linked rows, and says why such a query is read without the paging cookie; null for every other query.
+    /// Without the order Dataverse loses rows of such a query between the pages and still says that no more follow,
+    /// whatever the order: 5,000 of 26,769 for solutions with their components, 23,935 of 25,650 for messages with
+    /// their steps. With it, Dataverse gives no paging cookie, reads the pages by their number, and every row comes
+    /// exactly once. The order has to be there from the first page on. It goes after the orders that the query has
+    /// in that link. Where the query has an order in a later or deeper link, which the added id would overrule,
+    /// every order of a link goes to the main table instead, named by its link, and the ids follow them there.
+    /// The id of the main table is never added: it changes nothing, and it would come before the orders of every link.
+    /// </summary>
+    /// <remarks>
+    /// <para>A <c>distinct</c> query is read without the cookie too, with which it loses rows when the ids are among
+    /// its columns (23,935 of 25,650). It gets the order only for a link that returns its id.</para>
+    /// <para>Left as they are, because they are complete and the added order is refused: grouped queries, links of a
+    /// type other than inner, outer and natural (<c>exists</c>, <c>in</c>, <c>any</c>, <c>matchfirstrowusingcrossapply</c>
+    /// and the like) with everything below them, and a link to a single record, which is one that is joined by the
+    /// id of the linked table.</para>
+    /// <para>When Dataverse does not describe a linked table, the first page is sent as written, so that a query of
+    /// one page works as before; a later page is refused.</para>
+    /// </remarks>
+    private async Task<string?> OrderLinkedRowsAsync(XElement fetchElement, int page, CancellationToken cancellationToken)
+    {
+        if (IsTrue(fetchElement.Attribute("aggregate")))
+        {
+            return null;
+        }
+
+        var toMany = new List<(XElement Link, string Table, string Id)>();
+        foreach (var link in fetchElement.Descendants("link-entity"))
+        {
+            // Dataverse refuses an order inside an exists link, also on a link nested in it.
+            if (!link.AncestorsAndSelf("link-entity").All(GivesRows))
+            {
+                continue;
+            }
+
+            var table = link.Attribute("name")?.Value.Trim();
+            if (string.IsNullOrEmpty(table))
+            {
+                continue; // not a link that Dataverse accepts; its answer says so
+            }
+
+            var (id, refusal) = await PrimaryIdAsync(table, cancellationToken).ConfigureAwait(false);
+            if (id is null)
+            {
+                if (page <= 1)
+                {
+                    return null;
+                }
+
+                throw new QueryExecutionException(
+                    QueryErrorCode.ExecutionFailed,
+                    $"{refusal} Without its id column the rows of a query with such a link cannot be read completely over several pages, so page {page} was not read.");
+            }
+
+            // Without from, Dataverse joins by the linked table's id (seen), so that is a link to a single record too.
+            var joinedBy = link.Attribute("from")?.Value.Trim();
+            if (!string.IsNullOrEmpty(joinedBy) && !id.Equals(joinedBy, StringComparison.OrdinalIgnoreCase))
+            {
+                toMany.Add((link, table, id));
+            }
+        }
+
+        if (toMany.Count == 0)
+        {
+            return null;
+        }
+
+        // A distinct query takes the order only where the id is among the link's columns: there it loses rows without
+        // it, also by the page number (25,611 different rows of 25,650 at 500 a page). Where it is not, the order
+        // would add the id to what makes rows different (25,650 rows instead of 2,688).
+        var distinct = IsTrue(fetchElement.Attribute("distinct"));
+        var toOrder = toMany
+            .Where(link => !IsOrderedBy(fetchElement, link.Link, link.Id) && (!distinct || Selects(link.Link, link.Id)))
+            .ToList();
+
+        // Dataverse sorts by the orders of the main table, then by those of each link in the order of the document.
+        // An id added to a link would so come before an order that the query has in a later or deeper link, and
+        // overrule it (seen: 401 breaks in assembly > type > step sorted by the step's rank).
+        var links = fetchElement.Descendants("link-entity").ToList();
+        var overrules = toOrder.Any(added =>
+            links.Skip(links.IndexOf(added.Link) + 1).Any(later => later.Elements("order").Any()));
+        if (!overrules)
+        {
+            foreach (var (link, _, id) in toOrder)
+            {
+                link.Add(new XElement("order", new XAttribute("attribute", id)));
+            }
+        }
+        else if (fetchElement.Element("entity") is { } entity)
+        {
+            // Then every order goes to the main table, named by its link's alias: the query's own in the sequence
+            // that Dataverse uses, and the ids after them.
+            foreach (var link in links.Where(link => link.AncestorsAndSelf("link-entity").All(GivesRows)))
+            {
+                foreach (var order in link.Elements("order").Where(order => order.Attribute("entityname") is null).ToList())
+                {
+                    order.Remove();
+                    order.SetAttributeValue("entityname", AliasOf(entity, link));
+                    entity.Add(order);
+                }
+            }
+
+            foreach (var (link, _, id) in toOrder)
+            {
+                entity.Add(new XElement("order", new XAttribute("entityname", AliasOf(entity, link)), new XAttribute("attribute", id)));
+            }
+        }
+
+        return distinct
+            ? $"the query is distinct and links to several rows of {toMany[0].Table}"
+            : $"the query links to several rows of {toMany[0].Table}";
+    }
+
+    /// <summary>Whether the link returns that column: named, or with all of its columns.</summary>
+    private static bool Selects(XElement link, string column)
+        => link.Element("all-attributes") != null
+            || link.Elements("attribute").Any(a => string.Equals(a.Attribute("name")?.Value.Trim(), column, StringComparison.OrdinalIgnoreCase));
+
+    /// <summary>
+    /// The name for the link in an order of the main table: its alias, or without one its table. Where the table names
+    /// more than one link, it gets the alias that Dataverse would make up for it, as in <see cref="NameJoinedTables"/>.
+    /// </summary>
+    private static string AliasOf(XElement entityElement, XElement link)
+    {
+        if (link.Attribute("alias")?.Value is { Length: > 0 } alias)
+        {
+            return alias;
+        }
+
+        // A link without an alias is named by its table, as long as that names one link only. Giving it an alias
+        // would break an order or a condition of the query that names it by its table.
+        var table = link.Attribute("name")?.Value.Trim() ?? "";
+        var sameTable = entityElement.Descendants("link-entity")
+            .Count(other => string.Equals(other.Attribute("name")?.Value.Trim(), table, StringComparison.OrdinalIgnoreCase));
+        if (sameTable == 1 && !string.Equals(entityElement.Attribute("name")?.Value.Trim(), table, StringComparison.OrdinalIgnoreCase))
+        {
+            return table;
+        }
+
+        var joined = JoinedTables(entityElement).ToList();
+        var used = joined.Select(other => other.Attribute("alias")?.Value).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var number = joined.IndexOf(link) + 1;
+        while (!used.Add($"{link.Attribute("name")?.Value}{number}"))
+        {
+            number++;
+        }
+
+        alias = $"{link.Attribute("name")?.Value}{number}";
+        link.SetAttributeValue("alias", alias);
+        return alias;
+    }
+
+    private static bool GivesRows(XElement link)
+        => link.Attribute("link-type")?.Value.Trim() is not { Length: > 0 } type
+            || type.Equals("inner", StringComparison.OrdinalIgnoreCase)
+            || type.Equals("outer", StringComparison.OrdinalIgnoreCase)
+            || type.Equals("natural", StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>Whether the query orders the link's rows by that column, inside the link or from the main table by the link's alias.</summary>
+    private static bool IsOrderedBy(XElement fetchElement, XElement link, string column)
+    {
+        static bool Names(XElement order, string column)
+            => string.Equals(order.Attribute("attribute")?.Value.Trim(), column, StringComparison.OrdinalIgnoreCase);
+
+        if (link.Elements("order").Any(order => order.Attribute("entityname") is null && Names(order, column)))
+        {
+            return true;
+        }
+
+        // An order of the main table names a link by its alias or by its table (seen: Dataverse refuses the id a
+        // second time for either). The table counts also when the link has an alias, because a link that returns
+        // columns has been given one by now, which the query as written did not have.
+        var alias = link.Attribute("alias")?.Value.Trim();
+        var table = link.Attribute("name")?.Value.Trim();
+        return (fetchElement.Element("entity")?.Elements("order") ?? []).Any(order =>
+            order.Attribute("entityname")?.Value.Trim() is { Length: > 0 } named
+            && (named.Equals(alias, StringComparison.OrdinalIgnoreCase) || named.Equals(table, StringComparison.OrdinalIgnoreCase))
+            && Names(order, column));
+    }
+
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, string> _primaryIds = new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>The name of the table's id column, asked once for each table that has an answer; else why there is none.</summary>
+    private async Task<(string? Id, string? Refusal)> PrimaryIdAsync(string table, CancellationToken cancellationToken)
+    {
+        if (_primaryIds.TryGetValue(table, out var known))
+        {
+            return (known, null);
+        }
+
+        try
+        {
+            await using var client = await _connectionPool.GetClientAsync(cancellationToken: cancellationToken).ConfigureAwait(false);
+            var response = (RetrieveEntityResponse)await client.ExecuteAsync(
+                // Logical names are lower case; FetchXML is read without regard to case, a metadata request is not.
+                new RetrieveEntityRequest { LogicalName = table.ToLowerInvariant(), EntityFilters = EntityFilters.Entity }, cancellationToken)
+                .ConfigureAwait(false);
+            var id = response.EntityMetadata.PrimaryIdAttribute;
+            if (string.IsNullOrEmpty(id))
+            {
+                return (null, $"Dataverse names no id column for the table {table} that the query links to.");
+            }
+
+            _primaryIds[table] = id;
+            return (id, null);
+        }
+        catch (FaultException<OrganizationServiceFault> fault)
+        {
+            return (null, $"Dataverse did not describe the table {table} that the query links to: {fault.Message}");
+        }
+    }
+
+    private static QueryExecutionException PageWithoutCookieRefused(
+        string table, int pageNumber, string reason, FaultException<OrganizationServiceFault> fault)
+        => new(
+            QueryErrorCode.ExecutionFailed,
+            $"Dataverse refused page {pageNumber} of the {table} query: {fault.Message} The page was asked for by its number, without the paging cookie, " +
+            $"because {reason}, and with the cookie Dataverse leaves rows out of such a query. The rows from page {pageNumber} on were not read. " +
+            (reason.Contains("links to several rows", StringComparison.Ordinal)
+                ? "Narrow the query with a filter, or write it from the side of the linked table."
+                : "Sort by another column, or narrow the query with a filter."),
+            fault);
+
+    private static bool IsTrue(XAttribute? attribute)
+        => attribute?.Value.Trim() is { } value && (value == "1" || value.Equals("true", StringComparison.OrdinalIgnoreCase));
+
+    /// <summary>
     /// Extracts column metadata from the FetchXML entity element.
     /// </summary>
     private static List<QueryColumn> ExtractColumns(
         XElement entityElement,
-        string entityLogicalName,
         bool isAggregate)
     {
         var columns = new List<QueryColumn>();
@@ -552,32 +1016,95 @@ public class QueryExecutor : IQueryExecutor
     }
 
     /// <summary>
-    /// Infers column metadata from all records when using all-attributes.
-    /// Scans all records because Dataverse omits null attributes from responses.
+    /// Gives a joined table without an alias one, because its columns come back as <c>alias.column</c>. Dataverse would
+    /// make the alias up: the table's name and its place among the joined tables, as in <c>contact1</c>. This is the
+    /// same alias, so a condition or an order that names it still works, and sending it means the values are found
+    /// (#2456). A joined table that returns no such column is left as written, and so is a grouped query, where every
+    /// column has an alias of its own.
     /// </summary>
-    private static List<QueryColumn> InferColumnsFromRecords(
-        IReadOnlyList<IReadOnlyDictionary<string, QueryValue>> records)
+    private static void NameJoinedTables(XElement entityElement, bool isAggregate)
     {
-        // Collect all unique keys across all records
-        var allKeys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        foreach (var record in records)
+        if (isAggregate)
         {
-            foreach (var key in record.Keys)
-            {
-                allKeys.Add(key);
-            }
+            return;
         }
 
-        // Sort alphabetically for consistent output, but put common ID columns first
-        return allKeys
-            .OrderBy(k => k.EndsWith("id", StringComparison.OrdinalIgnoreCase) ? 0 : 1)
-            .ThenBy(k => k, StringComparer.OrdinalIgnoreCase)
-            .Select(key => new QueryColumn
+        // Links inside a filter return nothing and are not counted.
+        var links = JoinedTables(entityElement).ToList();
+        var used = links.Select(link => link.Attribute("alias")?.Value).ToHashSet(StringComparer.OrdinalIgnoreCase);
+
+        for (var i = 0; i < links.Count; i++)
+        {
+            var link = links[i];
+            var returnsColumns = link.Element("all-attributes") != null
+                || link.Elements("attribute").Any(a => string.IsNullOrEmpty(a.Attribute("alias")?.Value));
+
+            if (!returnsColumns || !string.IsNullOrEmpty(link.Attribute("alias")?.Value))
             {
-                LogicalName = key,
-                DataType = QueryColumnType.Unknown
-            })
-            .ToList();
+                continue;
+            }
+
+            var number = i + 1;
+            while (!used.Add($"{link.Attribute("name")?.Value}{number}"))
+            {
+                number++;
+            }
+
+            link.SetAttributeValue("alias", $"{link.Attribute("name")?.Value}{number}");
+        }
+    }
+
+    /// <summary>Every joined table, each before the tables joined to it, as Dataverse counts them.</summary>
+    private static IEnumerable<XElement> JoinedTables(XElement parentElement)
+        => parentElement.Elements("link-entity").SelectMany(link => JoinedTables(link).Prepend(link));
+
+    /// <summary>The joined tables whose columns the query does not name, because it asks for all of them.</summary>
+    private static List<XElement> TablesWithAllColumns(XElement entityElement)
+        => JoinedTables(entityElement).Where(link => link.Element("all-attributes") != null).ToList();
+
+    private static bool IsColumnOf(XElement link, string key)
+        => key.StartsWith($"{link.Attribute("alias")?.Value}.", StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// Adds the columns that the query asks for with all-attributes, in the main table or in a joined one. They are known
+    /// only from the records, and from all of them, because Dataverse omits empty values.
+    /// </summary>
+    private static void AddColumnsFromRecords(
+        List<QueryColumn> columns,
+        IReadOnlyList<IReadOnlyDictionary<string, QueryValue>> records,
+        XElement entityElement)
+    {
+        var everything = columns.Count == 0;
+        var links = everything ? [] : TablesWithAllColumns(entityElement);
+        if (!everything && links.Count == 0)
+        {
+            return;
+        }
+
+        var keys = records.SelectMany(record => record.Keys).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        keys.ExceptWith(columns.Select(column => column.EffectiveName).ToList());
+
+        // Sort alphabetically for consistent output, but put common ID columns first
+        foreach (var key in keys
+            .OrderBy(k => k.EndsWith("id", StringComparison.OrdinalIgnoreCase) ? 0 : 1)
+            .ThenBy(k => k, StringComparer.OrdinalIgnoreCase))
+        {
+            var link = links.Find(l => IsColumnOf(l, key));
+            if (link != null)
+            {
+                var alias = link.Attribute("alias")!.Value;
+                columns.Add(new QueryColumn
+                {
+                    LogicalName = key[(alias.Length + 1)..],
+                    LinkedEntityAlias = alias,
+                    LinkedEntityName = link.Attribute("name")?.Value
+                });
+            }
+            else if (everything)
+            {
+                columns.Add(new QueryColumn { LogicalName = key });
+            }
+        }
     }
 
     /// <summary>
@@ -593,8 +1120,8 @@ public class QueryExecutor : IQueryExecutor
             var linkAlias = linkEntity.Attribute("alias")?.Value;
             var linkName = linkEntity.Attribute("name")?.Value;
 
-            // Generate alias if not specified (Dataverse uses entity name + index)
-            var effectiveAlias = linkAlias ?? linkName;
+            // Only a joined table whose columns all have an alias of their own is still without one here.
+            var effectiveAlias = string.IsNullOrEmpty(linkAlias) ? linkName : linkAlias;
 
             foreach (var attr in linkEntity.Elements("attribute"))
             {
@@ -625,7 +1152,8 @@ public class QueryExecutor : IQueryExecutor
             return null;
         }
 
-        var alias = attr.Attribute("alias")?.Value;
+        // Dataverse treats an empty alias as none.
+        var alias = attr.Attribute("alias")?.Value is { Length: > 0 } given ? given : null;
         var aggregate = attr.Attribute("aggregate")?.Value;
 
         return new QueryColumn
@@ -645,13 +1173,14 @@ public class QueryExecutor : IQueryExecutor
     private static List<IReadOnlyDictionary<string, QueryValue>> MapRecords(
         EntityCollection entityCollection,
         List<QueryColumn> columns,
-        bool isAggregate)
+        XElement entityElement)
     {
         var records = new List<IReadOnlyDictionary<string, QueryValue>>();
+        var links = TablesWithAllColumns(entityElement);
 
         foreach (var entity in entityCollection.Entities)
         {
-            var record = MapRecord(entity, columns, isAggregate);
+            var record = MapRecord(entity, columns, links);
             records.Add(record);
         }
 
@@ -664,7 +1193,7 @@ public class QueryExecutor : IQueryExecutor
     private static Dictionary<string, QueryValue> MapRecord(
         Entity entity,
         List<QueryColumn> columns,
-        bool isAggregate)
+        List<XElement> tablesWithAllColumns)
     {
         var record = new Dictionary<string, QueryValue>(StringComparer.OrdinalIgnoreCase);
 
@@ -673,9 +1202,15 @@ public class QueryExecutor : IQueryExecutor
         {
             foreach (var column in columns)
             {
-                var key = column.Alias ?? column.QualifiedName;
-                var value = GetAttributeValue(entity, column, isAggregate);
-                record[key] = value;
+                record[column.EffectiveName] = GetAttributeValue(entity, column);
+            }
+
+            foreach (var attr in entity.Attributes)
+            {
+                if (!record.ContainsKey(attr.Key) && tablesWithAllColumns.Exists(link => IsColumnOf(link, attr.Key)))
+                {
+                    record[attr.Key] = MapAttributeValue(attr.Value, entity, attr.Key);
+                }
             }
         }
         else
@@ -700,30 +1235,10 @@ public class QueryExecutor : IQueryExecutor
     /// <summary>
     /// Gets the value for a specific column from an entity.
     /// </summary>
-    private static QueryValue GetAttributeValue(Entity entity, QueryColumn column, bool isAggregate)
-    {
-        // Determine the key to look up in the entity
-        string lookupKey;
-        if (!string.IsNullOrEmpty(column.Alias))
-        {
-            lookupKey = column.Alias;
-        }
-        else if (!string.IsNullOrEmpty(column.LinkedEntityAlias))
-        {
-            lookupKey = $"{column.LinkedEntityAlias}.{column.LogicalName}";
-        }
-        else
-        {
-            lookupKey = column.LogicalName;
-        }
-
-        if (!entity.Attributes.TryGetValue(lookupKey, out var value))
-        {
-            return QueryValue.Null;
-        }
-
-        return MapAttributeValue(value, entity, lookupKey);
-    }
+    private static QueryValue GetAttributeValue(Entity entity, QueryColumn column)
+        => entity.Attributes.TryGetValue(column.EffectiveName, out var value)
+            ? MapAttributeValue(value, entity, column.EffectiveName)
+            : QueryValue.Null;
 
     /// <summary>
     /// Maps an SDK attribute value to a QueryValue.

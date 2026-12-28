@@ -1,4 +1,7 @@
+using PPDS.Cli.Infrastructure.Errors;
 using Microsoft.Xrm.Sdk;
+using Microsoft.Xrm.Sdk.Messages;
+using Microsoft.Xrm.Sdk.Metadata;
 using Microsoft.Xrm.Sdk.Query;
 using PPDS.Cli.Infrastructure.InputRules;
 using PPDS.Cli.Services.Data;
@@ -56,7 +59,7 @@ public sealed class LookupResolver
                 continue;
             }
 
-            var cache = await LoadLookupCacheAsync(client, entityName, keyField, cancellationToken);
+            var cache = await LoadLookupCacheAsync(client, LogicalName(entityName), LogicalName(keyField), cancellationToken);
             _caches[cacheKey] = cache;
         }
     }
@@ -85,10 +88,10 @@ public sealed class LookupResolver
         {
             if (RecordIdText.TryParse(value, out var guid))
             {
-                return new EntityReference(config.Entity, guid);
+                return new EntityReference(LogicalName(config.Entity), guid);
             }
 
-            return Fail(rowNumber, columnName, LoadErrorCodes.LookupNotResolved,
+            return Fail(rowNumber, columnName, ErrorCodes.Data.LookupNotResolved,
                 $"The lookup to '{config.Entity}' takes the record's GUID: {RecordIdText.Rule}; not the empty (all-zero) GUID. " +
                 "To match by another column, set matchBy: 'field' and keyField in the mapping file.");
         }
@@ -103,13 +106,19 @@ public sealed class LookupResolver
                 return ResolveFromCache(value, cache, config, rowNumber, columnName);
             }
 
-            return Fail(rowNumber, columnName, LoadErrorCodes.LookupNotResolved,
+            return Fail(rowNumber, columnName, ErrorCodes.Data.LookupNotResolved,
                 $"The lookup values of {config.Entity}.{config.KeyField} were not loaded.");
         }
 
-        return Fail(rowNumber, columnName, LoadErrorCodes.LookupNotResolved,
+        return Fail(rowNumber, columnName, ErrorCodes.Data.LookupNotResolved,
             "The lookup has no usable configuration: set matchBy to 'guid', or to 'field' with a keyField.");
     }
+
+    /// <summary>
+    /// The name as Dataverse has it. The loader checks the mapping's lookup names ignoring case, but the server and the
+    /// SDK compare them exactly, and logical names are always lower case.
+    /// </summary>
+    private static string LogicalName(string name) => name.ToLowerInvariant();
 
     private EntityReference? Fail(int rowNumber, string columnName, string code, string message)
     {
@@ -127,16 +136,16 @@ public sealed class LookupResolver
     {
         if (cache.SingleMatches.TryGetValue(value, out var id))
         {
-            return new EntityReference(config.Entity, id);
+            return new EntityReference(LogicalName(config.Entity), id);
         }
 
         if (cache.Duplicates.TryGetValue(value, out var duplicateIds))
         {
-            return Fail(rowNumber, columnName, LoadErrorCodes.LookupDuplicate,
+            return Fail(rowNumber, columnName, ErrorCodes.Data.LookupDuplicate,
                 $"{duplicateIds.Count} {config.Entity} records have this {config.KeyField}, so the record is not certain.");
         }
 
-        return Fail(rowNumber, columnName, LoadErrorCodes.LookupNotResolved,
+        return Fail(rowNumber, columnName, ErrorCodes.Data.LookupNotResolved,
             $"No {config.Entity} record has this {config.KeyField}.");
     }
 
@@ -148,9 +157,14 @@ public sealed class LookupResolver
     {
         var cache = new LookupCache();
 
+        // Paged in the order of the primary id. Dataverse promises no order for a query that names none, so a page
+        // could repeat one record and leave out another; a record left out can hide that a key is not unique.
+        var metadata = (RetrieveEntityResponse)await client.ExecuteAsync(
+            new RetrieveEntityRequest { LogicalName = entityName, EntityFilters = EntityFilters.Entity }, cancellationToken);
         var query = new QueryExpression(entityName)
         {
             ColumnSet = new ColumnSet(keyField),
+            Orders = { new OrderExpression(metadata.EntityMetadata.PrimaryIdAttribute, OrderType.Ascending) },
             PageInfo = new PagingInfo
             {
                 Count = 5000,

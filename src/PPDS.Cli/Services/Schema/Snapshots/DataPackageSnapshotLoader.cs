@@ -97,13 +97,14 @@ public sealed class DataPackageSnapshotLoader : ISnapshotLoader
                     Attributes = e.Fields.Select(f => new AttributeSnapshot
                     {
                         LogicalName = f.LogicalName,
-                        AttributeType = string.IsNullOrEmpty(f.Type) ? "unknown" : f.Type.ToLowerInvariant(),
-                        RequiredLevel = f.IsRequired ? "ApplicationRequired" : "None",
+                        AttributeType = ToEnvironmentType(f.Type),
+                        RequiredLevel = f.IsRequired ? "ApplicationRequired" : f.StatesRequired ? "None" : null,
                         MaxLength = f.MaxLength,
                         Precision = f.Precision,
-                        LookupTargets = string.IsNullOrEmpty(f.LookupEntity)
+                        // Several tables are separated by '|'; '*' means that the tables are not known.
+                        LookupTargets = string.IsNullOrEmpty(f.LookupEntity) || f.LookupEntity == "*"
                             ? null
-                            : new[] { f.LookupEntity!.ToLowerInvariant() }
+                            : f.LookupEntity.ToLowerInvariant().Split('|', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
                     }).ToList(),
                     Relationships = e.Relationships.Select(r => new RelationshipSnapshot
                     {
@@ -117,7 +118,8 @@ public sealed class DataPackageSnapshotLoader : ISnapshotLoader
             {
                 Source = $"data:{Path.GetFileName(_packagePath)}",
                 Entities = entities,
-                IncludesOptionSetValues = false
+                IncludesOptionSetValues = false,
+                DistinguishesLookupKinds = false
             };
         }
         catch (InvalidDataException ex)
@@ -135,4 +137,22 @@ public sealed class DataPackageSnapshotLoader : ISnapshotLoader
                 ex);
         }
     }
+
+    /// <summary>
+    /// Names a column type as an environment does. The names on the left are the ones PPDS writes to a package, and the
+    /// others that its import accepts. An environment reports a choices column as virtual.
+    /// </summary>
+    private static string ToEnvironmentType(string? type) => type?.ToLowerInvariant() switch
+    {
+        null or "" => "unknown",
+        "guid" => "uniqueidentifier",
+        "entityreference" => "lookup",
+        "float" => "double",
+        "optionsetvaluecollection" => "virtual",
+        "int" or "number" => "integer",
+        "bool" => "boolean",
+        "optionset" or "optionsetvalue" => "picklist",
+        "nvarchar" => "string",
+        var name => name
+    };
 }

@@ -22,13 +22,14 @@ using PPDS.Migration.Formats;
 using PPDS.Migration.Import;
 using PPDS.Migration.Models;
 using PPDS.Migration.Progress;
+using PPDS.Internal;
 
 namespace PPDS.Migration.Export
 {
     /// <summary>
     /// Parallel exporter for Dataverse data.
     /// </summary>
-    public class ParallelExporter : IExporter
+    internal class ParallelExporter : IExporter
     {
         private readonly IDataverseConnectionPool _connectionPool;
         private readonly ICmtSchemaReader _schemaReader;
@@ -146,7 +147,7 @@ namespace PPDS.Migration.Export
                         entity.Fields.Any(field => field.IsFileColumn ||
                             field.Type.Equals("image", StringComparison.OrdinalIgnoreCase) ||
                             field.Type.Equals("binary", StringComparison.OrdinalIgnoreCase))))
-                        throw new InvalidOperationException("Bounded export does not permit relationship or binary/file expansion.");
+                        throw new InvalidOperationException("Bounded export does not permit relationship or binary/file expansion.") { Data = { [ErrorCodeData.Key] = "Validation.InvalidArguments" } };
                 }
 
                 // Pre-fetch approximate record counts for partition routing.
@@ -245,10 +246,17 @@ namespace PPDS.Migration.Export
                     Message = "Writing output file..."
                 });
 
+                // The JSON format is for reading only.
+                var emptyColumns = options.Format == ExportDataFormat.Cmt
+                    ? await new EmptyColumnFinder(_connectionPool, _logger).FindAsync(
+                        schema, entityData, options.DegreeOfParallelism, cancellationToken).ConfigureAwait(false)
+                    : new Dictionary<Entity, IReadOnlyList<string>>();
+
                 var migrationData = new MigrationData
                 {
                     Schema = schema,
                     EntityData = entityData,
+                    EmptyColumns = emptyColumns,
                     RelationshipData = relationshipData,
                     FileData = fileData,
                     ExportedAt = DateTime.UtcNow
@@ -647,12 +655,12 @@ namespace PPDS.Migration.Export
                         var cannotContinue = response.MoreRecords &&
                             (response.Entities.Count == 0 || response.Entities.Count == remaining);
                         if (exceedsBudget || cannotContinue)
-                            throw new InvalidOperationException("Bounded export exceeded its row budget or received an unsafe paging response; no rows were truncated.");
+                            throw new InvalidOperationException("Bounded export exceeded its row budget or received an unsafe paging response; no rows were truncated.") { Data = { [ErrorCodeData.Key] = "Data.ExportFailed" } };
                         if (response.MoreRecords && string.IsNullOrWhiteSpace(response.PagingCookie))
-                            throw new InvalidOperationException("Bounded export requires a nonempty paging cookie before continuation; simple paging is not supported.");
+                            throw new InvalidOperationException("Bounded export requires a nonempty paging cookie before continuation; simple paging is not supported.") { Data = { [ErrorCodeData.Key] = "Data.ExportFailed" } };
                     }
 
-                    records.AddRange(response.Entities);
+                    records.AddRange(WithoutUnrequestedParties(response.Entities, entitySchema));
 
                     // Report progress at intervals
                     if (records.Count - lastReportedCount >= options.ProgressInterval || !response.MoreRecords)
@@ -837,7 +845,7 @@ namespace PPDS.Migration.Export
                     response = await client.RetrieveMultipleAsync(new FetchExpression(pagedFetchXml)).ConfigureAwait(false);
                 }
 
-                records.AddRange(response.Entities);
+                records.AddRange(WithoutUnrequestedParties(response.Entities, entitySchema));
 
                 if (!response.MoreRecords)
                 {
@@ -921,6 +929,28 @@ namespace PPDS.Migration.Export
             return result;
         }
 
+        /// <summary>The columns of the link table that hold the source and the target record.</summary>
+        private static (string Source, string Target) GetIntersectColumns(EntitySchema table, RelationshipSchema rel)
+        {
+            var primaryId = string.IsNullOrEmpty(table.PrimaryIdField) ? $"{table.LogicalName}id" : table.PrimaryIdField;
+            var target = rel.TargetEntityPrimaryKey ?? $"{rel.Entity2}id";
+
+            // Dataverse names the columns of a table linked to itself after its primary id, with "one" and "two" added.
+            // The source is always "one", the end that RelationshipProcessor associates it as. Some system
+            // relationships have other names (connectionroleid and associatedconnectionroleid) and are read as before.
+            var (one, two) = ($"{primaryId}one", $"{primaryId}two");
+            if (string.Equals(rel.Entity2, table.LogicalName, StringComparison.OrdinalIgnoreCase) &&
+                new[] { primaryId, one, two }.Contains(target, StringComparer.OrdinalIgnoreCase))
+            {
+                return (one, two);
+            }
+
+            // Only a schema that was just generated has the source column; a schema file does not carry it. Without it
+            // the column is named after the table, also for an activity table, whose primary id is activityid:
+            // campaignactivityitem, for one, has campaignactivityid.
+            return (string.IsNullOrEmpty(rel.Entity1Attribute) ? $"{table.LogicalName}id" : rel.Entity1Attribute, target);
+        }
+
         private async Task<List<ManyToManyRelationshipData>> ExportM2MRelationshipAsync(
             EntitySchema entitySchema,
             RelationshipSchema rel,
@@ -931,8 +961,7 @@ namespace PPDS.Migration.Export
         {
             // Query intersect entity to get all associations
             var intersectEntity = rel.IntersectEntity ?? rel.Name;
-            var sourceIdField = $"{entitySchema.LogicalName}id";
-            var targetIdField = rel.TargetEntityPrimaryKey ?? $"{rel.Entity2}id";
+            var (sourceIdField, targetIdField) = GetIntersectColumns(entitySchema, rel);
 
             // C4: validate and escape all values interpolated into FetchXML to prevent injection.
             ValidateLogicalName(intersectEntity, nameof(intersectEntity));
@@ -1061,16 +1090,16 @@ namespace PPDS.Migration.Export
 
                             try
                             {
-                                var data = await _fileTransferHelper!.DownloadAsync(
+                                var (data, storedName) = await _fileTransferHelper!.DownloadAsync(
                                     entitySchema.LogicalName, record.Id, fileColumn.LogicalName, ct).ConfigureAwait(false);
 
                                 if (data.Length > 0)
                                 {
                                     var filePath = $"files/{entitySchema.LogicalName}/{record.Id}_{fileColumn.LogicalName}.bin";
 
-                                    // Retrieve filename/mimetype from the download response metadata
-                                    // For now, use field name and generic type - Dataverse doesn't return these in download
-                                    var fileName = $"{fileColumn.LogicalName}.bin";
+                                    // The download gives the stored name but no type, so the type stays generic. The name
+                                    // is only data: the archive path above is made from the record and column.
+                                    var fileName = storedName.Length > 0 ? storedName : $"{fileColumn.LogicalName}.bin";
                                     var mimeType = "application/octet-stream";
 
                                     entityFileData.Add(new FileColumnData
@@ -1271,6 +1300,21 @@ namespace PPDS.Migration.Export
             fetch.Element("entity")!.Add(SchemaFilter.Read(entitySchema));
 
             return fetch.ToString(SaveOptions.DisableFormatting);
+        }
+
+        /// <summary>
+        /// Asked for one party column of an activity, Dataverse returns all of them. Those the schema does not name
+        /// are not part of the export.
+        /// </summary>
+        private static IEnumerable<Entity> WithoutUnrequestedParties(IEnumerable<Entity> records, EntitySchema entitySchema)
+        {
+            var requested = entitySchema.Fields.Select(f => f.LogicalName).ToHashSet(StringComparer.OrdinalIgnoreCase);
+            foreach (var record in records)
+            {
+                foreach (var name in record.Attributes.Where(a => a.Value is EntityCollection && !requested.Contains(a.Key)).Select(a => a.Key).ToList())
+                    record.Attributes.Remove(name);
+                yield return record;
+            }
         }
 
         internal const string NoConditionsSummary = "(filter — no conditions)";

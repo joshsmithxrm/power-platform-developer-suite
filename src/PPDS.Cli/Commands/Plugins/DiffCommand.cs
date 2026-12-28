@@ -29,7 +29,7 @@ public static class DiffCommand
     private static Command CreateCore(IPluginRegistrationService? service, TextWriter? output, TextWriter? error,
         Func<CancellationToken, Task<IPluginRegistrationService>>? connect)
     {
-        var configOption = new Option<FileInfo>("--config", "-c")
+        var configOption = new Option<FileInfo>("--config")
         {
             Description = "Path to registrations.json", Required = true
         }.AcceptExistingOnly();
@@ -63,7 +63,7 @@ public static class DiffCommand
         ServiceProvider? provider = null;
         try
         {
-            var json = await File.ReadAllTextAsync(file.FullName, ct);
+            var json = await TextFile.ReadAsync(file.FullName, ct);
             var config = PluginRegistrationJson.Deserialize(json);
             if (config?.Assemblies is null || config.Assemblies.Count == 0)
             {

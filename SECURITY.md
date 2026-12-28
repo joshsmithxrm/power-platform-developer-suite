@@ -2,26 +2,24 @@
 
 ## Supported Versions
 
-Each package has its own version line ([docs/VERSIONING.md](docs/VERSIONING.md), section 1). Security and data-correctness fixes are released for the current major version of each package only:
+From PPDS 2.0, the CLI, the MCP server, PPDS.Dataverse and PPDS.Migration share one version ([docs/VERSIONING.md](docs/VERSIONING.md), section 1). Security and data-correctness fixes are released for the current major version of each package only:
 
 | Package | Supported |
 |---------|-----------|
-| PPDS.Cli (.NET tool and native binaries, including the TUI) | 1.x |
-| PPDS.Mcp | 1.x |
-| VS Code extension (Power Platform Developer Suite) | 1.x |
-| PPDS.Query | 1.x |
-| PPDS.Dataverse | 1.x |
-| PPDS.Migration | 1.x |
-| PPDS.Auth | 1.x |
+| PPDS.Cli (.NET tool and native binaries) | 2.x |
+| PPDS.Mcp | 2.x |
+| PPDS.Dataverse | 2.x |
+| PPDS.Migration | 2.x |
+| PPDS for VS Code | 2.x |
 | PPDS.Plugins | 3.x |
 
-A version not listed, such as PPDS.Plugins 2.x or 1.x, is not supported.
+A version not listed is not supported. That includes every 1.x version of the CLI, the MCP server, the libraries and the extension, and PPDS.Plugins 1.x and 2.x.
+
+PPDS.Query and PPDS.Auth are no longer published, and their 1.x versions are not supported. PPDS.Query is retired. The code of PPDS.Auth is part of the CLI and the MCP server.
 
 ### When a new major version ships
 
-When a package takes a new major version, its previous major receives no further releases: no security fixes and no data-correctness fixes, and no backports to the NuGet packages, the CLI native binaries or the VS Code extension. Users of the earlier major are directed to the data-correctness advisories and to the current major ([docs/VERSIONING.md](docs/VERSIONING.md), section 7).
-
-For support for 1.x after PPDS 2.0, the maintainer's decision is "2.x only" ([decision, 2026-11-19](https://github.com/joshsmithxrm/power-platform-developer-suite/issues/1746#issuecomment-7020941110)). It applies to each package on its own: once a package releases its 2.x, that package's 1.x gets the data-correctness advisory and NuGet deprecation, and no further releases. A package still on 1.x when PPDS 2.0 ships keeps 1.x as its supported current major until it releases a 2.x. The release notes for PPDS 2.0 list the version of every package in it.
+The earlier major gets no further releases: no security fixes, no data-correctness fixes and no backports ([docs/VERSIONING.md](docs/VERSIONING.md), section 7; for 1.x, [decided on 2026-11-19](https://github.com/joshsmithxrm/power-platform-developer-suite/issues/1746#issuecomment-7020941110)). If you use PPDS 1.x, read the notices about [SQL](website/docs/reference/releases/data-correctness-1x.md), [plug-in trace deletion](website/docs/reference/releases/trace-deletion-1x.md) and [saved profiles](website/docs/reference/releases/saved-profiles-1x.md), and the [upgrade guide](website/docs/guides/upgrade-to-2.0.md). If you ran `ppds data import` with any version before 2.0.2, read the notice about [user columns](website/docs/reference/releases/user-columns-import.md). Two more notices are about versions before 2.0.2: [environment addresses with `http://`](website/docs/reference/releases/http-addresses.md) and [web resource push](website/docs/reference/releases/webresources-push-outside-folder.md). If you ran `ppds version --update` or `ppds logs dump` with a version before 2.1.0 in a folder from someone else, read the notice about [the current folder](website/docs/reference/releases/dotnet-current-folder.md). If you ran `ppds webresources pull` with a version before 2.1.1 in a folder from someone else, read the notice about [web resource pull](website/docs/reference/releases/webresources-pull-outside-folder.md). If you used any version before 2.1.0, read the notice about [wrong targets and wrong data](website/docs/reference/releases/data-correctness-2.0.md).
 
 **Recommendation:** Always use the latest version for best security and features.
 
@@ -72,9 +70,11 @@ Security vulnerabilities should **not** be reported via public GitHub issues. Pu
 ### Credential Handling (PPDS.Auth)
 
 **Authentication profiles** are stored securely:
-- **Profile metadata** (environment URLs, tenant IDs): Stored in user-scoped config file
-- **Tokens**: Cached using MSAL token cache (platform-encrypted)
-- **Client secrets**: Never persisted; provided at runtime via environment variables or command line
+- **Profile metadata** (environment URLs, tenant IDs): in `profiles.json` in your user folder, without secrets
+- **Client secrets and passwords**: in the credential store of the operating system (Windows Credential Manager, macOS Keychain or libsecret on Linux). On Linux they are saved as plain text only if you ask for it when you create the profile
+- **Tokens**: in the MSAL token cache, which Windows and macOS protect. On Linux it uses the keyring (libsecret), or a file that is not encrypted when there is no keyring
+
+With the four `PPDS_*` sign-in variables, the CLI needs no profile and saves no secret.
 
 **Best practices for users:**
 - Use OIDC federation (GitHub Actions, Azure DevOps) instead of client secrets when possible
@@ -90,8 +90,8 @@ Security vulnerabilities should **not** be reported via public GitHub issues. Pu
 
 ### CLI Input Validation (PPDS.Cli)
 
-- All user inputs are validated before use
-- File paths are validated to prevent path traversal
+- Command options are validated before use
+- Paths inside plug-in packages are checked before anything is extracted
 - URLs are validated for proper format
 
 ---
@@ -101,19 +101,23 @@ Security vulnerabilities should **not** be reported via public GitHub issues. Pu
 ### 1. Local Token Cache
 
 MSAL caches tokens locally for convenience. The cache location varies by platform:
-- **Windows**: `%LOCALAPPDATA%\.ppds\`
-- **macOS/Linux**: `~/.ppds/`
+- **Windows**: `%LOCALAPPDATA%\PPDS\`
+- **macOS**: the Keychain
+- **Linux**: the keyring, or `~/.ppds/` when there is no keyring
 
-**Mitigation:** Cache uses platform encryption where available. For shared machines, use `ppds auth delete` to remove profiles after use.
+**Mitigation:** Windows, macOS and the Linux keyring protect the cache. On Linux without a keyring it is a file that is not encrypted. On a shared machine, run `ppds auth clear` after use. It deletes all profiles, their saved secrets and the saved sign-in tokens: the token cache file and, on macOS and Linux, the entry in the Keychain or keyring. If something cannot be removed, the command says so.
 
 ### 2. CLI History
 
 Commands with `--clientSecret` appear in shell history.
 
-**Mitigation:** Use environment variables instead:
+**Mitigation:** Set all four sign-in variables instead, and create no profile:
 ```bash
-export PPDS_CLIENT_SECRET="your-secret"
-ppds auth create --name ci --applicationId $APP_ID --tenant $TENANT_ID
+export PPDS_CLIENT_ID="$APP_ID"
+export PPDS_CLIENT_SECRET="$SECRET"   # from your CI system's secret store
+export PPDS_TENANT_ID="$TENANT_ID"
+export PPDS_ENVIRONMENT_URL="https://yourorg.crm.dynamics.com"
+ppds solutions list
 ```
 
 ### 3. NuGet Package Integrity
@@ -129,7 +133,7 @@ Packages are signed but not with a code signing certificate.
 ### How to Stay Informed
 
 1. **Watch this repository** (Releases only or All Activity)
-2. **Check per-package CHANGELOG.md** for security fixes (marked with "Security")
+2. **Check [CHANGELOG.md](CHANGELOG.md)**, which also links the changelogs of the extension and PPDS.Plugins, for security fixes (marked with "Security")
 3. **Subscribe to GitHub Security Advisories** for this repo
 
 ### Applying Security Updates
@@ -141,7 +145,6 @@ dotnet tool update -g PPDS.Cli
 # Update NuGet packages
 dotnet add package PPDS.Dataverse  # Gets latest version
 dotnet add package PPDS.Migration
-dotnet add package PPDS.Auth
 ```
 
 ---

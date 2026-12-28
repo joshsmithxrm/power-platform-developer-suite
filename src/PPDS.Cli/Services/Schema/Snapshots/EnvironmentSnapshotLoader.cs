@@ -150,7 +150,7 @@ public sealed class EnvironmentSnapshotLoader : ISnapshotLoader
         catch (Exception ex) when (ex is not OperationCanceledException and not PpdsException)
         {
             throw new PpdsException(
-                ErrorCodes.Operation.Internal,
+                ExceptionMapper.Map(ex).Code,
                 $"Failed to load schema snapshot from environment: {ex.Message}",
                 ex);
         }

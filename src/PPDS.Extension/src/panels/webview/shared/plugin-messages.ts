@@ -19,6 +19,7 @@ import type {
     ServiceEndpointDetail,
     WebhookAuthType,
 } from '../../../types.js';
+import type { OpenedFromMessage } from './message-types.js';
 
 /** The environment and profile that data was read from, and the only ones a write from it may go to. */
 export interface PluginDetailTarget {
@@ -127,6 +128,7 @@ export type PluginWrite =
     | { command: 'registerImage'; stepId: string; image: ImageRegistration }
     | { command: 'updateImage'; id: string; currentName: string; changes: ImageChanges }
     | { command: 'registerAssembly'; fileName: string; content: string }
+    | { command: 'registerPackage'; fileName: string; content: string; solutionName: string }
     | { command: 'updateAssemblyContent'; id: string; fileName: string; content: string }
     | { command: 'updatePackageContent'; id: string; fileName: string; content: string }
     | { command: 'registerServiceEndpoint'; endpoint: EndpointRegistration }
@@ -137,8 +139,8 @@ export type PluginWriteMessage = PluginWrite & { requestId: number; target: Plug
 
 // ── What the forms' pickers offer ───────────────────────────────────────────
 
-/** A list a form can offer: every message, every table, or one table's columns. */
-export type ChoiceQuery = { list: 'messages' } | { list: 'tables' } | { list: 'columns'; table: string };
+/** A list a form can offer: every message, every table, every unmanaged solution, or one table's columns. */
+export type ChoiceQuery = { list: 'messages' } | { list: 'tables' } | { list: 'solutions' } | { list: 'columns'; table: string };
 
 /** A name to choose. `label`: its display name, where it has another one. */
 export interface Choice { value: string; label?: string }
@@ -186,6 +188,8 @@ export interface PluginTreeNode {
     badge?: string;
     isEnabled?: boolean;
     isManaged?: boolean;
+    /** Part of Microsoft's own solutions, as far as the lists tell. "Hide Microsoft" leaves it out. */
+    isMicrosoft?: boolean;
     children?: PluginTreeNode[];
     /** A step's message and table, which the Message and Entity views group by. */
     step?: { message: string; entity: string };
@@ -202,8 +206,6 @@ export interface PluginTreeData {
     serviceEndpoints: PluginTreeNode[];
     customApis: PluginTreeNode[];
     dataSources: PluginTreeNode[];
-    /** Human-readable summary e.g. "2 packages — 3 assemblies — 336 custom APIs" */
-    statusSummary?: string;
 }
 
 // ── Messages ─────────────────────────────────────────────────────────────────
@@ -211,6 +213,7 @@ export interface PluginTreeData {
 /** Messages the Plugins Panel webview sends to the extension host. */
 export type PluginsPanelWebviewToHost =
     | { command: 'ready' }
+    | { command: 'goBack' }
     | { command: 'selectNode'; nodeId: string; nodeType: ReadableNodeType }
     // Enable, disable, unregister and download are tree context-menu commands
     // (`ppds.pluginTree*`), run by PluginsPanel.runTreeCommand, not webview messages.
@@ -235,8 +238,9 @@ export type PluginsPanelHostToWebview =
     | { command: 'updateEnvironment'; name: string; profileName?: string; envType: string | null; envColor: string | null }
     /** The tree is being read from `target` (null: the panel has no environment). */
     | { command: 'loading'; target: PluginDetailTarget | null }
-    /** `selectNodeId`: the item to select, such as one just registered. */
-    | { command: 'treeLoaded'; target: PluginDetailTarget | null; data: PluginTreeData; selectNodeId?: string }
+    | OpenedFromMessage
+    /** `selectNodeId`: the item to select, such as one just registered. `ifMissing`: what to say when it is not there. */
+    | { command: 'treeLoaded'; target: PluginDetailTarget | null; data: PluginTreeData; selectNodeId?: string; ifMissing?: string }
     /** The tree could not be loaded. Every other failure is an `actionError`, which leaves the tree alone. */
     | { command: 'error'; message: string }
     | { command: 'actionError'; message: string }

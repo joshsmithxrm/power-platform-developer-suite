@@ -12,7 +12,6 @@ public sealed class FormPlacementNoticeTests
             .SetAttributeValue("datafieldname", "Name");
 
     [Fact]
-    [Trait("AC", "AC-70")]
     public async Task Add_FieldInAnotherSection_ReportsOtherPlacementAndStillAdds()
     {
         using var cts = new CancellationTokenSource();
@@ -32,7 +31,6 @@ public sealed class FormPlacementNoticeTests
     }
 
     [Fact]
-    [Trait("AC", "AC-70")]
     public async Task Add_FieldInTwoOtherSections_ReportsBothPlacements()
     {
         using var cts = new CancellationTokenSource();
@@ -44,7 +42,6 @@ public sealed class FormPlacementNoticeTests
     }
 
     [Fact]
-    [Trait("AC", "AC-70")]
     public async Task Add_FieldInFormHeader_ReportsHeaderPlacement()
     {
         using var cts = new CancellationTokenSource();
@@ -62,7 +59,6 @@ public sealed class FormPlacementNoticeTests
     }
 
     [Fact]
-    [Trait("AC", "AC-70")]
     public async Task Add_FieldNewToTheForm_ReportsNoOtherPlacementAndAdds()
     {
         using var cts = new CancellationTokenSource();
@@ -76,7 +72,6 @@ public sealed class FormPlacementNoticeTests
     }
 
     [Fact]
-    [Trait("AC", "AC-70")]
     public async Task Add_FieldAlreadyInTargetSection_IsNoOpWithoutOtherPlacementNotice()
     {
         // telephone1 lives in "Other"; re-adding it to "Other" is the same-section no-op and must not report itself.
@@ -91,7 +86,6 @@ public sealed class FormPlacementNoticeTests
     }
 
     [Fact]
-    [Trait("AC", "AC-70")]
     public async Task Add_SameSectionReAdd_RemainsNoOpWithoutNotices()
     {
         using var cts = new CancellationTokenSource();
@@ -104,7 +98,6 @@ public sealed class FormPlacementNoticeTests
     }
 
     [Fact]
-    [Trait("AC", "AC-71")]
     public async Task Add_ExistingCaseVariantBinding_IsReportedDistinctlyAndNotRewritten()
     {
         using var cts = new CancellationTokenSource();
@@ -119,7 +112,6 @@ public sealed class FormPlacementNoticeTests
     }
 
     [Fact]
-    [Trait("AC", "AC-71")]
     public async Task Add_SecondControlWithCaseVariantBinding_IsReportedEvenWhenNotFirst()
     {
         using var cts = new CancellationTokenSource();

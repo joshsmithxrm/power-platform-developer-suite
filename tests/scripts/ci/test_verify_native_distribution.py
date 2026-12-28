@@ -287,7 +287,7 @@ def test_container_output_must_contain_actual_fixture_registration_and_image():
         with pytest.raises(ValueError): gate.validate_extraction(bad)
 
 
-@pytest.mark.parametrize("mutation", [None, "binary", "source", "target", "xml"])
+@pytest.mark.parametrize("mutation", [None, "binary", "source", "target", "xml", "panel-file"])
 def test_actual_vsix_bytes_and_identity_are_verified_without_execution(tmp_path, monkeypatch, mutation):
     package = {"name": "fixture", "publisher": "fixture-publisher", "version": "1.8.0"}
     extension = tmp_path / "src/PPDS.Extension"; extension.mkdir(parents=True)
@@ -303,8 +303,11 @@ def test_actual_vsix_bytes_and_identity_are_verified_without_execution(tmp_path,
         output.writestr("extension.vsixmanifest", f'<PackageManifest><Metadata><Identity Id="fixture" Publisher="fixture-publisher" Version="{xml_version}" TargetPlatform="linux-x64"/></Metadata></PackageManifest>')
         output.writestr("extension/bin/ppds.version.json", json.dumps(manifest))
         output.writestr("extension/bin/ppds", b"different" if mutation == "binary" else binary.read_bytes())
+        output.writestr("extension/dist/extension.js", 'let r=o.Uri.joinPath(this.extensionUri,"dist","jobs-panel.js"),n=o.Uri.joinPath(this.extensionUri,"dist","kit.js");')
+        output.writestr("extension/dist/jobs-panel.js", "")
+        if mutation != "panel-file": output.writestr("extension/dist/kit.js", "")
     if mutation:
-        with pytest.raises(ValueError):
+        with pytest.raises(gate.public.VerificationError if mutation == "panel-file" else ValueError):
             gate.verify_vsix(archive, "darwin-x64" if mutation == "target" else "linux-x64", value, binary, tmp_path / "extracted")
     else:
         assert gate.verify_vsix(archive, "linux-x64", value, binary, tmp_path / "extracted").read_bytes() == binary.read_bytes()

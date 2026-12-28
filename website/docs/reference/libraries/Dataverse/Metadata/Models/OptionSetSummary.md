@@ -12,6 +12,15 @@ Summary information for a global option set in list views.
 
 ## Members
 
+### Constructors
+
+#### OptionSetSummary()
+
+`OptionSetSummary()`
+
+Documentation summary unavailable. This public member is included from assembly metadata.
+
+
 ### Properties
 
 #### Description
@@ -67,4 +76,3 @@ Gets the number of options in the set.
 `string OptionSetType { get; set; }`
 
 Gets the option set type (Picklist, State, Status, Boolean).
-

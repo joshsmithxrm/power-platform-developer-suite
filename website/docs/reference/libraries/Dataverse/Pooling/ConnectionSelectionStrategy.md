@@ -32,4 +32,3 @@ Simple rotation through connections.
 `ConnectionSelectionStrategy ThrottleAware`
 
 Avoid throttled connections, fallback to round-robin.
-

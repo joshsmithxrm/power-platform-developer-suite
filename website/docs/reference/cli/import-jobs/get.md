@@ -7,7 +7,7 @@ Get details for a specific import job
 ## Usage
 
 ```
-ppds import-jobs get [options]
+ppds import-jobs get <id> [options]
 ```
 
 ## Arguments

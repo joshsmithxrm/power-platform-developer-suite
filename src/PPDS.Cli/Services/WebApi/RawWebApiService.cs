@@ -2,26 +2,28 @@ using System.Net.Http.Headers;
 using System.Text;
 using Microsoft.Extensions.Logging;
 using PPDS.Auth.Credentials;
+using PPDS.Auth;
 using PPDS.Cli.Infrastructure.Errors;
 using PPDS.Cli.Infrastructure.Progress;
-using PPDS.Cli.Infrastructure.Safety;
+using PPDS.Cli.Services.Environment;
+using PPDS.Internal;
 
 namespace PPDS.Cli.Services.WebApi;
 
 public sealed class RawWebApiService : IRawWebApiService, IDisposable
 {
-    private readonly IShakedownGuard _shakedown;
+    private readonly IEnvironmentConfirmationService _confirmation;
     private readonly IPowerPlatformTokenProvider _tokenProvider;
     private readonly HttpClient _httpClient;
     private readonly ILogger<RawWebApiService> _logger;
 
     public RawWebApiService(
-        IShakedownGuard shakedown,
+        IEnvironmentConfirmationService confirmation,
         IPowerPlatformTokenProvider tokenProvider,
         HttpClient httpClient,
         ILogger<RawWebApiService> logger)
     {
-        _shakedown = shakedown ?? throw new ArgumentNullException(nameof(shakedown));
+        _confirmation = confirmation ?? throw new ArgumentNullException(nameof(confirmation));
         _tokenProvider = tokenProvider ?? throw new ArgumentNullException(nameof(tokenProvider));
         _httpClient = httpClient ?? throw new ArgumentNullException(nameof(httpClient));
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
@@ -33,30 +35,26 @@ public sealed class RawWebApiService : IRawWebApiService, IDisposable
         CancellationToken cancellationToken = default)
     {
         if (WebApiWriteGuard.IsMutating(request.Method))
-            _shakedown.EnsureCanMutate("api.request");
+            await _confirmation.EnsureConfirmedAsync("api.request", cancellationToken: cancellationToken).ConfigureAwait(false);
 
-        if (WebApiWriteGuard.IsBlocked(request.Method, request.ProtectionLevel, request.IsConfirmed))
-        {
-            throw new PpdsException(
-                "Api.WriteBlocked",
-                WebApiWriteGuard.DescribeBlocked(request.EnvironmentUrl, request.MissingTypeNote));
-        }
-
-        var baseUrl = request.EnvironmentUrl.TrimEnd('/');
+        var environmentUrl = EnvironmentAddress.Secure(request.EnvironmentUrl);
+        var baseUrl = environmentUrl.TrimEnd('/');
         var path = request.Path.StartsWith('/') ? request.Path : "/" + request.Path;
         var url = baseUrl + path;
 
         PowerPlatformToken token;
         try
         {
-            token = await _tokenProvider.GetTokenForResourceAsync(request.EnvironmentUrl, cancellationToken)
+            token = await _tokenProvider.GetTokenForResourceAsync(environmentUrl, cancellationToken)
                 .ConfigureAwait(false);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
+            // Without a connection nobody refused the sign-in.
+            var code = ExceptionMapper.Map(ex).Code;
             throw new PpdsException(
-                "Api.AuthFailed",
-                $"Failed to acquire token for '{request.EnvironmentUrl}': {ex.Message}",
+                code.StartsWith("Connection.", StringComparison.Ordinal) ? code : ErrorCodes.Api.AuthFailed,
+                $"Failed to acquire token for '{environmentUrl}': {ex.Message}",
                 ex);
         }
 
@@ -99,10 +97,27 @@ public sealed class RawWebApiService : IRawWebApiService, IDisposable
         progress?.ReportPhase("Sending request");
         _logger.LogDebug("Sending {Method} {Url}", request.Method, url);
 
-        var response = await _httpClient.SendAsync(httpRequest, cancellationToken).ConfigureAwait(false);
-        var body = response.Content != null
-            ? await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false)
-            : string.Empty;
+        HttpResponseMessage response;
+        string body;
+        try
+        {
+            response = await _httpClient.SendAsync(httpRequest, cancellationToken).ConfigureAwait(false);
+            body = response.Content != null
+                ? await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false)
+                : string.Empty;
+        }
+        catch (Exception ex) when (WebApiWriteGuard.IsMutating(request.Method) && WriteTransport.IsUnanswered(ex))
+        {
+            throw new PpdsException(
+                ErrorCodes.Operation.WriteNotConfirmed,
+                $"The {request.Method} request was sent and Dataverse did not answer, so whether it was carried out is unknown. " +
+                "Look at the environment before you send it again.",
+                ex);
+        }
+        catch (OperationCanceledException ex) when (!cancellationToken.IsCancellationRequested)
+        {
+            throw new PpdsException(ErrorCodes.Connection.Timeout, $"Dataverse did not answer the {request.Method} request in time.", ex);
+        }
 
         var headers = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         foreach (var header in response.Headers)

@@ -1,3 +1,5 @@
+using PPDS.Dataverse.BulkOperations;
+
 namespace PPDS.Cli.CsvLoader;
 
 /// <summary>
@@ -22,7 +24,7 @@ public sealed record LoadResult
 
     /// <summary>
     /// Whether a cancellation cut the load short before every batch was answered (a run of one batch at a time
-    /// returns its counts so far; a cancelled parallel run throws instead).
+    /// returns its counts so far).
     /// </summary>
     public bool Cancelled { get; init; }
 
@@ -100,57 +102,11 @@ public sealed record LoadError
     /// </summary>
     public string Message { get; init; } = string.Empty;
 
+    /// <summary>The batch that Dataverse refused as a whole with this one error; null when the error is about this row alone.</summary>
+    public RefusedBatch? RefusedBatch { get; init; }
+
     /// <summary>
     /// The problematic value from the CSV, if applicable.
     /// </summary>
     public string? Value { get; init; }
-}
-
-/// <summary>
-/// Error codes for CSV loading operations.
-/// </summary>
-public static class LoadErrorCodes
-{
-    /// <summary>The caller must verify the target before retrying this row.</summary>
-    public const string UnconfirmedWrite = "UNCONFIRMED_WRITE";
-
-    /// <summary>
-    /// CSV file could not be parsed.
-    /// </summary>
-    public const string CsvParseError = "CSV_PARSE_ERROR";
-
-    /// <summary>
-    /// CSV column does not match any entity attribute.
-    /// </summary>
-    public const string ColumnNotFound = "COLUMN_NOT_FOUND";
-
-    /// <summary>
-    /// Value could not be converted to the target attribute type.
-    /// </summary>
-    public const string TypeCoercionFailed = "TYPE_COERCION_FAILED";
-
-    /// <summary>
-    /// Lookup value could not be resolved to a record.
-    /// </summary>
-    public const string LookupNotResolved = "LOOKUP_NOT_RESOLVED";
-
-    /// <summary>
-    /// Lookup value matched multiple records.
-    /// </summary>
-    public const string LookupDuplicate = "LOOKUP_DUPLICATE";
-
-    /// <summary>
-    /// Duplicate alternate key value in CSV.
-    /// </summary>
-    public const string DuplicateKey = "DUPLICATE_KEY";
-
-    /// <summary>
-    /// Dataverse rejected the record.
-    /// </summary>
-    public const string DataverseError = "DATAVERSE_ERROR";
-
-    /// <summary>
-    /// Required field is missing.
-    /// </summary>
-    public const string RequiredFieldMissing = "REQUIRED_FIELD_MISSING";
 }

@@ -107,16 +107,15 @@ public sealed class MetadataDraftOptionReadTests
     [InlineData("status", "cancel")]
     [InlineData("choice", "timeout")]
     [InlineData("choice", "cancel")]
-    [Trait("AC", "AC-146")]
     public async Task InsertThatTimesOutOrIsCancelled_SaysTheOutcomeIsUnknown(string kind, string interruption)
     {
         Exception failure = interruption == "timeout" ? new TimeoutException("synthetic") : new OperationCanceledException("synthetic");
         using var f = new Fixture(kind) { InsertFailure = failure };
         var error = await Assert.ThrowsAsync<PpdsException>(() => f.AddAsync());
-        Assert.Equal(MetadataErrorCodes.SdkOperationFailed, error.ErrorCode);
+        Assert.Equal(MetadataErrorCodes.WriteNotConfirmed, error.ErrorCode);
         Assert.Same(failure, error.InnerException);
         Assert.Contains("whether it was added is unknown", error.Message);
-        Assert.Contains(interruption == "timeout" ? "timed out or was cancelled" : "was cancelled", error.Message);
+        Assert.Contains(interruption == "timeout" ? "timed out after the request was sent" : "was cancelled after the request was sent", error.Message);
         Assert.Contains(kind == "status" ? "ppds metadata entity list-statusreasons new_table" : "Check the column's options", error.Message);
         Assert.Contains("a retry could add a second one", error.Message); // the value was auto-derived
 
@@ -161,8 +160,10 @@ public sealed class MetadataDraftOptionReadTests
             Assert.Equal(10000, option.Value);
             Assert.Equal("Published", option.Label);
         }
-        Assert.False(Assert.Single(f.Reads).RetrieveAsIfPublished);
-        Assert.Single(f.Requests);
+        // The status list also reads statecode, for the names of the states.
+        Assert.Equal(kind == "status" ? ["statuscode", "statecode"] : [f.Attribute], f.Reads.Select(r => r.LogicalName));
+        Assert.All(f.Reads, r => Assert.False(r.RetrieveAsIfPublished));
+        Assert.Equal(f.Reads.Count(), f.Requests.Count);
         f.AssertRoutingAndCancellation();
     }
 
@@ -173,7 +174,6 @@ public sealed class MetadataDraftOptionReadTests
     [InlineData("status", true)]
     [InlineData("choice", true)]
     [InlineData("choices", true)]
-    [Trait("AC", "AC-72")]
     public async Task UpdateAndRemove_TargetResolutionReadsDrafts(string kind, bool remove)
     {
         // #1531: 10001 exists only in unpublished (draft) metadata. It used to fail with OptionNotFound.
@@ -197,7 +197,6 @@ public sealed class MetadataDraftOptionReadTests
     [InlineData("status", true)]
     [InlineData("choice", true)]
     [InlineData("choices", true)]
-    [Trait("AC", "AC-72")]
     public async Task AddThenUpdateOrRemove_WithoutPublish_TargetsTheNewOption(string kind, bool remove)
     {
         using var f = new Fixture(kind);
@@ -218,7 +217,6 @@ public sealed class MetadataDraftOptionReadTests
     [InlineData("status", true)]
     [InlineData("choice", true)]
     [InlineData("choices", true)]
-    [Trait("AC", "AC-72")]
     public async Task UpdateAndRemove_MissingFromDrafts_StillOptionNotFound(string kind, bool remove)
     {
         using var f = new Fixture(kind);
@@ -235,7 +233,6 @@ public sealed class MetadataDraftOptionReadTests
     [InlineData("status", true)]
     [InlineData("choice", true)]
     [InlineData("choices", true)]
-    [Trait("AC", "AC-140")]
     public async Task LabelTarget_PublishedAndDraftDisagree_IsRefusedAndNothingIsWritten(string kind, bool remove)
     {
         // Review scenario: published 1="Open", 2="Closed"; drafts relabel 1="Closed", 2="Done".
@@ -256,7 +253,6 @@ public sealed class MetadataDraftOptionReadTests
     [InlineData("status", true)]
     [InlineData("choice", true)]
     [InlineData("choices", true)]
-    [Trait("AC", "AC-140")]
     public async Task LabelTarget_SameOptionInDraftsButSeveralInPublished_IsRefused(string kind, bool remove)
     {
         // Drafts: only 1 is "Open". Published listing shows "Open" on 1 and 2.
@@ -273,10 +269,9 @@ public sealed class MetadataDraftOptionReadTests
     [InlineData("status", true)]
     [InlineData("choice", true)]
     [InlineData("choices", true)]
-    [Trait("AC", "AC-140")]
     public async Task LabelTarget_OnlyInPublishedView_IsRefused(string kind, bool remove)
     {
-        // Published 1="Open"; drafts relabel it "Reopened". --label Open would be OPTION_NOT_FOUND in drafts,
+        // Published 1="Open"; drafts relabel it "Reopened". --label Open would be MetadataAuthoring.OptionNotFound in drafts,
         // although the listing shows it; refuse with guidance instead.
         using var f = new Fixture(kind, draft: [(1, "Reopened")], published: [(1, "Open")]);
         var ex = await Assert.ThrowsAsync<MetadataValidationException>(() => remove ? f.RemoveByLabelAsync("Open") : f.UpdateByLabelAsync("Open"));
@@ -289,7 +284,6 @@ public sealed class MetadataDraftOptionReadTests
     [InlineData("choice", false)]
     [InlineData("choices", true)]
     [InlineData("status", true)]
-    [Trait("AC", "AC-140")]
     public async Task LabelTarget_AgreeingOrDraftOnly_Proceeds(string kind, bool remove)
     {
         // "Same" resolves to 1 in both views; "Fresh" exists only in drafts (unpublished relabel/add).
@@ -307,16 +301,17 @@ public sealed class MetadataDraftOptionReadTests
     [InlineData("choice", false)]
     [InlineData("status", true)]
     [InlineData("choice", true)]
-    [Trait("AC", "AC-136")]
-    public async Task UpdateAndRemove_CallerCancellation_PropagatesInsteadOfSdkFailure(string kind, bool remove)
+    public async Task UpdateAndRemove_CallerCancellation_SaysTheOutcomeIsUnknown(string kind, bool remove)
     {
         var f = new Fixture(kind);
         using (f)
         {
             f.WriteFailureFactory = () => { f.Cancel(); return f.Cancellation; };
-            var ex = await Assert.ThrowsAnyAsync<OperationCanceledException>(() => remove ? f.RemoveAsync(10000) : f.UpdateAsync(10000));
-            Assert.Same(f.Cancellation, ex);
-            Assert.True(ex.CancellationToken.IsCancellationRequested);
+            // The write was sent when the caller cancelled, so Dataverse may still finish it (#2047).
+            var ex = await Assert.ThrowsAsync<PpdsException>(() => remove ? f.RemoveAsync(10000) : f.UpdateAsync(10000));
+            Assert.Equal(MetadataErrorCodes.WriteNotConfirmed, ex.ErrorCode);
+            Assert.Same(f.Cancellation, ex.InnerException);
+            Assert.Contains($"was cancelled after the request was sent. Dataverse may still finish it, so whether it was {(remove ? "removed" : "updated")} is unknown.", ex.Message);
         }
     }
 
@@ -325,16 +320,15 @@ public sealed class MetadataDraftOptionReadTests
     [InlineData("choice", false)]
     [InlineData("status", true)]
     [InlineData("choice", true)]
-    [Trait("AC", "AC-136")]
-    public async Task UpdateAndRemove_NonCallerCancellation_KeepsSdkFailure(string kind, bool remove)
+    public async Task UpdateAndRemove_NonCallerCancellation_IsNotConfirmed(string kind, bool remove)
     {
-        // A transport-level cancellation (caller's token not cancelled) may hide a committed write, so it keeps
-        // the previous SDK_OPERATION_FAILED reporting.
+        // A transport-level cancellation (caller's token not cancelled) may hide a committed write, so it is
+        // reported like every other write without an answer.
         using var f = new Fixture(kind);
         var transport = new TaskCanceledException("Synthetic HTTP-layer timeout");
         f.WriteFailureFactory = () => transport;
         var ex = await Assert.ThrowsAsync<PpdsException>(() => remove ? f.RemoveAsync(10000) : f.UpdateAsync(10000));
-        Assert.Equal(MetadataErrorCodes.SdkOperationFailed, ex.ErrorCode);
+        Assert.Equal(MetadataErrorCodes.WriteNotConfirmed, ex.ErrorCode);
         Assert.Same(transport, ex.InnerException);
     }
 
@@ -343,7 +337,6 @@ public sealed class MetadataDraftOptionReadTests
     [InlineData("choice", false)]
     [InlineData("status", true)]
     [InlineData("choice", true)]
-    [Trait("AC", "AC-136")]
     public async Task UpdateAndRemove_SdkFault_SurfacesFaultCodeOnly(string kind, bool remove)
     {
         const string serverText = "Synthetic server diagnostic that must stay private.";
@@ -543,7 +536,7 @@ public sealed class MetadataDraftOptionReadTests
             Assert.All(Reads, read =>
             {
                 Assert.Equal("new_table", read.EntityLogicalName);
-                Assert.Equal(Attribute, read.LogicalName);
+                Assert.Contains(read.LogicalName, _kind == "status" ? ["statuscode", "statecode"] : new[] { Attribute });
             });
             Assert.All(Requests.Where(request => request is InsertStatusValueRequest or InsertOptionValueRequest), insert =>
             {

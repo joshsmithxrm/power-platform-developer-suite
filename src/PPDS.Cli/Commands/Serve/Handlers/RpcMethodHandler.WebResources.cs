@@ -12,6 +12,7 @@ using PPDS.Auth.Discovery;
 using PPDS.Auth.Profiles;
 using PPDS.Cli.Infrastructure;
 using PPDS.Cli.Infrastructure.Errors;
+using PPDS.Cli.Infrastructure.InputRules;
 using PPDS.Cli.Plugins.Models;
 using PPDS.Cli.Plugins.Registration;
 using PPDS.Cli.Services.Environment;
@@ -38,8 +39,8 @@ using PPDS.Cli.Services.WebResources;
 using PPDS.Cli.Services;
 using PPDS.Cli.Services.Query;
 using PPDS.Dataverse.Sql.Intellisense;
-using PPDS.Query.Intellisense;
-using PPDS.Query.Parsing;
+using PPDS.Cli.Services.Query.Intellisense;
+using PPDS.Cli.Services.Query.Parsing;
 using System.Threading;
 using StreamJsonRpc;
 
@@ -70,17 +71,9 @@ public partial class RpcMethodHandler
         string? profileName = null,
         CancellationToken cancellationToken = default)
     {
-        Guid? parsedSolutionId = null;
-        if (!string.IsNullOrWhiteSpace(solutionId))
-        {
-            if (!Guid.TryParse(solutionId, out var sid))
-            {
-                throw new RpcException(
-                    ErrorCodes.Validation.InvalidValue,
-                    "The 'solutionId' parameter must be a valid GUID");
-            }
-            parsedSolutionId = sid;
-        }
+        Guid? parsedSolutionId = string.IsNullOrWhiteSpace(solutionId)
+            ? null
+            : ReadRecordId(solutionId, nameof(solutionId), ErrorCodes.Validation.InvalidValue);
 
         return await WithProfileAndEnvironmentAsync(profileName, environmentUrl, async (sp, ct) =>
         {
@@ -108,12 +101,7 @@ public partial class RpcMethodHandler
         string? profileName = null,
         CancellationToken cancellationToken = default)
     {
-        if (string.IsNullOrWhiteSpace(id) || !Guid.TryParse(id, out var resourceId))
-        {
-            throw new RpcException(
-                ErrorCodes.Validation.RequiredField,
-                "The 'id' parameter must be a valid GUID");
-        }
+        var resourceId = ReadRecordId(id, nameof(id));
 
         return await WithProfileAndEnvironmentAsync(profileName, environmentUrl, async (sp, ct) =>
         {
@@ -156,7 +144,7 @@ public partial class RpcMethodHandler
     }
 
     /// <summary>
-    /// Gets the modifiedOn timestamp for a web resource (lightweight conflict detection).
+    /// Gets the modifiedOn timestamp and row version of a web resource (lightweight conflict detection).
     /// Maps to: ppds webresources get-modified-on
     /// </summary>
     [JsonRpcMethod("webResources/getModifiedOn")]
@@ -166,20 +154,15 @@ public partial class RpcMethodHandler
         string? profileName = null,
         CancellationToken cancellationToken = default)
     {
-        if (string.IsNullOrWhiteSpace(id) || !Guid.TryParse(id, out var resourceId))
-        {
-            throw new RpcException(
-                ErrorCodes.Validation.RequiredField,
-                "The 'id' parameter must be a valid GUID");
-        }
+        var resourceId = ReadRecordId(id, nameof(id));
 
         return await WithProfileAndEnvironmentAsync(profileName, environmentUrl, async (sp, ct) =>
         {
             var webResourceService = sp.GetRequiredService<IWebResourceService>();
-            DateTime? modifiedOn;
+            WebResourceVersion? version;
             try
             {
-                modifiedOn = (await webResourceService.GetModifiedOnAsync(resourceId, ct))?.ModifiedOn;
+                version = await webResourceService.GetModifiedOnAsync(resourceId, ct);
             }
             catch (PpdsException ex)
             {
@@ -189,13 +172,15 @@ public partial class RpcMethodHandler
 
             return new WebResourcesGetModifiedOnResponse
             {
-                ModifiedOn = modifiedOn?.ToString("o")
+                ModifiedOn = version?.ModifiedOn.ToString("o"),
+                RowVersion = version?.RowVersion
             };
         }, cancellationToken);
     }
 
     /// <summary>
-    /// Updates the content of a web resource. Does NOT publish.
+    /// Updates the content of a web resource. Does NOT publish. With <paramref name="expectedRowVersion"/>, from
+    /// webResources/getModifiedOn, a resource changed since then is not written: the error is WebResource.Conflict.
     /// Maps to: ppds webresources update
     /// </summary>
     [JsonRpcMethod("webResources/update")]
@@ -204,14 +189,11 @@ public partial class RpcMethodHandler
         string content,
         string? environmentUrl = null,
         string? profileName = null,
+        string? confirmEnvironment = null,
+        string? expectedRowVersion = null,
         CancellationToken cancellationToken = default)
     {
-        if (string.IsNullOrWhiteSpace(id) || !Guid.TryParse(id, out var resourceId))
-        {
-            throw new RpcException(
-                ErrorCodes.Validation.RequiredField,
-                "The 'id' parameter must be a valid GUID");
-        }
+        var resourceId = ReadRecordId(id, nameof(id));
 
         if (content == null)
         {
@@ -220,12 +202,12 @@ public partial class RpcMethodHandler
                 "The 'content' parameter is required");
         }
 
-        return await WithProfileAndEnvironmentAsync(profileName, environmentUrl, async (sp, ct) =>
+        return await WithWriteTargetAsync(new(confirmEnvironment), profileName, environmentUrl, async (sp, ct) =>
         {
             try
             {
                 var webResourceService = sp.GetRequiredService<IWebResourceService>();
-                await webResourceService.UpdateContentAsync(resourceId, content, ct);
+                await webResourceService.UpdateContentAsync(resourceId, content, ct, expectedRowVersion);
 
                 return new WebResourcesUpdateResponse
                 {
@@ -234,7 +216,7 @@ public partial class RpcMethodHandler
             }
             catch (PpdsException ex)
             {
-                // WebResource.NotFound and WebResource.NotEditable come from the service with their codes.
+                // WebResource.NotFound, WebResource.NotEditable and WebResource.Conflict come from the service with their codes.
                 throw MapPpdsToRpcException(ex);
             }
         }, cancellationToken);
@@ -249,6 +231,7 @@ public partial class RpcMethodHandler
         string[] ids,
         string? environmentUrl = null,
         string? profileName = null,
+        string? confirmEnvironment = null,
         CancellationToken cancellationToken = default)
     {
         if (ids == null || ids.Length == 0)
@@ -261,16 +244,16 @@ public partial class RpcMethodHandler
         var parsedIds = new List<Guid>(ids.Length);
         foreach (var rawId in ids)
         {
-            if (!Guid.TryParse(rawId, out var parsed))
+            if (!RecordIdText.TryParse(rawId, out var parsed))
             {
                 throw new RpcException(
                     ErrorCodes.Validation.InvalidValue,
-                    $"The value '{rawId}' is not a valid GUID");
+                    $"The value '{rawId}' is not a valid GUID: {RecordIdText.Rule}");
             }
             parsedIds.Add(parsed);
         }
 
-        return await WithProfileAndEnvironmentAsync(profileName, environmentUrl, async (sp, ct) =>
+        return await WithWriteTargetAsync(new(confirmEnvironment), profileName, environmentUrl, async (sp, ct) =>
         {
             try
             {
@@ -297,9 +280,10 @@ public partial class RpcMethodHandler
     public async Task<WebResourcesPublishAllResponse> WebResourcesPublishAllAsync(
         string? environmentUrl = null,
         string? profileName = null,
+        string? confirmEnvironment = null,
         CancellationToken cancellationToken = default)
     {
-        return await WithProfileAndEnvironmentAsync(profileName, environmentUrl, async (sp, ct) =>
+        return await WithWriteTargetAsync(new(confirmEnvironment), profileName, environmentUrl, async (sp, ct) =>
         {
             try
             {
@@ -367,6 +351,10 @@ public class WebResourcesGetModifiedOnResponse
     [JsonPropertyName("modifiedOn")]
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? ModifiedOn { get; set; }
+
+    [JsonPropertyName("rowVersion")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? RowVersion { get; set; }
 }
 
 public class WebResourcesUpdateResponse

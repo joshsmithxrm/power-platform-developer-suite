@@ -1,4 +1,5 @@
 using System.CommandLine;
+using System.CommandLine.Invocation;
 using PPDS.Cli.Commands.Api;
 using PPDS.Cli.Commands.Auth;
 using PPDS.Cli.Commands.Forms;
@@ -32,6 +33,7 @@ using PPDS.Cli.Commands;
 using PPDS.Cli.Infrastructure;
 using PPDS.Cli.Infrastructure.Errors;
 using PPDS.Cli.Infrastructure.InputRules;
+using PPDS.Cli.Infrastructure.Output;
 using PPDS.Cli.Services.UpdateCheck;
 using PPDS.Cli.Commands.Logs;
 using PPDS.Dataverse.Diagnostics;
@@ -53,6 +55,8 @@ public static class Program
 
     public static async Task<int> Main(string[] args)
     {
+        RedirectedOutput.UseUtf8();
+
         // Seed the ambient correlation-id scope before any command runs. Every log line emitted
         // by the CLI, RPC handlers invoked in-process, and Dataverse services will pick this up
         // via CorrelationIdScope.Current. The scope lives for the process lifetime; RPC calls
@@ -70,6 +74,11 @@ public static class Program
             args = ["--help"];
         }
 
+        // A warning on nuget.org for this version is shown by every command, also with --quiet, until the user updates.
+        var warned = !StartupUpdateNotifier.IsQuietDaemon(args)
+            && VersionWarningNotice.AppliesTo(args)
+            && ShowVersionWarning();
+
         // Explicit quiet daemon validation also skips status/cache/background update I/O.
         // Other commands retain their existing startup diagnostics behavior.
         if (!args.Any(a => SkipVersionHeaderArgs.Contains(a))
@@ -78,13 +87,14 @@ public static class Program
             ErrorOutput.WriteVersionHeader();
             ReadAndDeleteUpdateStatus();
 
-            // Show cached update notification (guarded by --quiet)
+            // Show the last known update, however old the check is (guarded by --quiet)
             if (StartupUpdateNotifier.ShouldShow(args))
             {
                 var updateService = new UpdateCheckService();
-                var cached = updateService.GetCachedResult();
-                var updateMessage = StartupUpdateNotifier.FormatNotification(cached);
-                if (updateMessage != null)
+                var updateMessage = StartupUpdateNotifier.FormatNotification(
+                    updateService.GetLastKnownResult(), InstallLocation.Current(InstallLocation.CliPackageId));
+                // A warning already says what to update to.
+                if (updateMessage != null && !warned)
                 {
                     Console.Error.WriteLine(updateMessage);
                 }
@@ -96,9 +106,7 @@ public static class Program
 
         var rootCommand = CreateRootCommand(Environment.GetEnvironmentVariable("PPDS_INTERNAL") == "1");
 
-        // Note: System.CommandLine handles Ctrl+C automatically and passes the
-        // CancellationToken to command handlers via SetAction's cancellationToken parameter.
-        // No manual CancelKeyPress handler is needed.
+        // CommandCancellation handles Ctrl+C: it cancels the CancellationToken that command handlers get via SetAction.
 
         // ── Invoke / catch section ──────────────────────────────────────────────────────
         // Parse is included in the try so that any unexpected exception during arg-binding
@@ -108,19 +116,9 @@ public static class Program
         // built-in error renderer; we only catch exceptions that leak past that mechanism.
         try
         {
-            var parseResult = rootCommand.Parse(args);
-
-            // Deprecated command-name aliases (#1246, e.g. `plugintraces` -> `plugin-traces`)
-            // print a one-line warning to stderr. Runs for every invocation shape (subcommands,
-            // --help, parse errors) since it only inspects the matched command chain.
-            CommandAliasDeprecation.WarnIfDeprecatedAliasUsed(parseResult);
-            EnvironmentAliasPolicy.WarnIfDeprecatedEntityAliasUsed(parseResult);
+            var parseResult = Parse(rootCommand, args);
 
             return await InvokeAsync(parseResult);
-        }
-        catch (OperationCanceledException)
-        {
-            return ExitCodes.Success;
         }
         catch (Exception ex)
         {
@@ -146,22 +144,45 @@ public static class Program
     }
 
     /// <summary>
+    /// Parses a command line. Short options are not bundled: otherwise <c>-environment X</c> would be <c>-e nvironment</c>,
+    /// and the command would run against the saved environment (#2121).
+    /// </summary>
+    internal static ParseResult Parse(RootCommand rootCommand, IReadOnlyList<string> args)
+        => rootCommand.Parse(CommandLineChecks.KeepSecretsAsTyped(args), CommandLineChecks.ParserConfiguration());
+
+    /// <summary>
     /// Runs a parsed command line. A value refused by an option value rule (a damaged record id, #1949) ends the run
-    /// with <see cref="ExitCodes.InvalidArguments"/> before any command action runs.
+    /// with <see cref="ExitCodes.InvalidArguments"/> before any command action runs, and so does every other command line
+    /// the parser refuses, such as one without a required option.
     /// </summary>
     internal static async Task<int> InvokeAsync(ParseResult parseResult)
-        => OptionValueRules.Refusal(parseResult) ?? await parseResult.InvokeAsync();
+    {
+        if (OptionValueRules.Refusal(parseResult) is { } refused)
+            return refused;
+
+        try
+        {
+            // The parser's own handler would print a stack trace and exit 1, which means that a part of the work was done.
+            var exitCode = await CommandCancellation.InvokeAsync(parseResult, new InvocationConfiguration { EnableDefaultExceptionHandler = false });
+            return parseResult.Action is ParseErrorAction ? ExitCodes.InvalidArguments : exitCode;
+        }
+        catch (Exception ex)
+        {
+            // A failure outside the command's own error handling, such as a filter file that is not valid JSON.
+            var options = parseResult.CommandResult.Command.Options;
+            var debug = options.OfType<Option<bool>>().Any(option => option.Name == "--debug" && parseResult.GetValue(option));
+            var format = options.OfType<Option<OutputFormat>>().Any(option => parseResult.GetValue(option) == OutputFormat.Json)
+                ? OutputFormat.Json
+                : OutputFormat.Text;
+            var (error, exitCode) = ExceptionMapper.MapWithExitCode(ex, debug: debug);
+            ServiceFactory.CreateOutputWriter(format, debug).WriteError(error);
+            return exitCode;
+        }
+    }
 
     /// <summary>Constructs the command tree without invoking startup or command actions.</summary>
-    internal static RootCommand CreateRootCommand(bool includeInternal) =>
-        CreateRootCommand(includeInternal, shadowShortAliases: true);
-
     /// <param name="includeInternal">Whether to register the internal command group.</param>
-    /// <param name="shadowShortAliases">
-    /// Whether to apply <see cref="ShortAliasShadowPolicy"/>. <c>false</c> yields the pre-policy tree so tests can
-    /// compare parsing before and after the policy (#1536); production always passes <c>true</c>.
-    /// </param>
-    internal static RootCommand CreateRootCommand(bool includeInternal, bool shadowShortAliases)
+    internal static RootCommand CreateRootCommand(bool includeInternal)
     {
         var rootCommand = new RootCommand(
             "PPDS CLI - Power Platform Developer Suite command-line tool" + Environment.NewLine +
@@ -208,12 +229,6 @@ public static class Program
             rootCommand.Subcommands.Add(InternalCommandGroup.Create());
         }
 
-        EnvironmentAliasPolicy.Apply(rootCommand);
-        if (shadowShortAliases)
-        {
-            ShortAliasShadowPolicy.Apply(rootCommand);
-        }
-
         // Prepend [Required] to required option descriptions for scannability
         HelpCustomization.ApplyRequiredOptionStyle(rootCommand);
 
@@ -224,11 +239,32 @@ public static class Program
     }
 
     /// <summary>
-    /// Reads the post-update status file written by the detached wrapper script,
-    /// displays the result to the user, and deletes the file.
+    /// Writes the last known warning for this version to stderr, and looks for a new one in the background, for the next
+    /// command, when the last check is older than a day. Returns whether there was a warning.
     /// </summary>
-    internal static void ReadAndDeleteUpdateStatus()
+    private static bool ShowVersionWarning()
     {
+        var service = new VersionWarningService();
+        var warning = service.GetLastKnown();
+        if (warning is not null)
+            VersionWarningNotice.Write(warning, InstallLocation.Current(InstallLocation.CliPackageId));
+
+        // Not awaited, so that no command waits for the network. It handles its own failures.
+        _ = Task.Run(() => service.RefreshIfStaleAsync());
+        return warning is not null;
+    }
+
+    /// <summary>
+    /// Reads the post-update status file written by the detached wrapper script,
+    /// displays the result to the user, and deletes the file. Only the global tool does, because it is the one that was
+    /// updated. Any other copy leaves the file for it.
+    /// </summary>
+    /// <param name="install">How the running CLI is installed; null to look.</param>
+    internal static void ReadAndDeleteUpdateStatus(InstallLocation? install = null)
+    {
+        if ((install ?? InstallLocation.Current(InstallLocation.CliPackageId)).Kind != InstallKind.GlobalTool)
+            return;
+
         try
         {
             var statusPath = CliDataPaths.UpdateStatusFile;
@@ -245,14 +281,7 @@ public static class Program
             var success = root.TryGetProperty("success", out var s) && s.GetBoolean();
             var version = root.TryGetProperty("targetVersion", out var v) ? v.GetString() : null;
 
-            if (success && version is not null)
-            {
-                Console.Error.WriteLine($"Successfully updated to {version}.");
-            }
-            else
-            {
-                Console.Error.WriteLine("Update failed. Run manually: dotnet tool update PPDS.Cli -g");
-            }
+            Console.Error.WriteLine(StartupUpdateNotifier.FormatUpdateStatus(success, version, ErrorOutput.Version));
         }
         catch
         {

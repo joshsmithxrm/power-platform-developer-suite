@@ -12,6 +12,24 @@ Represents a circular reference between entities.
 
 ## Members
 
+### Constructors
+
+#### CircularReference()
+
+`CircularReference()`
+
+Documentation summary unavailable. This public member is included from assembly metadata.
+
+
+### Methods
+
+#### ToString
+
+`string ToString()`
+
+Documentation summary unavailable. This public member is included from assembly metadata.
+
+
 ### Properties
 
 #### Edges
@@ -25,4 +43,3 @@ Gets or sets the edges forming the cycle.
 `IReadOnlyList<string> Entities { get; set; }`
 
 Gets or sets the entities involved in the circular reference.
-

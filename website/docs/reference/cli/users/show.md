@@ -7,7 +7,7 @@ Show user details
 ## Usage
 
 ```
-ppds users show [options]
+ppds users show <user> [options]
 ```
 
 ## Arguments

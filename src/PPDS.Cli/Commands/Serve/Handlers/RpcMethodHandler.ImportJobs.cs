@@ -38,8 +38,8 @@ using PPDS.Cli.Services.WebResources;
 using PPDS.Cli.Services;
 using PPDS.Cli.Services.Query;
 using PPDS.Dataverse.Sql.Intellisense;
-using PPDS.Query.Intellisense;
-using PPDS.Query.Parsing;
+using PPDS.Cli.Services.Query.Intellisense;
+using PPDS.Cli.Services.Query.Parsing;
 using System.Threading;
 using StreamJsonRpc;
 
@@ -60,7 +60,7 @@ public partial class RpcMethodHandler
 
     /// <summary>
     /// Lists import jobs for an environment.
-    /// Maps to: ppds importjobs list --json
+    /// Maps to: ppds import-jobs list --json
     /// </summary>
     [JsonRpcMethod("importJobs/list")]
     public async Task<ImportJobsListResponse> ImportJobsListAsync(
@@ -83,7 +83,7 @@ public partial class RpcMethodHandler
 
     /// <summary>
     /// Gets a single import job with full detail including XML data.
-    /// Maps to: ppds importjobs get + ppds importjobs data
+    /// Maps to: ppds import-jobs get + ppds import-jobs data
     /// </summary>
     [JsonRpcMethod("importJobs/get")]
     public async Task<ImportJobsGetResponse> ImportJobsGetAsync(
@@ -92,12 +92,7 @@ public partial class RpcMethodHandler
         string? profileName = null,
         CancellationToken cancellationToken = default)
     {
-        if (string.IsNullOrWhiteSpace(id) || !Guid.TryParse(id, out var importJobId))
-        {
-            throw new RpcException(
-                ErrorCodes.Validation.RequiredField,
-                "The 'id' parameter must be a valid GUID");
-        }
+        var importJobId = ReadRecordId(id, nameof(id));
 
         return await WithProfileAndEnvironmentAsync(profileName, environmentUrl, async (sp, ct) =>
         {
@@ -134,13 +129,14 @@ public partial class RpcMethodHandler
         };
     }
 
-    private static ImportJobDetailDto MapImportJobToDetailDto(ImportJobInfo job, string? data)
+    internal static ImportJobDetailDto MapImportJobToDetailDto(ImportJobInfo job, string? data)
     {
+        var (status, reason) = ImportJobOutcome.ReadStatus(job, data);
         return new ImportJobDetailDto
         {
             Id = job.Id.ToString(),
             SolutionName = job.SolutionName,
-            Status = job.Status,
+            Status = status,
             Progress = job.Progress,
             CreatedBy = job.CreatedByName,
             CreatedOn = job.CreatedOn?.ToString("o"),
@@ -148,6 +144,7 @@ public partial class RpcMethodHandler
             CompletedOn = job.CompletedOn?.ToString("o"),
             Duration = job.FormattedDuration,
             OperationContext = job.OperationContext,
+            Reason = reason,
             Data = data
         };
     }
@@ -212,6 +209,11 @@ public class ImportJobInfoDto
 
 public class ImportJobDetailDto : ImportJobInfoDto
 {
+    /// <summary>Why the import failed, or why its result is unknown.</summary>
+    [JsonPropertyName("reason")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? Reason { get; set; }
+
     [JsonPropertyName("data")]
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? Data { get; set; }

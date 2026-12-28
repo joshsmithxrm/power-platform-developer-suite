@@ -5,19 +5,32 @@
  */
 
 // Import daemon response types that appear in message payloads
-import type { QueryResultResponse, CompletionItemDto, MetadataEntityDetailDto, WebResourceInfoDto, MetadataGlobalChoiceSummaryDto, MetadataOptionSetDto, MetadataAuthoringResult, MetadataDeleteResult } from '../../../types.js';
+import type { QueryResultResponse, CompletionItemDto, MetadataEntityDetailDto, WebResourceInfoDto, MetadataGlobalChoiceSummaryDto, MetadataOptionSetDto, MetadataAuthoringResult, MetadataDeleteResult, PluginTraceDetailDto, PluginTraceInfoDto, TimelineNodeDto } from '../../../types.js';
+import type { SentTopN } from './result-status.js';
+import type { TraceFilterView } from './trace-filter.js';
+
+/**
+ * The panel is loading its list. With `environmentChanged` it does so for another environment, and the page first
+ * drops everything it holds of the previous one.
+ */
+export type LoadingMessage = { command: 'loading'; environmentChanged?: true };
+
+/** Names the panel this one was opened from, which the page offers to go back to. Null when that panel is closed. */
+export type OpenedFromMessage = { command: 'openedFrom'; label: string | null };
 
 // ── Query Panel ─────────────────────────────────────────────────────────────
 
 /** Messages the Query Panel webview sends to the extension host. */
 export type QueryPanelWebviewToHost =
     | { command: 'ready' }
-    | { command: 'executeQuery'; sql: string; language?: string }
-    | { command: 'loadMore'; pagingCookie: string; page: number }
+    | { command: 'executeQuery'; sql: string; language?: string; topN?: number | null }
+    | { command: 'loadMore'; pagingCookie: string | null; page: number }
     | { command: 'exportResults'; format?: string }
     | { command: 'saveQuery'; sql: string; language: string }
     | { command: 'loadQueryFromFile' }
     | { command: 'openInNotebook'; sql: string }
+    /** Asks for the Top N row limit; current is the one in use. */
+    | { command: 'requestTopN'; current: number | null }
     | { command: 'showHistory' }
     | { command: 'copyToClipboard'; text: string }
     | { command: 'openRecordUrl'; url: string }
@@ -26,6 +39,8 @@ export type QueryPanelWebviewToHost =
     | { command: 'requestValidation'; requestId: number; sql: string; language: string }
     | { command: 'webviewError'; error: string; stack?: string }
     | { command: 'cancelQuery' }
+    /** Clear was clicked: the webview has dropped its result, and the host forgets it too. */
+    | { command: 'clearResults' }
     | { command: 'convertQuery'; sql: string; toLanguage: string }
     | { command: 'refresh' }
     | { command: 'requestEnvironmentList' };
@@ -35,9 +50,8 @@ export type QueryPanelHostToWebview =
     | { command: 'loadQuery'; sql: string }
     | { command: 'updateEnvironment'; name: string; url: string | null; profileName?: string; envType: string | null; envColor: string | null }
     | { command: 'executionStarted' }
-    /** dmlFailure: set when a DML execution reported failed rows (counts and reason, shown as an error). */
-    | { command: 'queryResult'; data: QueryResultResponse; dmlFailure?: string }
-    /** message: why nothing ran (declined, review dismissed); the webview shows it instead of the default text. */
+    | { command: 'queryResult'; data: QueryResultResponse; sentTopN?: SentTopN }
+    /** `message` replaces "Query cancelled" when the user did not ask to cancel, such as after Clear. */
     | { command: 'queryCancelled'; message?: string }
     /** The cancel was sent to the daemon, which has not answered yet; message states no outcome. */
     | { command: 'queryCancelling'; message: string }
@@ -46,8 +60,10 @@ export type QueryPanelHostToWebview =
     /** The panel's environment or profile changed: the previous target's rows and paging state are dropped; message says why. */
     | { command: 'resultsCleared'; message: string }
     /** Cancel stopped a Load More page request: the rows already loaded stay and Load More is offered again. */
-    | { command: 'loadMoreCancelled'; message: string }
+    | { command: 'loadMoreCancelled'; message: string; atLimit?: boolean }
     | { command: 'clipboardContent'; text: string }
+    /** The Top N row limit the user entered; null switches it off. */
+    | { command: 'topNEntered'; topN: number | null }
     | { command: 'completionResult'; requestId: number; items: CompletionItemDto[] }
     | { command: 'validationResult'; requestId: number; diagnostics: Array<{ start: number; length: number; severity: string; message: string }> }
     | { command: 'daemonReconnected' }
@@ -103,7 +119,7 @@ export type SolutionsPanelHostToWebview =
     | { command: 'solutionsLoaded'; solutions: SolutionViewDto[]; totalCount: number; filtersApplied: string[] }
     | { command: 'componentsLoading'; uniqueName: string }
     | { command: 'componentsLoaded'; uniqueName: string; groups: ComponentGroupDto[] }
-    | { command: 'loading' }
+    | LoadingMessage
     | { command: 'error'; message: string }
     | { command: 'daemonReconnected' };
 
@@ -137,125 +153,68 @@ export type ImportJobsPanelWebviewToHost =
 export type ImportJobsPanelHostToWebview =
     | { command: 'updateEnvironment'; name: string; profileName?: string; envType: string | null; envColor: string | null }
     | { command: 'importJobsLoaded'; jobs: ImportJobViewDto[]; totalCount: number }
-    | { command: 'loading' }
+    /** What the import's own result says, once a job was opened. */
+    | { command: 'importJobResult'; id: string; status: string; reason: string | null }
+    | LoadingMessage
     | { command: 'error'; message: string }
     | { command: 'daemonReconnected' };
 
 // ── Plugin Traces Panel ──────────────────────────────────────────────────
 
-/** Plugin trace info as sent to the webview for table display. */
-export interface PluginTraceViewDto {
-    id: string;
-    typeName: string;
-    messageName: string | null;
-    primaryEntity: string | null;
-    mode: string;
-    operationType: string;
-    depth: number;
-    createdOn: string;
-    durationMs: number | null;
-    hasException: boolean;
-    correlationId: string | null;
-}
-
-/** Plugin trace detail for the detail pane. */
-export interface PluginTraceDetailViewDto extends PluginTraceViewDto {
-    constructorDurationMs: number | null;
-    executionStartTime: string | null;
-    exceptionDetails: string | null;
-    messageBlock: string | null;
-    configuration: string | null;
-    secureConfiguration: string | null;
-    requestId: string | null;
-    // Additional fields (PT-01 through PT-09)
-    stage: string | null;
-    constructorStartTime: string | null;
-    isSystemCreated: boolean;
-    createdById: string | null;
-    createdOnBehalfById: string | null;
-    pluginStepId: string | null;
-    persistenceKey: string | null;
-    organizationId: string | null;
-    profile: string | null;
-}
-
-/** Timeline node for the waterfall visualization. */
-export interface TimelineNodeViewDto {
-    traceId: string;
-    typeName: string;
-    messageName: string | null;
-    depth: number;
-    durationMs: number | null;
-    hasException: boolean;
-    offsetPercent: number;
-    widthPercent: number;
-    hierarchyDepth: number;
-    children: TimelineNodeViewDto[];
-}
-
-/** Filter state sent from webview to host. */
-export interface TraceFilterViewDto {
-    typeName?: string;
-    messageName?: string;
-    primaryEntity?: string;
-    mode?: string;
-    hasException?: boolean;
-    hasNoException?: boolean;
-    correlationId?: string;
-    minDurationMs?: number;
-    startDate?: string;
-    endDate?: string;
-    operationType?: string;
-    stage?: string;
-}
-
-/** Advanced query builder condition. */
-export interface QueryConditionViewDto {
-    id: string;
-    enabled: boolean;
-    field: string;
-    operator: string;
-    value: string;
-    logicalOperator: 'and' | 'or';
-}
-
-/** Full advanced query sent from the query builder. */
-export interface AdvancedQueryViewDto {
-    quickFilterIds: string[];
-    conditions: QueryConditionViewDto[];
-}
+/** Why the page has no fresh list. Its rows, if it has any, are older than the attempt. */
+export type TraceLoadFailure =
+    /** The daemon could not sign in. `expired`: because the saved sign-in is too old. */
+    | { kind: 'signIn'; expired: boolean; message: string }
+    /** The daemon does not run and could not be started. */
+    | { kind: 'daemon'; message: string }
+    | { kind: 'cancelled' }
+    | { kind: 'failed'; message: string };
 
 /** Messages the Plugin Traces Panel webview sends to the extension host. */
 export type PluginTracesPanelWebviewToHost =
     | { command: 'ready' }
     | { command: 'refresh' }
-    | { command: 'applyFilter'; filter: TraceFilterViewDto }
-    | { command: 'applyAdvancedFilter'; query: AdvancedQueryViewDto }
+    | { command: 'loadMore' }
+    | { command: 'cancelLoad' }
+    | { command: 'setFilter'; filter: TraceFilterView }
     | { command: 'selectTrace'; id: string }
-    | { command: 'loadTimeline'; correlationId: string }
     | { command: 'deleteTraces'; ids: string[] }
-    | { command: 'deleteOlderThan'; days: number }
-    | { command: 'requestTraceLevel' }
+    /** Asks for the age, then deletes what is older. */
+    | { command: 'deleteOlder' }
+    /** Deletes what the filter of the list keeps. */
+    | { command: 'deleteMatching' }
     | { command: 'setTraceLevel'; level: string }
     | { command: 'setAutoRefresh'; intervalSeconds: number | null }
+    | { command: 'openStep'; stepId: string }
+    | { command: 'openTable'; table: string }
+    | { command: 'signInAgain' }
+    | { command: 'showLog' }
     | { command: 'requestEnvironmentList' }
     | { command: 'openInMaker' }
-    | { command: 'exportTraces'; format: string }
-    | { command: 'persistState'; key: string; value: unknown }
+    | { command: 'exportTraces'; format: 'csv' | 'json' | 'clipboard' }
     | { command: 'copyToClipboard'; text: string }
     | { command: 'webviewError'; error: string; stack?: string };
 
 /** Messages the extension host sends to the Plugin Traces Panel webview. */
 export type PluginTracesPanelHostToWebview =
     | { command: 'updateEnvironment'; name: string; profileName?: string; envType: string | null; envColor: string | null }
-    | { command: 'tracesLoaded'; traces: PluginTraceViewDto[]; totalCount: number }
-    | { command: 'traceDetailLoaded'; trace: PluginTraceDetailViewDto }
-    | { command: 'timelineLoaded'; nodes: TimelineNodeViewDto[] }
-    | { command: 'traceLevelLoaded'; level: string; levelValue: number }
-    | { command: 'deleteComplete'; deletedCount: number }
-    | { command: 'selectTraceById'; id: string }
-    | { command: 'loading' }
-    | { command: 'error'; message: string }
+    /** With `keepRows` the same list is read again and its rows stay. Otherwise they belong to another question. */
+    | { command: 'loading'; environmentChanged?: true; keepRows?: boolean }
+    | { command: 'tracesLoaded'; traces: PluginTraceInfoDto[]; totalCount: number; totalIsUnknown: boolean; stepsRead: boolean; limit: number }
+    | { command: 'loadFailed'; failure: TraceLoadFailure }
+    | { command: 'traceDetailLoaded'; trace: PluginTraceDetailDto }
+    | { command: 'traceDetailFailed'; id: string; message: string }
+    /** Every trace of the operation that the selected trace belongs to. */
+    | { command: 'operationLoaded'; id: string; nodes: TimelineNodeDto[] }
+    | { command: 'operationFailed'; id: string; message: string }
+    /** `level` is null when it could not be read. */
+    | { command: 'traceLevelLoaded'; level: string | null }
+    /** How something the user asked for has ended. */
+    | { command: 'notice'; text: string; failed?: boolean }
+    /** What is being deleted in the environment now, or null when nothing is. */
+    | { command: 'deleting'; what: string | null }
+    /** The daemon ended, or runs again after that. */
+    | { command: 'daemonStopped' }
     | { command: 'daemonReconnected' };
 
 // ── Metadata Browser Panel ─────────────────────────────────────────────
@@ -273,6 +232,7 @@ export interface MetadataEntityViewDto {
 
 /** Messages the Metadata Browser Panel webview sends to the extension host. */
 export type MetadataBrowserPanelWebviewToHost =
+    | { command: 'goBack' }
     | { command: 'ready' }
     | { command: 'refresh' }
     | { command: 'setIncludeIntersect'; includeIntersect: boolean }
@@ -289,16 +249,20 @@ export type MetadataBrowserPanelWebviewToHost =
 
 /** Messages the extension host sends to the Metadata Browser Panel webview. */
 export type MetadataBrowserPanelHostToWebview =
+    | OpenedFromMessage
     | { command: 'updateEnvironment'; name: string; profileName?: string; envType: string | null; envColor: string | null }
     | { command: 'entitiesLoaded'; entities: MetadataEntityViewDto[]; intersectHiddenCount: number }
-    | { command: 'globalChoicesLoaded'; choices: MetadataGlobalChoiceSummaryDto[] }
+    /** Selects a table of the list on the page. */
+    | { command: 'showTable'; logicalName: string }
+    /** `error` is why the choices could not be read; `choices` is then empty. */
+    | { command: 'globalChoicesLoaded'; choices: MetadataGlobalChoiceSummaryDto[]; error?: string }
     | { command: 'globalChoiceDetailLoaded'; choice: MetadataOptionSetDto }
     | { command: 'entityDetailLoaded'; entity: MetadataEntityDetailDto }
     | { command: 'entityDetailLoading'; logicalName: string }
     | { command: 'globalChoiceDetailLoading'; name: string }
     | { command: 'authoringResult'; result: MetadataAuthoringResult }
     | { command: 'deleteResult'; result: MetadataDeleteResult }
-    | { command: 'loading' }
+    | LoadingMessage
     | { command: 'error'; message: string }
     | { command: 'daemonReconnected' };
 
@@ -328,6 +292,8 @@ export interface ConnectionReferenceDetailViewDto extends ConnectionReferenceVie
     flows: { flowId: string; uniqueName: string; displayName: string | null; state: string | null }[];
     connectionOwner: string | null;
     connectionIsShared: boolean | null;
+    /** Why the connection's status could not be read. */
+    connectionStatusError?: string;
 }
 
 /** Analysis result sent after running orphan analysis. */
@@ -378,13 +344,15 @@ export type ConnectionReferencesPanelWebviewToHost =
 /** Messages the extension host sends to the Connection References Panel webview. */
 export type ConnectionReferencesPanelHostToWebview =
     | { command: 'updateEnvironment'; name: string; profileName?: string; envType: string | null; envColor: string | null }
-    | { command: 'loading' }
-    | { command: 'connectionReferencesLoaded'; references: ConnectionReferenceViewDto[]; totalCount: number; filtersApplied: string[] }
+    | LoadingMessage
+    | { command: 'connectionReferencesLoaded'; references: ConnectionReferenceViewDto[]; totalCount: number; filtersApplied: string[]; connectionStatusError?: string }
     | { command: 'connectionReferenceDetailLoaded'; detail: ConnectionReferenceDetailViewDto; environmentId: string | null }
     | { command: 'analyzeResult'; result: ConnectionReferencesAnalyzeViewDto }
     | { command: 'solutionListLoaded'; solutions: SolutionOptionDto[]; selectedSolutionId: string | null }
-    | { command: 'deploymentSettingsSynced'; filePath: string; envVars: DeploymentSettingsSyncStatsDto; connectionRefs: DeploymentSettingsSyncStatsDto }
+    /** How a sync of deployment settings ended. The text names its environment, which may not be the one the page shows. */
+    | { command: 'syncEnded'; text: string }
     | { command: 'connectionsLoaded'; logicalName: string; connections: ConnectionPickerOptionDto[] }
+    | { command: 'bindCancelled' }
     | { command: 'connectionsLoadFailed'; logicalName: string; message: string }
     | { command: 'connectionBound'; detail: ConnectionReferenceDetailViewDto; environmentId: string | null }
     | { command: 'error'; message: string }
@@ -412,13 +380,6 @@ export interface EnvironmentVariableDetailViewDto extends EnvironmentVariableVie
     createdOn: string | null;
 }
 
-/** Result counts for a sync deployment settings operation. */
-export interface DeploymentSettingsSyncStatsDto {
-    added: number;
-    removed: number;
-    preserved: number;
-}
-
 /** Messages the Environment Variables Panel webview sends to the extension host. */
 export type EnvironmentVariablesPanelWebviewToHost =
     | { command: 'ready' }
@@ -439,14 +400,17 @@ export type EnvironmentVariablesPanelWebviewToHost =
 /** Messages the extension host sends to the Environment Variables Panel webview. */
 export type EnvironmentVariablesPanelHostToWebview =
     | { command: 'updateEnvironment'; name: string; profileName?: string; envType: string | null; envColor: string | null }
-    | { command: 'loading' }
+    | LoadingMessage
     | { command: 'environmentVariablesLoaded'; variables: EnvironmentVariableViewDto[]; totalCount: number; filtersApplied: string[] }
     | { command: 'environmentVariableDetailLoaded'; detail: EnvironmentVariableDetailViewDto }
     | { command: 'editVariableDialog'; schemaName: string; displayName: string | null; type: string; currentValue: string | null }
-    | { command: 'variableSaved'; schemaName: string; success: boolean }
+    | { command: 'variableSaved'; schemaName: string }
+    /** The save failed or its outcome is unknown. The edit dialog stays open with the new value. */
+    | { command: 'variableNotSaved'; schemaName: string; message: string }
     | { command: 'solutionListLoaded'; solutions: SolutionOptionDto[]; selectedSolutionId: string | null }
     | { command: 'deploymentSettingsExported'; filePath: string }
-    | { command: 'deploymentSettingsSynced'; filePath: string; envVars: DeploymentSettingsSyncStatsDto; connectionRefs: DeploymentSettingsSyncStatsDto }
+    /** How a sync of deployment settings ended. The text names its environment, which may not be the one the page shows. */
+    | { command: 'syncEnded'; text: string }
     | { command: 'error'; message: string }
     | { command: 'daemonReconnected' };
 
@@ -475,7 +439,7 @@ export type WebResourcesPanelHostToWebview =
     | { command: 'webResourcesLoaded'; resources: WebResourceInfoDto[]; requestId: number; totalCount: number }
     | { command: 'webResourcesPage'; resources: WebResourceInfoDto[]; requestId: number; loadedSoFar: number; totalCount: number }
     | { command: 'webResourcesLoadComplete'; requestId: number; totalCount: number }
-    | { command: 'loading' }
+    | LoadingMessage
     | { command: 'error'; message: string }
     | { command: 'filterState'; solutionId: string | null; textOnly: boolean }
     | { command: 'publishResult'; count: number; error?: string }

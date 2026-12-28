@@ -30,6 +30,7 @@ public class WebResourceService : IWebResourceService
     private readonly ILogger<WebResourceService> _logger;
 
     // Text type codes for the textOnly filter
+    private static readonly UTF8Encoding StrictUtf8 = new(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: true);
     private static readonly int[] TextTypes = [1, 2, 3, 4, 9, 11, 12];
 
     // Standard columns for list queries (metadata only, no content)
@@ -45,6 +46,9 @@ public class WebResourceService : IWebResourceService
         WebResource.Fields.ModifiedBy,
         WebResource.Fields.ModifiedOn
     ];
+
+    // One resource is read to change it, so its row version comes along for the update.
+    private static readonly string[] SingleColumns = [.. ListColumns, "versionnumber"];
 
     /// <summary>
     /// Initializes a new instance of the <see cref="WebResourceService"/> class.
@@ -165,7 +169,7 @@ public class WebResourceService : IWebResourceService
 
         var query = new QueryExpression(WebResource.EntityLogicalName)
         {
-            ColumnSet = new ColumnSet(ListColumns),
+            ColumnSet = new ColumnSet(SingleColumns),
             TopCount = 1
         };
         query.Criteria.AddCondition(WebResource.Fields.WebResourceId, ConditionOperator.Equal, id);
@@ -188,7 +192,7 @@ public class WebResourceService : IWebResourceService
 
         var query = new QueryExpression(WebResource.EntityLogicalName)
         {
-            ColumnSet = new ColumnSet(ListColumns),
+            ColumnSet = new ColumnSet(SingleColumns),
             TopCount = 1
         };
         query.Criteria.AddCondition(WebResource.Fields.Name, ConditionOperator.Equal, name);
@@ -341,7 +345,7 @@ public class WebResourceService : IWebResourceService
                 {
                     results = await client.RetrieveMultipleAsync(query, cancellationToken);
                 }
-                catch (Exception ex) when (WebResourceReadFailure.IsDoesNotExist(ex))
+                catch (Exception ex) when (MissingRecord.IsReportedBy(ex))
                 {
                     throw new PpdsException(ErrorCodes.External.ServiceUnavailable,
                         $"Dataverse returned an error, so {what} could not be read.", ex);
@@ -364,7 +368,7 @@ public class WebResourceService : IWebResourceService
                 {
                     response = await client.ExecuteAsync(request, cancellationToken);
                 }
-                catch (Exception ex) when (WebResourceReadFailure.IsDoesNotExist(ex))
+                catch (Exception ex) when (MissingRecord.IsReportedBy(ex))
                 {
                     _logger.LogDebug("Web resource {Id} does not exist", id);
                     return null;
@@ -400,7 +404,20 @@ public class WebResourceService : IWebResourceService
         string? decodedContent;
         if (entity.Attributes.TryGetValue(WebResource.Fields.Content, out var raw) && raw is string base64Content)
         {
-            decodedContent = Encoding.UTF8.GetString(Convert.FromBase64String(base64Content));
+            var bytes = Convert.FromBase64String(base64Content);
+            try
+            {
+                decodedContent = (WebResourceInfo.IsBinaryType(webResourceType) ? Encoding.UTF8 : StrictUtf8).GetString(bytes);
+            }
+            catch (DecoderFallbackException)
+            {
+                // Decoded leniently, the damaged characters would be shown, saved and pushed back as replacement characters (#2534).
+                throw new PpdsException(ErrorCodes.WebResource.NotEditable,
+                    $"Cannot read {what}: it is not valid UTF-8 text, and its special characters would be lost. " +
+                    (published
+                        ? "Publish a version saved as UTF-8, for example with 'ppds webresources update --publish'."
+                        : "Replace it with a file saved as UTF-8, for example with 'ppds webresources update'."));
+            }
         }
         else if (WebResourceInfo.IsBinaryType(webResourceType))
         {
@@ -496,7 +513,16 @@ public class WebResourceService : IWebResourceService
         _guard.EnsureCanMutate("webresources.updateContent");
 
         // Validate editability — get metadata to check if text type
-        var info = await GetAsync(id, cancellationToken);
+        WebResourceInfo? info;
+        try
+        {
+            info = await GetAsync(id, cancellationToken);
+        }
+        catch (Exception ex) when (WebResourceReadFailure.Translate(ex, "the web resource", cancellationToken) is { } failure)
+        {
+            throw failure;
+        }
+
         if (info == null)
         {
             throw new PpdsException(
@@ -521,16 +547,13 @@ public class WebResourceService : IWebResourceService
             [WebResource.Fields.Content] = base64Content
         };
 
-        if (expectedRowVersion is null)
-            await client.UpdateAsync(update, cancellationToken);
-        else
-            await ConditionalUpdate.SendAsync(client, update, expectedRowVersion, "web resource", ErrorCodes.WebResource.Conflict, cancellationToken);
+        await SendUpdateAsync(client, update, expectedRowVersion, cancellationToken);
 
         _logger.LogInformation("Updated web resource content: {Name} ({Id})", info.Name, id);
     }
 
     /// <inheritdoc />
-    public async Task UpdateContentAsync(Guid id, byte[] content, CancellationToken cancellationToken = default)
+    public async Task UpdateContentAsync(Guid id, byte[] content, CancellationToken cancellationToken = default, string? expectedRowVersion = null)
     {
         ArgumentNullException.ThrowIfNull(content);
 
@@ -545,9 +568,18 @@ public class WebResourceService : IWebResourceService
             [WebResource.Fields.Content] = Convert.ToBase64String(content)
         };
 
-        await client.UpdateAsync(update, cancellationToken);
+        await SendUpdateAsync(client, update, expectedRowVersion, cancellationToken);
 
         _logger.LogInformation("Updated web resource content from file payload: {Id}", id);
+    }
+
+    private static async Task SendUpdateAsync(
+        IPooledClient client, Entity update, string? expectedRowVersion, CancellationToken cancellationToken)
+    {
+        if (expectedRowVersion is null)
+            await client.UpdateAsync(update, cancellationToken);
+        else
+            await ConditionalUpdate.SendAsync(client, update, expectedRowVersion, "web resource", ErrorCodes.WebResource.Conflict, cancellationToken);
     }
 
     /// <inheritdoc />
@@ -601,6 +633,7 @@ public class WebResourceService : IWebResourceService
             createdByRef?.Name,
             entity.GetAttributeValue<DateTime?>(WebResource.Fields.CreatedOn),
             modifiedByRef?.Name,
-            entity.GetAttributeValue<DateTime?>(WebResource.Fields.ModifiedOn));
+            entity.GetAttributeValue<DateTime?>(WebResource.Fields.ModifiedOn),
+            entity.RowVersion);
     }
 }

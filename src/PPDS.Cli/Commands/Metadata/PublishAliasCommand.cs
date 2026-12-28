@@ -27,7 +27,8 @@ public static class PublishAliasCommand
             namesArgument,
             solutionOption,
             MetadataCommandGroup.ProfileOption,
-            MetadataCommandGroup.EnvironmentOption
+            MetadataCommandGroup.EnvironmentOption,
+            EnvironmentConfirmation.Option
         };
 
         GlobalOptions.AddToCommand(command);

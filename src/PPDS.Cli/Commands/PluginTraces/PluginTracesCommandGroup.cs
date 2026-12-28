@@ -96,7 +96,7 @@ public static class PluginTracesCommandGroup
     /// <summary>
     /// Environment option for target environment.
     /// </summary>
-    public static readonly Option<string?> EnvironmentOption = new("--environment", "-e")
+    public static readonly Option<string?> EnvironmentOption = new("--environment", "-e", "-env")
     {
         Description = "Override the environment URL. Takes precedence over profile's bound environment."
     };
@@ -107,7 +107,6 @@ public static class PluginTracesCommandGroup
     public static Command Create()
     {
         var command = new Command("plugin-traces", "Query and manage plugin trace logs: list, get, related, timeline, settings, delete");
-        command.Aliases.Add("plugintraces"); // deprecated pre-#1246 name; see Infrastructure/CommandAliasDeprecation.cs
 
         command.Subcommands.Add(ListCommand.Create());
         command.Subcommands.Add(GetCommand.Create());

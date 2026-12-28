@@ -1,3 +1,4 @@
+using System.Diagnostics.CodeAnalysis;
 using PPDS.Auth.Cloud;
 
 namespace PPDS.Cli.Infrastructure;
@@ -47,35 +48,44 @@ public static class DataverseUrlBuilder
 
     /// <summary>
     /// Builds the Power Apps Maker portal URL for a specific solution.
+    /// Returns null when the Power Platform environment ID is not known: the environment URL does not contain it.
     /// </summary>
-    public static string BuildSolutionMakerUrl(string environmentUrl, Guid solutionId, CloudEnvironment cloud = CloudEnvironment.Public)
+    [return: NotNullIfNotNull(nameof(environmentId))]
+    public static string? BuildSolutionMakerUrl(string? environmentId, Guid solutionId, CloudEnvironment cloud = CloudEnvironment.Public)
     {
+        if (environmentId is null)
+            return null;
+
         var makerBase = CloudEndpoints.GetMakerPortalUrl(cloud);
-        var uri = new Uri(environmentUrl);
-        var orgName = uri.Host.Split('.')[0];
-        return $"{makerBase}/environments/Default-{orgName}/solutions/{solutionId}";
+        return $"{makerBase}/environments/{environmentId}/solutions/{solutionId}";
     }
 
     /// <summary>
     /// Builds the Power Apps Maker portal URL for an environment variable definition.
+    /// Returns null when the Power Platform environment ID is not known: the environment URL does not contain it.
     /// </summary>
-    public static string BuildEnvironmentVariableMakerUrl(string environmentUrl, Guid definitionId, CloudEnvironment cloud = CloudEnvironment.Public)
+    [return: NotNullIfNotNull(nameof(environmentId))]
+    public static string? BuildEnvironmentVariableMakerUrl(string? environmentId, Guid definitionId, CloudEnvironment cloud = CloudEnvironment.Public)
     {
+        if (environmentId is null)
+            return null;
+
         var makerBase = CloudEndpoints.GetMakerPortalUrl(cloud);
-        var uri = new Uri(environmentUrl);
-        var orgName = uri.Host.Split('.')[0];
-        return $"{makerBase}/environments/Default-{orgName}/solutions/environmentvariables/{definitionId}";
+        return $"{makerBase}/environments/{environmentId}/solutions/environmentvariables/{definitionId}";
     }
 
     /// <summary>
     /// Builds the Power Apps Maker portal URL for an import job.
+    /// Returns null when the Power Platform environment ID is not known: the environment URL does not contain it.
     /// </summary>
-    public static string BuildImportJobMakerUrl(string environmentUrl, Guid importJobId, CloudEnvironment cloud = CloudEnvironment.Public)
+    [return: NotNullIfNotNull(nameof(environmentId))]
+    public static string? BuildImportJobMakerUrl(string? environmentId, Guid importJobId, CloudEnvironment cloud = CloudEnvironment.Public)
     {
+        if (environmentId is null)
+            return null;
+
         var makerBase = CloudEndpoints.GetMakerPortalUrl(cloud);
-        var uri = new Uri(environmentUrl);
-        var orgName = uri.Host.Split('.')[0];
-        return $"{makerBase}/environments/Default-{orgName}/solutions/importjob/{importJobId}";
+        return $"{makerBase}/environments/{environmentId}/solutions/importjob/{importJobId}";
     }
 
     /// <summary>

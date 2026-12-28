@@ -59,4 +59,3 @@ When null, uses the default configured on the pool.
 
 Gets or sets the pause time between retry attempts.
 When null, uses the default configured on the pool.
-

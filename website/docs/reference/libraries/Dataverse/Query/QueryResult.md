@@ -13,6 +13,15 @@ Contains the records, column metadata, and paging information.
 
 ## Members
 
+### Constructors
+
+#### QueryResult()
+
+`QueryResult()`
+
+Documentation summary unavailable. This public member is included from assembly metadata.
+
+
 ### Methods
 
 #### Empty
@@ -93,4 +102,3 @@ Each record is a dictionary mapping column names to their values.
 
 The total number of records matching the query, if count was requested.
 Only populated when the query includes returntotalrecordcount.
-

@@ -146,7 +146,7 @@ public sealed class CertificateStoreCredentialProvider : ICredentialProvider
             throw new ArgumentNullException(nameof(environmentUrl));
 
         // Normalize URL
-        environmentUrl = environmentUrl.TrimEnd('/');
+        environmentUrl = EnvironmentAddress.Secure(environmentUrl).TrimEnd('/');
 
         // Find certificate in store
         FindCertificate();

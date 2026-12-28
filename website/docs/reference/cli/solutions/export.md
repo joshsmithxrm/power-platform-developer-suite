@@ -7,7 +7,7 @@ Export a solution to a ZIP file
 ## Usage
 
 ```
-ppds solutions export [options]
+ppds solutions export <unique-name> [options]
 ```
 
 ## Arguments

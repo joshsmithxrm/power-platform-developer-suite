@@ -1,6 +1,8 @@
 using System.ComponentModel;
+using System.Xml;
 using Microsoft.Extensions.DependencyInjection;
 using ModelContextProtocol.Server;
+using PPDS.Cli.Services.Query;
 using PPDS.Dataverse.Query;
 using PPDS.Mcp.Infrastructure;
 using PPDS.Cli.Infrastructure.Errors;
@@ -43,8 +45,8 @@ public sealed class QueryFetchTool : McpToolBase
             // Validate required params and create service provider.
             await using var serviceProvider = await CreateScopeAsync(cancellationToken, (nameof(fetchXml), fetchXml)).ConfigureAwait(false);
 
-            // Inject top attribute if not already present.
-            var query = InjectTopAttribute(fetchXml, maxRows);
+            // A page size, so that the result says when there are more rows.
+            var query = FetchXmlPageSize.ApplyDefault(fetchXml, maxRows);
 
             var queryExecutor = serviceProvider.GetRequiredService<IQueryExecutor>();
 
@@ -63,29 +65,17 @@ public sealed class QueryFetchTool : McpToolBase
             McpToolErrorHelper.ThrowStructuredError(ex);
             throw; // unreachable — ThrowStructuredError always throws
         }
-        catch (Exception ex) when (ex is not OperationCanceledException && ex is not ArgumentException)
+        catch (Exception ex) when (ex is XmlException
+            || ex is ArgumentException { ParamName: nameof(fetchXml) } && !string.IsNullOrWhiteSpace(fetchXml))
         {
-            McpToolErrorHelper.ThrowStructuredError(ex);
+            // Not sent: the text is not XML, or it has no usable fetch and entity element.
+            McpToolErrorHelper.ThrowStructuredError(DataverseRefusal.OfFetchXml(ex)!);
             throw; // unreachable — ThrowStructuredError always throws
         }
-    }
-
-    private static string InjectTopAttribute(string fetchXml, int top)
-    {
-        var fetchIndex = fetchXml.IndexOf("<fetch", StringComparison.OrdinalIgnoreCase);
-        if (fetchIndex < 0) return fetchXml;
-
-        var endOfFetch = fetchXml.IndexOf('>', fetchIndex);
-        if (endOfFetch < 0) return fetchXml;
-
-        var fetchElement = fetchXml.Substring(fetchIndex, endOfFetch - fetchIndex);
-
-        if (fetchElement.Contains("top=", StringComparison.OrdinalIgnoreCase))
+        catch (Exception ex) when (ex is not OperationCanceledException && ex is not ArgumentException)
         {
-            return fetchXml; // Already has top, don't override.
+            McpToolErrorHelper.ThrowReadError(ex);
+            throw; // unreachable — ThrowReadError always throws
         }
-
-        var insertPoint = fetchIndex + "<fetch".Length;
-        return fetchXml.Substring(0, insertPoint) + $" top=\"{top}\"" + fetchXml.Substring(insertPoint);
     }
 }

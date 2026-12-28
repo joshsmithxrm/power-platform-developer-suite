@@ -6,8 +6,9 @@ description: Inspect drafts, preserve view projections, and publish scoped metad
 # Edit views forms and app selections
 
 Power Platform Developer Suite (PPDS) edits views and forms through the CLI.
-This guide describes the published **CLI 1.4.2 maintenance release**.
-See the [release notes](../reference/releases/maintenance-2026-10.md).
+This guide describes **CLI 2.0**. To write to a production environment, add
+`--confirm-env` with its full URL to each command that writes. See the
+[upgrade guide](./upgrade-to-2.0.md#writes-to-production-need---confirm-env).
 
 ## Select and inspect the target
 
@@ -26,9 +27,20 @@ Views are `savedquery` records (Web API collection `savedqueries`); forms are
 their managed properties allow it. `View.ManagedComponentNotEditable` means
 the platform rejected that write. Save the original draft before an edit.
 
+Save it with `--output`, not with `>`. PowerShell can damage characters such as
+`ö` and `€` when you use `>`, and a file that you store again would put the
+damaged text in Dataverse. `--output` is right in every shell, and it does not
+replace a file that exists:
+
+```text
+ppds forms get --entity account --form <form-id> --unpublished --raw --output original-form.xml --profile <profile> --environment <environment-url>
+```
+
+`ppds views get` and `ppds model-driven-app sitemap` take the same options.
+
 ## Keep visible columns and query projections aligned
 
-CLI 1.4.2's `views add-column` maintains the layout cell and FetchXML
+`views add-column` maintains the layout cell and FetchXML
 projection, including repair of an existing cell whose projection is missing.
 It preserves other filters, sorts, keys, and links.
 
@@ -88,7 +100,7 @@ specified. Execute the saved query afterward to check what the app displays.
 
 ## Preserve app selections and localized navigation
 
-CLI 1.4.2 resolves the complete requested form/view/chart selection
+The CLI resolves the complete requested form/view/chart selection
 before changing the app. Duplicate names return candidate IDs; use an ID to
 disambiguate. Retained selections stay in place, additions precede removals,
 and later server failures can leave partial state. Inspect the app draft before
@@ -104,14 +116,27 @@ Sitemap edits preserve translated labels. Prefer stable area/group IDs across
 languages; ambiguous labels require disambiguation. Use app mutations'
 `--publish` only when ready to publish that specific app.
 
+### Repair an app that cannot be imported
+
+An import fails with "The SiteMapName in the AppModuleSiteMap is null or empty"
+when the app's navigation has no name. CLI versions before 2.0 created such
+navigation with `add-table`. In the environment that has the app, save its
+navigation again with CLI 2.0 or later, and then export the solution again:
+
+```text
+ppds model-driven-app sitemap --app <app> --raw --unpublished --output navigation.xml --profile <profile> --environment <environment-url>
+ppds model-driven-app set-sitemap-xml --app <app> --xml navigation.xml --publish --profile <profile> --environment <environment-url>
+```
+
 ## Preserve Timeline configuration
 
-CLI 1.4.2's FormXML schema accepts the standard Timeline parameter
+The CLI's FormXML schema accepts the standard Timeline parameter
 `UClientActivitiesConfigurationJSON`. Direct XML writes and unrelated
 structured edits preserve that configuration while known parameter types and
-form structure remain validated. This is a specific schema correction;
-arbitrary future control parameters can still need schema updates. Inspect
-the unpublished form after an edit before publishing.
+form structure remain validated. From CLI 2.1, a Timeline setting that PPDS
+doesn't know gives a warning and is sent as it is. Dataverse refuses the form if
+it doesn't know the setting either. New settings of other controls can still need
+a schema update. Inspect the unpublished form after an edit before publishing.
 
 See the [source usage guide](https://github.com/joshsmithxrm/power-platform-developer-suite/blob/main/docs/METADATA-EDITING.md)
 and the [Timeline correction](https://github.com/joshsmithxrm/power-platform-developer-suite/pull/1468).

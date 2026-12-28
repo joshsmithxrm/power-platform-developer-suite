@@ -9,7 +9,7 @@ namespace PPDS.Migration.Formats
     /// <summary>
     /// Interface for writing CMT-compatible data files.
     /// </summary>
-    public interface ICmtDataWriter
+    internal interface ICmtDataWriter
     {
         /// <summary>
         /// Writes migration data to a ZIP file.

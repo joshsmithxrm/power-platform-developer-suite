@@ -288,14 +288,17 @@ public sealed class StdoutCarriesOnlyDataTests
                 Assert.Equal(0, exit);
                 Assert.DoesNotMatch(LogLine, stdout);
                 using var document = JsonDocument.Parse(stdout);
-                Assert.Equal(2, document.RootElement.GetProperty("entityCount").GetInt32());
-                var entities = document.RootElement.GetProperty("tiers").EnumerateArray()
+                Assert.Equal(2, document.RootElement.GetProperty("data").GetProperty("entityCount").GetInt32());
+                var entities = document.RootElement.GetProperty("data").GetProperty("tiers").EnumerateArray()
                     .SelectMany(t => t.GetProperty("entities").EnumerateArray())
                     .Select(e => e.GetString()!)
                     .ToArray();
                 Assert.Equal(new[] { "account", "contact" }, entities);
 
-                // The first level is the default; the others must print exactly the same text.
+                // The first level is the default; the others must print exactly the same text, except the time.
+                var time = document.RootElement.GetProperty("timestamp").GetRawText();
+                Assert.Contains(time, stdout);
+                stdout = stdout.Replace(time, "\"<time>\"");
                 defaultStdout ??= stdout;
                 Assert.True(
                     string.Equals(defaultStdout, stdout, StringComparison.Ordinal),

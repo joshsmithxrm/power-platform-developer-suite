@@ -36,7 +36,7 @@ public static class SqlCommand
             Description = "Read SQL from standard input"
         };
 
-        var topOption = new Option<int?>("--top", "-t")
+        var topOption = new Option<int?>("--top")
         {
             Description = $"Limit the number of results returned (default {SqlQueryRequest.DefaultRowLimit}, " +
                 "unless the statement has its own TOP or FETCH)"
@@ -54,6 +54,7 @@ public static class SqlCommand
         };
 
         GlobalOptions.AddToCommand(command, supportsCsv: true);
+        var outputOption = OutputFile.AddTo(command, "CSV", "--output-format Csv", result => result.GetValue(GlobalOptions.CsvCapableOutputFormat) == OutputFormat.Csv);
 
         // Validate that exactly one input source is provided
         command.Validators.Add(result =>
@@ -85,10 +86,11 @@ public static class SqlCommand
             var environment = parseResult.GetValue(QueryCommandGroup.EnvironmentOption);
             var top = parseResult.GetValue(topOption);
             var count = parseResult.GetValue(QueryCommandGroup.CountOption);
+            var output = parseResult.GetValue(outputOption);
             var globalOptions = GlobalOptions.GetValues(parseResult);
 
             return await ExecuteAsync(
-                sql, file, stdin, profile, environment, top, count, globalOptions, cancellationToken);
+                sql, file, stdin, profile, environment, top, count, output, globalOptions, cancellationToken);
         });
 
         return command;
@@ -102,6 +104,7 @@ public static class SqlCommand
         string? environment,
         int? top,
         bool count,
+        string? output,
         GlobalOptionValues globalOptions,
         CancellationToken cancellationToken)
     {
@@ -109,6 +112,8 @@ public static class SqlCommand
 
         try
         {
+            OutputFile.EnsureNew(output);
+
             // Get the SQL from the appropriate source
             var query = await GetSqlAsync(sql, file, stdin, cancellationToken);
 
@@ -140,7 +145,7 @@ public static class SqlCommand
                     writer.WriteSuccess(queryResult.Result);
                     break;
                 case OutputFormat.Csv:
-                    QueryResultFormatter.WriteCsvOutput(queryResult.Result, RowLimitHint);
+                    await QueryResultFormatter.WriteCsvOutputAsync(queryResult.Result, partRequested: top.HasValue, RowLimitHint, output, writer, cancellationToken);
                     break;
                 default:
                     QueryResultFormatter.WriteTableOutput(
@@ -174,15 +179,14 @@ public static class SqlCommand
 
         if (file != null)
         {
-            return await File.ReadAllTextAsync(file.FullName, cancellationToken);
+            return await TextFile.ReadAsync(file.FullName, cancellationToken);
         }
 
         if (stdin)
         {
-            using var reader = new StreamReader(Console.OpenStandardInput());
-            return await reader.ReadToEndAsync(cancellationToken);
+            return await TextFile.ReadStandardInputAsync(cancellationToken);
         }
 
-        throw new InvalidOperationException("No SQL source provided.");
+        throw new PpdsException(ErrorCodes.Validation.RequiredField, "No SQL source provided.");
     }
 }

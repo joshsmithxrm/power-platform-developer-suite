@@ -14,7 +14,7 @@ namespace PPDS.Dataverse.Pooling;
 /// The ServiceClient is created lazily on the first call to <see cref="GetSeedClient"/>.
 /// This allows the pool to be constructed without immediately authenticating.
 /// </remarks>
-public sealed class ConnectionStringSource : IConnectionSource
+internal sealed class ConnectionStringSource : IConnectionSource
 {
     private readonly DataverseConnection _config;
     private readonly object _lock = new();

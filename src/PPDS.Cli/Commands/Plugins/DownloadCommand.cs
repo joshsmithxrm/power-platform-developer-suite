@@ -37,16 +37,16 @@ public static class DownloadCommand
             Required = true
         };
 
-        var forceOption = new Option<bool>("--force", "-f")
+        var overwriteOption = new Option<bool>("--overwrite")
         {
-            Description = "Overwrite existing file"
+            Description = "Replace the file if it exists"
         };
 
         var command = new Command("assembly", "Download a plugin assembly DLL")
         {
             nameArgument,
             outputOption,
-            forceOption,
+            overwriteOption,
             PluginsCommandGroup.ProfileOption,
             PluginsCommandGroup.EnvironmentOption
         };
@@ -57,12 +57,12 @@ public static class DownloadCommand
         {
             var nameOrId = parseResult.GetValue(nameArgument)!;
             var output = parseResult.GetValue(outputOption)!;
-            var force = parseResult.GetValue(forceOption);
+            var overwrite = parseResult.GetValue(overwriteOption);
             var profile = parseResult.GetValue(PluginsCommandGroup.ProfileOption);
             var environment = parseResult.GetValue(PluginsCommandGroup.EnvironmentOption);
             var globalOptions = GlobalOptions.GetValues(parseResult);
 
-            return await ExecuteAssemblyAsync(nameOrId, output, force, profile, environment, globalOptions, cancellationToken);
+            return await ExecuteAssemblyAsync(nameOrId, output, overwrite, profile, environment, globalOptions, cancellationToken);
         });
 
         return command;
@@ -81,16 +81,16 @@ public static class DownloadCommand
             Required = true
         };
 
-        var forceOption = new Option<bool>("--force", "-f")
+        var overwriteOption = new Option<bool>("--overwrite")
         {
-            Description = "Overwrite existing file"
+            Description = "Replace the file if it exists"
         };
 
         var command = new Command("package", "Download a plugin package (nupkg)")
         {
             nameArgument,
             outputOption,
-            forceOption,
+            overwriteOption,
             PluginsCommandGroup.ProfileOption,
             PluginsCommandGroup.EnvironmentOption
         };
@@ -101,12 +101,12 @@ public static class DownloadCommand
         {
             var nameOrId = parseResult.GetValue(nameArgument)!;
             var output = parseResult.GetValue(outputOption)!;
-            var force = parseResult.GetValue(forceOption);
+            var overwrite = parseResult.GetValue(overwriteOption);
             var profile = parseResult.GetValue(PluginsCommandGroup.ProfileOption);
             var environment = parseResult.GetValue(PluginsCommandGroup.EnvironmentOption);
             var globalOptions = GlobalOptions.GetValues(parseResult);
 
-            return await ExecutePackageAsync(nameOrId, output, force, profile, environment, globalOptions, cancellationToken);
+            return await ExecutePackageAsync(nameOrId, output, overwrite, profile, environment, globalOptions, cancellationToken);
         });
 
         return command;
@@ -115,7 +115,7 @@ public static class DownloadCommand
     internal static async Task<int> ExecuteAssemblyAsync(
         string nameOrId,
         string output,
-        bool force,
+        bool overwrite,
         string? profile,
         string? environment,
         GlobalOptionValues globalOptions,
@@ -185,28 +185,27 @@ public static class DownloadCommand
             }
 
             // Determine output path
-            var outputPath = ResolveOutputPath(output, fileName, force, globalOptions, writer, out var pathError);
+            var outputPath = ResolveOutputPath(output, fileName, overwrite, writer, out var pathError);
             if (outputPath == null)
             {
                 return pathError;
             }
 
+            await File.WriteAllBytesAsync(outputPath, content, cancellationToken);
+
             if (globalOptions.IsJsonMode)
             {
-                // JSON mode: output metadata only, no file written
                 writer.WriteSuccess(new DownloadMetadata
                 {
                     Name = assemblyName,
                     Id = assemblyId,
                     ContentSize = content.Length,
-                    FileName = fileName
+                    FileName = fileName,
+                    Path = Path.GetFullPath(outputPath)
                 });
             }
             else
             {
-                // Write file
-                await File.WriteAllBytesAsync(outputPath, content, cancellationToken);
-
                 var sizeKb = content.Length / 1024.0;
                 Console.Error.WriteLine();
                 Console.Error.WriteLine($"Downloaded: {fileName} ({sizeKb:F1} KB)");
@@ -232,20 +231,24 @@ public static class DownloadCommand
         }
     }
 
-    private static async Task<int> ExecutePackageAsync(
+    internal static async Task<int> ExecutePackageAsync(
         string nameOrId,
         string output,
-        bool force,
+        bool overwrite,
         string? profile,
         string? environment,
         GlobalOptionValues globalOptions,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        Func<CancellationToken, Task<ServiceProvider>>? serviceProviderFactory = null,
+        IOutputWriter? outputWriter = null)
     {
-        var writer = ServiceFactory.CreateOutputWriter(globalOptions);
+        var writer = outputWriter ?? ServiceFactory.CreateOutputWriter(globalOptions);
 
         try
         {
-            await using var serviceProvider = await ProfileServiceFactory.CreateFromProfilesAsync(
+            await using var serviceProvider = serviceProviderFactory is not null
+                ? await serviceProviderFactory(cancellationToken)
+                : await ProfileServiceFactory.CreateFromProfilesAsync(
                 profile,
                 environment,
                 globalOptions.Verbose,
@@ -306,29 +309,28 @@ public static class DownloadCommand
             }
 
             // Determine output path
-            var outputPath = ResolveOutputPath(output, fileName, force, globalOptions, writer, out var pathError);
+            var outputPath = ResolveOutputPath(output, fileName, overwrite, writer, out var pathError);
             if (outputPath == null)
             {
                 return pathError;
             }
 
+            await File.WriteAllBytesAsync(outputPath, content, cancellationToken);
+
             if (globalOptions.IsJsonMode)
             {
-                // JSON mode: output metadata only, no file written
                 writer.WriteSuccess(new DownloadMetadata
                 {
                     Name = packageName,
                     Id = packageId,
                     ContentSize = content.Length,
                     Version = packageVersion,
-                    FileName = fileName
+                    FileName = fileName,
+                    Path = Path.GetFullPath(outputPath)
                 });
             }
             else
             {
-                // Write file
-                await File.WriteAllBytesAsync(outputPath, content, cancellationToken);
-
                 var sizeKb = content.Length / 1024.0;
                 Console.Error.WriteLine();
                 Console.Error.WriteLine($"Downloaded: {fileName} ({sizeKb:F1} KB)");
@@ -361,8 +363,7 @@ public static class DownloadCommand
     private static string? ResolveOutputPath(
         string output,
         string defaultFileName,
-        bool force,
-        GlobalOptionValues globalOptions,
+        bool overwrite,
         IOutputWriter writer,
         out int errorCode)
     {
@@ -386,11 +387,11 @@ public static class DownloadCommand
                 catch (Exception ex)
                 {
                     writer.WriteError(new StructuredError(
-                        ErrorCodes.Validation.DirectoryNotFound,
+                        ErrorCodes.Operation.FileAccessFailed,
                         $"Cannot create directory: {output}",
                         Details: ex.Message,
                         Target: output));
-                    errorCode = ExitCodes.Failure;
+                    errorCode = ErrorExitCodes.Of(ErrorCodes.Operation.FileAccessFailed);
                     return null;
                 }
             }
@@ -412,24 +413,23 @@ public static class DownloadCommand
                 catch (Exception ex)
                 {
                     writer.WriteError(new StructuredError(
-                        ErrorCodes.Validation.DirectoryNotFound,
+                        ErrorCodes.Operation.FileAccessFailed,
                         $"Cannot create directory: {directory}",
                         Details: ex.Message,
                         Target: directory));
-                    errorCode = ExitCodes.Failure;
+                    errorCode = ErrorExitCodes.Of(ErrorCodes.Operation.FileAccessFailed);
                     return null;
                 }
             }
         }
 
-        // Check if file exists (skip in JSON mode since we don't write files)
-        if (!globalOptions.IsJsonMode && File.Exists(outputPath) && !force)
+        if (File.Exists(outputPath) && !overwrite)
         {
             writer.WriteError(new StructuredError(
                 ErrorCodes.Validation.InvalidValue,
-                $"Output file already exists. Use --force to overwrite.",
+                $"Output file already exists. Use --overwrite to replace it.",
                 Target: outputPath));
-            errorCode = ExitCodes.Failure;
+            errorCode = ErrorExitCodes.Of(ErrorCodes.Validation.InvalidValue);
             return null;
         }
 
@@ -454,6 +454,10 @@ public static class DownloadCommand
 
         [JsonPropertyName("fileName")]
         public string FileName { get; set; } = string.Empty;
+
+        /// <summary>Where the file was written.</summary>
+        [JsonPropertyName("path")]
+        public string Path { get; set; } = string.Empty;
     }
 
     #endregion

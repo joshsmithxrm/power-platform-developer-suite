@@ -34,7 +34,7 @@ internal static class PluginLegacyPreservationService
 
     // resetFields is rejected while the same property is present, even as null or empty, so each option says to remove it.
     internal const string FilterableStepOption =
-        " for a step on Update or UpdateMultiple, either set filteringAttributes in the file to match the stored value, or remove " +
+        " for a step on " + PluginRegistrationNormalizer.FilterableMessageList + ", either set filteringAttributes in the file to match the stored value, or remove " +
         "filteringAttributes from the step (an explicit null or empty value must be removed too) and add " +
         "\"resetFields\": [\"filteringAttributes\"] to the step to have deploy clear it;";
 
@@ -220,7 +220,7 @@ internal static class PluginLegacyPreservationService
 internal enum ComparedOmissionKinds
 {
     None = 0,
-    /// <summary>filteringAttributes on an Update/UpdateMultiple step (it can be set in the file).</summary>
+    /// <summary>filteringAttributes on a step whose message can have a filter (it can be set in the file).</summary>
     FilterableStep = 1,
     /// <summary>filteringAttributes on a step of any other message (it cannot be set in the file).</summary>
     OtherStep = 2,

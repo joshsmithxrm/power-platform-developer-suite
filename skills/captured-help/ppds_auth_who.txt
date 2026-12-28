@@ -1,10 +1,11 @@
 Description:
-  Show the current active profile
+  Show the active profile, or the one named with --profile
 
 Usage:
   ppds auth who [options]
 
 Options:
   -f, --output-format <Text|Json>  Output format [default: Text]
+  -p, --profile <profile>          Authentication profile name. Uses the active profile if not specified.
   -?, -h, --help                   Show help and usage information
 

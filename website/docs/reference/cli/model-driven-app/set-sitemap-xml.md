@@ -2,7 +2,7 @@
 
 # set-sitemap-xml
 
-Replace the sitemap XML for an app (validates against XSD before writing)
+Replace the sitemap XML for an app (validates against XSD before writing). Replacing the current document overwrites changes others saved since you exported your copy.
 
 ## Usage
 
@@ -15,7 +15,7 @@ ppds model-driven-app set-sitemap-xml [options]
 | Long | Short | Type | Default | Description |
 | --- | --- | --- | --- | --- |
 | `--app` |  | `string` |  | [Required] App display name or unique name |
-| `--confirm` |  | `bool` |  | Bypass write protection on production-flagged environments |
+| `--confirm-env` |  | `string` |  | Confirm writing to this environment, by its full URL. Not needed for a sandbox, developer or trial environment, unless it is saved as Production |
 | `--correlation-id` |  | `string` |  | Correlation ID for distributed tracing |
 | `--debug` |  | `bool` |  | Show trace-level diagnostic output |
 | `--environment` | `-e` | `string` |  | Environment URL override |

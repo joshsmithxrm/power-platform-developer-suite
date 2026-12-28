@@ -1,3 +1,4 @@
+using PPDS.Cli.Tests.TestHelpers;
 using System.CommandLine;
 using Microsoft.Extensions.DependencyInjection;
 using Moq;
@@ -40,7 +41,7 @@ public class TraceDeleteBindingTests
 
         var exit = await DeleteCommand.ExecuteAsync(traceId, ids, null, false, false, true, null, null,
             new GlobalOptionValues { OutputFormat = OutputFormat.Json }, CancellationToken.None,
-            connect: _ => Task.FromResult(new ServiceCollection().AddSingleton(service.Object).BuildServiceProvider()));
+            connect: _ => Task.FromResult(new ServiceCollection().AddEnvironmentConfirmation().AddSingleton(service.Object).BuildServiceProvider()));
         Assert.Equal(0, exit);
         service.VerifyAll();
         Assert.Single(service.Invocations);

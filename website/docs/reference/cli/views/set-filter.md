@@ -11,6 +11,8 @@ Use --filter-file to apply a &lt;filter&gt; XML fragment from a file:
 
 Use --condition for a quick single-condition filter: --condition "statecode:eq:0"
 
+Only the filter of the same kind is replaced: an ordinary filter keeps the find columns of a Quick Find view, and a filter with isquickfindfields="1" replaces the find columns and keeps the ordinary filter.
+
 ## Usage
 
 ```
@@ -22,6 +24,7 @@ ppds views set-filter [options]
 | Long | Short | Type | Default | Description |
 | --- | --- | --- | --- | --- |
 | `--condition` |  | `string` |  | Inline single condition in format 'attribute:operator:value' (e.g. statecode:eq:0). Mutually exclusive with --filter-file. |
+| `--confirm-env` |  | `string` |  | Confirm writing to this environment, by its full URL. Not needed for a sandbox, developer or trial environment, unless it is saved as Production |
 | `--correlation-id` |  | `string` |  | Correlation ID for distributed tracing |
 | `--debug` |  | `bool` |  | Show trace-level diagnostic output |
 | `--entity` |  | `string` |  | [Required] Entity logical name (e.g., account) |
@@ -33,5 +36,5 @@ ppds views set-filter [options]
 | `--quiet` | `-q` | `bool` |  | Show only warnings and errors |
 | `--solution` |  | `string` |  | Add the view to this solution after the operation |
 | `--verbose` | `-v` | `bool` |  | Show detailed output including debug messages |
-| `--view` | `-v` | `string` |  | [Required] View name or ID |
+| `--view` |  | `string` |  | [Required] View name or ID |
 

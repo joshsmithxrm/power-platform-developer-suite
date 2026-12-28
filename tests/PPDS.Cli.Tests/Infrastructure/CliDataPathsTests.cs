@@ -140,7 +140,7 @@ public sealed class CliDataPathsTests : IDisposable
         Console.SetError(error);
         try
         {
-            Program.ReadAndDeleteUpdateStatus();
+            Program.ReadAndDeleteUpdateStatus(GlobalTool);
         }
         finally
         {
@@ -150,6 +150,31 @@ public sealed class CliDataPathsTests : IDisposable
         Assert.Contains("Update failed.", error.ToString());
         Assert.False(File.Exists(statusPath));
     }
+
+    /// <summary>A copy that isn't the global tool can't know how the update ended, so it leaves the file for the global tool.</summary>
+    [Fact]
+    public void AnotherCopyLeavesTheUpdateStatusForTheGlobalTool()
+    {
+        Environment.SetEnvironmentVariable(ProfilePaths.ConfigDirEnvVar, _configDir);
+        Directory.CreateDirectory(_configDir);
+        File.WriteAllText(CliDataPaths.UpdateStatusFile, "{\"success\":true,\"targetVersion\":\"9.9.9\"}");
+        var originalError = Console.Error;
+        using var error = new StringWriter();
+        Console.SetError(error);
+        try
+        {
+            Program.ReadAndDeleteUpdateStatus(new InstallLocation(InstallLocation.CliPackageId, InstallKind.ToolPath, "/tools"));
+        }
+        finally
+        {
+            Console.SetError(originalError);
+        }
+
+        Assert.Empty(error.ToString());
+        Assert.True(File.Exists(CliDataPaths.UpdateStatusFile));
+    }
+
+    private static readonly InstallLocation GlobalTool = new(InstallLocation.CliPackageId, InstallKind.GlobalTool);
 
     [Fact]
     public void VariableSet_UpdateLockStaysInDefaultFolder()
@@ -229,14 +254,14 @@ public sealed class CliDataPathsTests : IDisposable
         Console.SetError(error);
         try
         {
-            Program.ReadAndDeleteUpdateStatus();
+            Program.ReadAndDeleteUpdateStatus(GlobalTool);
         }
         finally
         {
             Console.SetError(originalError);
         }
 
-        Assert.Contains("Successfully updated to 9.9.9.", error.ToString());
+        Assert.Contains("The update to 9.9.9 ended without an error", error.ToString());
         Assert.False(File.Exists(statusFile));
 
         if (!OperatingSystem.IsWindows())

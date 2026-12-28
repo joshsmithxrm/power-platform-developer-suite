@@ -38,8 +38,8 @@ using PPDS.Cli.Services.WebResources;
 using PPDS.Cli.Services;
 using PPDS.Cli.Services.Query;
 using PPDS.Dataverse.Sql.Intellisense;
-using PPDS.Query.Intellisense;
-using PPDS.Query.Parsing;
+using PPDS.Cli.Services.Query.Intellisense;
+using PPDS.Cli.Services.Query.Parsing;
 using System.Threading;
 using StreamJsonRpc;
 
@@ -128,6 +128,7 @@ public partial class RpcMethodHandler
         string value,
         string? environmentUrl = null,
         string? profileName = null,
+        string? confirmEnvironment = null,
         CancellationToken cancellationToken = default)
     {
         if (string.IsNullOrWhiteSpace(schemaName))
@@ -144,7 +145,7 @@ public partial class RpcMethodHandler
                 "The 'value' parameter is required");
         }
 
-        return await WithProfileAndEnvironmentAsync(profileName, environmentUrl, async (sp, ct) =>
+        return await WithWriteTargetAsync(new(confirmEnvironment), profileName, environmentUrl, async (sp, ct) =>
         {
             var envVarService = sp.GetRequiredService<IEnvironmentVariableService>();
             var success = await envVarService.SetValueAsync(schemaName, value, ct);
@@ -205,7 +206,7 @@ public partial class RpcMethodHandler
 
             if (System.IO.File.Exists(fullPath))
             {
-                var existingJson = await System.IO.File.ReadAllTextAsync(fullPath, ct);
+                var existingJson = await TextFile.ReadAsync(fullPath, ct);
                 existingSettings = System.Text.Json.JsonSerializer.Deserialize<DeploymentSettingsFile>(
                     existingJson, DeploymentSettingsReadOptions);
             }

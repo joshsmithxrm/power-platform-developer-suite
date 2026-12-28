@@ -33,6 +33,24 @@ GETs a raw WebAPI query string and returns the response body as JSON.
 Used to traverse OData navigation properties not exposed as SDK attributes.
 Returns null on 404 or if the response is empty.
 
+#### SendWebApiAsync
+
+`Task<string> SendWebApiAsync(HttpMethod method, string path, string body, IReadOnlyDictionary<string, string> headers, CancellationToken ct)`
+
+Sends one Web API request and returns the response body (empty when there is none). For the operations the
+organization service does not carry out, such as changing the required level of a column.
+
+- Param `method`: The HTTP method.
+
+- Param `path`: The path relative to the versioned Web API root, with its values already escaped.
+
+- Param `body`: The JSON body, or null for none.
+
+- Param `headers`: Extra request headers, or null for none. `Consistency: Strong` makes Dataverse answer from its current
+definitions, not from a cache that may be behind; where Dataverse does not support it, the request is not sent.
+
+- Param `ct`: Cancellation token.
+
 
 ### Properties
 
@@ -109,4 +127,3 @@ Gets the server-recommended degree of parallelism for bulk operations.
 `TimeSpan RetryPauseTime { get; set; }`
 
 Gets or sets the pause time between retry attempts.
-

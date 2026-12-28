@@ -420,13 +420,15 @@ public static class UsersCommand
                 $"  {result.NotMappedCount} source user(s) have no mapping ({result.UnmappedUsers.Count} unmapped, {result.AmbiguousUsers.Count} ambiguous{conflicts}).");
             Console.ResetColor();
             var defaultCount = DefaultToImporterCount(result);
-            Console.Error.WriteLine($"  With data import --user-mapping and the generated defaults, references to {defaultCount} source user(s) default to the importing user.");
+            Console.Error.WriteLine($"  With data import --user-mapping and the generated defaults, {defaultCount} source user(s) default to the importing user.");
             if (defaultCount > 0)
             {
                 Console.Error.WriteLine(
-                    "  For unmapped users with no identity conflict, the file sets useCurrentUserAsDefault=\"true\", so data import --user-mapping assigns their");
+                    "  For unmapped users with no identity conflict, the file sets useCurrentUserAsDefault=\"true\". A new record that such a user owns");
                 Console.Error.WriteLine(
-                    "  references in imported records (owner and other user lookups) to the user who runs the import.");
+                    "  then belongs to the user who runs data import or data copy, and a record that already exists keeps its owner.");
+                Console.Error.WriteLine(
+                    "  In other user columns, data import sends no value, so a record that already exists keeps its own. data copy sends the source user.");
             }
             Console.Error.WriteLine();
         }
@@ -581,16 +583,14 @@ public static class UsersCommand
                     businessUnitId = c.BusinessUnitId,
                     businessUnit = c.BusinessUnitName
                 })
-            }),
-            error = error == null
-                ? null
-                : new { code = error.ErrorCode, message = error.UserMessage }
+            })
         };
 
-        var jsonOutput = System.Text.Json.JsonSerializer.Serialize(output, new System.Text.Json.JsonSerializerOptions
+        new JsonOutputWriter().WriteResult(new CommandResult<object>
         {
-            WriteIndented = true
+            Success = error is null,
+            Data = output,
+            Error = error is null ? null : StructuredError.Create(error.ErrorCode, error.UserMessage)
         });
-        Console.WriteLine(jsonOutput);
     }
 }

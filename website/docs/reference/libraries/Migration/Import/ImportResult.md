@@ -12,7 +12,28 @@ Result of an import operation.
 
 ## Members
 
+### Constructors
+
+#### ImportResult()
+
+`ImportResult()`
+
+Documentation summary unavailable. This public member is included from assembly metadata.
+
+
 ### Properties
+
+#### DeferredUpdatesNotAttempted
+
+`int DeferredUpdatesNotAttempted { get; set; }`
+
+Number of deferred updates known not to have executed.
+
+#### DeferredUpdatesUnconfirmed
+
+`int DeferredUpdatesUnconfirmed { get; set; }`
+
+Submitted deferred updates awaiting target verification.
 
 #### Duration
 
@@ -62,11 +83,31 @@ Gets or sets the connection pool statistics at the end of the import.
 
 Gets or sets the number of records imported.
 
+#### RecordsIncomplete
+
+`int RecordsIncomplete { get; set; }`
+
+Records that were written and then missed a deferred lookup, file upload, state or status change or duplicate
+rule publication. Each is counted once, and also in `PPDS.Migration.Import.ImportResult.RecordsImported`. `PPDS.Migration.Import.ImportResult.Errors`
+has one entry per failed step.
+
+#### RecordsNotAttempted
+
+`int RecordsNotAttempted { get; set; }`
+
+Number of primary writes known not to have executed.
+
 #### RecordsPerSecond
 
 `double RecordsPerSecond { get; }`
 
 Gets the average records per second.
+
+#### RecordsUnconfirmed
+
+`int RecordsUnconfirmed { get; set; }`
+
+Submitted primary writes awaiting target verification.
 
 #### RecordsUpdated
 
@@ -78,13 +119,20 @@ Gets or sets the number of records updated (deferred fields).
 
 `int RelationshipsFailed { get; set; }`
 
-Gets or sets the number of relationship failures.
+Gets or sets the number of many-to-many links that were refused, counted like
+`PPDS.Migration.Import.ImportResult.RelationshipsProcessed`. One refused request can carry several and gives one error.
 
 #### RelationshipsProcessed
 
 `int RelationshipsProcessed { get; set; }`
 
-Gets or sets the number of relationships processed.
+Gets or sets the number of many-to-many links that were made or already existed.
+
+#### RelationshipsSkipped
+
+`int RelationshipsSkipped { get; set; }`
+
+All withheld links, including expected skips for filtered sources and skipped source tables.
 
 #### SourceRecordCount
 
@@ -102,11 +150,26 @@ Gets or sets whether the import was successful.
 
 `int TiersProcessed { get; set; }`
 
-Gets or sets the number of tiers processed.
+Gets or sets the number of completed tiers. A partially written tier still reports its record outcomes.
+
+#### UnresolvedLookupFailures
+
+`int UnresolvedLookupFailures { get; set; }`
+
+Gets or sets the number of records that failed because a deferred lookup could not be resolved.
+None of their deferred lookups was set, but their entity-phase write (which never includes
+deferred lookups) is not undone and is counted in `PPDS.Migration.Import.ImportResult.RecordsImported`.
+Each one has an entry in `PPDS.Migration.Import.ImportResult.Errors`.
+
+#### UnresolvedLookupsSkipped
+
+`int UnresolvedLookupsSkipped { get; set; }`
+
+Gets or sets the number of unresolved lookups that were left unset because
+`PPDS.Migration.Import.ImportOptions.SkipUnresolvedLookups` was true. Each one is listed in `PPDS.Migration.Import.ImportResult.Warnings`.
 
 #### Warnings
 
 `IReadOnlyList<ImportWarning> Warnings { get; set; }`
 
 Gets or sets the warnings that occurred during import.
-

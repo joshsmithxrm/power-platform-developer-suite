@@ -47,7 +47,7 @@ afterEach(() => {
 function open(kind: 'variables' | 'references', stored: Record<string, unknown> = {}) {
     const daemon = {
         onDidReconnect: vi.fn(() => ({ dispose: vi.fn() })),
-        authList: vi.fn().mockResolvedValue({ profiles: [] }),
+        authList: vi.fn().mockResolvedValue({ profiles: [{ index: 1, name: 'main', isActive: true, environment: null }] }),
         envList: vi.fn().mockResolvedValue({ environments: [] }),
         envConfigGet: vi.fn().mockResolvedValue({}),
         solutionsList: vi.fn().mockResolvedValue({ solutions: [{ id: CHOSEN, uniqueName: 'chosen', friendlyName: 'Chosen' }] }),

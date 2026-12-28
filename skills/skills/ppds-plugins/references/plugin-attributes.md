@@ -42,14 +42,14 @@ Properties (verified against the released attribute source):
 | `SecondaryEntityLogicalName` | string? | for messages with a secondary entity |
 | `Stage` | `PluginStage.PreValidation` / `PreOperation` / `PostOperation` | pipeline stage |
 | `Mode` | `PluginMode.Synchronous` (default) / `Asynchronous` | |
-| `FilteringAttributes` | string? | comma-separated; Update-class messages |
+| `FilteringAttributes` | string? | comma-separated; for `Create`, `CreateMultiple`, `Update`, `UpdateMultiple` or `OnExternalUpdated` (CLI 2.0.0 to 2.1.1 accept it only for `Update` and `UpdateMultiple`) |
 | `ExecutionOrder` | int (default 1) | rank within stage |
 | `Name`, `Description` | string? | step display name / description |
 | `UnsecureConfiguration` | string? | step unsecure config |
 | `AsyncAutoDelete` | bool | delete async job on success |
 | `Deployment` | `PluginDeployment.ServerOnly` (default) / `Offline` / `Both` | |
 | `RunAsUser` | string? | calling user by default; user GUID/email to impersonate |
-| `CanBeBypassed` | bool (default true) | participates in bypass-plugins scenarios |
+| `CanBeBypassed` | bool (default false) | participates in bypass-plugins scenarios |
 | `CanUseReadOnlyConnection` | bool | step may run on read replica |
 | `InvocationSource` | `PluginInvocationSource.Parent` (default) / `Child` | |
 | `StepId` | string? | correlates with `[PluginImage(StepId=...)]` when a class has multiple steps |
@@ -87,9 +87,15 @@ Properties (verified against the released attribute source):
 | `IsOptional` | bool |
 | `Direction` | `ParameterDirection.Input` (default) / `Output` |
 
-## Known doc drift (trust the captured CLI help)
+## From attributes to Dataverse
 
-The PPDS.Plugins package README shows an `--assembly` flag on the deploy
-command; the released CLI takes `--config <registrations.json>` (required) —
-produce that file with `ppds plugins extract` first. Flags as shipped:
-[cli-plugins.md](cli-plugins.md).
+`ppds plugins extract` writes the attributes to `registrations.json`, and
+`ppds plugins deploy --config registrations.json` deploys that file. In a file with
+version 2.0, a property that you leave out here is reset to its default in
+Dataverse, so set every one that must keep another value. Two need attention:
+
+- `CanUseReadOnlyConnection` cannot change after the step is created. If it is on
+  in Dataverse and left out here, the deploy is refused and nothing is written.
+- `CanBeBypassed` left out becomes false.
+
+Flags: [cli-plugins.md](cli-plugins.md).

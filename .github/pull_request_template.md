@@ -9,7 +9,7 @@
 ## Checklist
 
 - [ ] Tests added or updated where applicable
-- [ ] The affected package's CHANGELOG.md updated under `## [X.Y.Z] - Unreleased`, if the change is user-visible
+- [ ] The changelog of each affected package updated under `## [X.Y.Z] - Unreleased`, if the change is user-visible
 - [ ] Docs updated, if behaviour changed
 
 ## Breaking changes

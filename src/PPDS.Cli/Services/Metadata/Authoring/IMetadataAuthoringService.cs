@@ -96,6 +96,12 @@ public interface IMetadataAuthoringService
     /// <summary>Lists all status reasons for an entity's statuscode attribute.</summary>
     Task<IReadOnlyList<StatusReasonInfo>> ListStatusReasonsAsync(string entityLogicalName, CancellationToken ct = default);
 
+    /// <summary>
+    /// Returns the state code of the table's state with the given name, such as 1 for Active on a quote.
+    /// Throws, naming the table's states, when it has no such state.
+    /// </summary>
+    Task<int> ResolveStateCodeAsync(string entityLogicalName, string stateName, CancellationToken ct = default);
+
     /// <summary>Updates an existing status reason on an entity. Labels are written in the organization's base language and read back; the result says when the label Dataverse shows the caller is a stored translation that was not changed.</summary>
     Task<MetadataLabelWriteResult> UpdateStatusReasonAsync(UpdateStatusReasonRequest request, CancellationToken ct = default);
 

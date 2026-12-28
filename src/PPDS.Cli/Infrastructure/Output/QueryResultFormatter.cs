@@ -1,10 +1,13 @@
+using System.Globalization;
+using PPDS.Cli.Infrastructure.Errors;
+using PPDS.Cli.Services.Query;
 using PPDS.Dataverse.Query;
 
 namespace PPDS.Cli.Infrastructure.Output;
 
 /// <summary>
 /// Provides shared formatting methods for query results.
-/// Used by SQL command and history execute command.
+/// Used by the <c>query sql</c>, <c>query fetch</c> and <c>query history execute</c> commands.
 /// </summary>
 public static class QueryResultFormatter
 {
@@ -20,7 +23,14 @@ public static class QueryResultFormatter
     /// </summary>
     private const int MaxIdLength = 68;
 
-    internal const string MoreRecordsHint = "More records available (use --page or --paging-cookie for continuation)";
+    internal const string MoreRecordsHint = "More records available (for the next page, use --page with the next page number, and --paging-cookie if a cookie is shown)";
+
+    internal const string AddOrderHint =
+        "More records available. Before you use --page, add <order attribute=\"...\" /> to the FetchXML for each column (<order alias=\"...\" /> in a grouped query): without an order, rows can come twice or be missing.";
+
+    /// <summary>The way to read the rows that follow a FetchXML result.</summary>
+    internal static string PagingHint(QueryResult result)
+        => FetchXmlPageSize.NeedsOrderToPage(result) ? AddOrderHint : MoreRecordsHint;
 
     /// <summary>
     /// Writes query results as an aligned table to stdout.
@@ -54,7 +64,7 @@ public static class QueryResultFormatter
 
         if (result.MoreRecords)
         {
-            Console.Error.WriteLine(pagingHint ?? MoreRecordsHint);
+            Console.Error.WriteLine(pagingHint ?? PagingHint(result));
         }
 
         Console.Error.WriteLine($"Execution Time: {result.ExecutionTimeMs}ms");
@@ -74,7 +84,7 @@ public static class QueryResultFormatter
 
         // Header row
         var header = string.Join(" | ", columns.Select((c, i) =>
-            (c.Alias ?? c.LogicalName).PadRight(columnWidths[i])));
+            c.EffectiveName.PadRight(columnWidths[i])));
         Console.WriteLine(header);
         Console.WriteLine(new string('-', header.Length));
 
@@ -84,7 +94,7 @@ public static class QueryResultFormatter
             var row = new List<string>();
             for (var i = 0; i < columns.Count; i++)
             {
-                var columnName = columns[i].Alias ?? columns[i].LogicalName;
+                var columnName = columns[i].EffectiveName;
                 if (record.TryGetValue(columnName, out var queryValue) && queryValue != null)
                 {
                     var displayValue = queryValue.FormattedValue ?? queryValue.Value?.ToString() ?? "";
@@ -108,12 +118,19 @@ public static class QueryResultFormatter
     }
 
     /// <summary>
-    /// Writes query results as CSV to stdout. CSV holds only rows, so when more were left out, stderr says so.
+    /// Writes query results as CSV to stdout, or to <paramref name="target"/>. CSV holds only rows and cannot say that more were left out. When the caller
+    /// asked for a part, stderr says so; otherwise the result is refused before anything is written.
     /// </summary>
     /// <param name="result">The query result to output as CSV.</param>
+    /// <param name="partRequested">Whether these are the rows, or the page, that the caller asked for.</param>
     /// <param name="pagingHint">What to say when rows were left out.</param>
-    public static void WriteCsvOutput(QueryResult result, string? pagingHint = null)
+    /// <param name="target">Where the rows go instead of stdout.</param>
+    /// <exception cref="PpdsException"><c>Query.ResultIncomplete</c>: rows were left out that the caller did not limit.</exception>
+    public static void WriteCsvOutput(QueryResult result, bool partRequested, string? pagingHint = null, TextWriter? target = null)
     {
+        target ??= Console.Out;
+        EnsureCsvComplete(result, partRequested, pagingHint);
+
         // Nothing to emit without a schema. When columns are known the header is
         // written even for zero rows, so CSV consumers still get column names
         // rather than silent zero-byte output (#1078).
@@ -123,27 +140,58 @@ public static class QueryResultFormatter
         }
 
         // Header row (emitted even when there are no records)
-        var headers = result.Columns.Select(c => EscapeCsvField(c.Alias ?? c.LogicalName));
-        Console.WriteLine(string.Join(",", headers));
+        var headers = result.Columns.Select(c => EscapeCsvField(c.EffectiveName));
+        target.WriteLine(string.Join(",", headers));
 
         // Data rows
         foreach (var record in result.Records)
         {
             var values = result.Columns.Select(c =>
             {
-                var key = c.Alias ?? c.LogicalName;
+                var key = c.EffectiveName;
                 if (record.TryGetValue(key, out var qv) && qv != null)
                 {
                     return EscapeCsvField(qv.FormattedValue ?? qv.Value?.ToString() ?? "");
                 }
                 return "";
             });
-            Console.WriteLine(string.Join(",", values));
+            target.WriteLine(string.Join(",", values));
         }
 
         if (result.MoreRecords)
         {
-            Console.Error.WriteLine(pagingHint ?? MoreRecordsHint);
+            Console.Error.WriteLine(pagingHint ?? PagingHint(result));
+        }
+    }
+
+    /// <summary>
+    /// As <see cref="WriteCsvOutput"/>, to the new file <paramref name="outputPath"/> when there is one. A result that is
+    /// refused leaves no file.
+    /// </summary>
+    internal static async Task WriteCsvOutputAsync(
+        QueryResult result, bool partRequested, string? pagingHint, string? outputPath, IOutputWriter writer, CancellationToken cancellationToken)
+    {
+        if (outputPath is null)
+        {
+            WriteCsvOutput(result, partRequested, pagingHint);
+            return;
+        }
+
+        using var csv = new StringWriter();
+        WriteCsvOutput(result, partRequested, pagingHint, csv);
+        await OutputFile.WriteAsync(outputPath, csv.ToString(), writer, cancellationToken).ConfigureAwait(false);
+    }
+
+    /// <summary>Refuses a result that was cut without the caller having asked for that part.</summary>
+    internal static void EnsureCsvComplete(QueryResult result, bool partRequested, string? pagingHint = null)
+    {
+        if (result.MoreRecords && !partRequested)
+        {
+            // Only SQL names its own hint, and only SQL can read more than one page at once.
+            var higherTop = pagingHint is null ? " Dataverse sends at most 5,000 rows per request (500 for an elastic table), so a higher --top may not help." : "";
+            throw new PpdsException(ErrorCodes.Query.ResultIncomplete,
+                $"The query has more than the {result.Count.ToString("N0", CultureInfo.InvariantCulture)} rows that were read, so the CSV would be incomplete. " +
+                $"No rows were written. {(pagingHint ?? PagingHint(result)).TrimEnd('.')}.{higherTop} To get only these rows, use --top {result.Count.ToString(CultureInfo.InvariantCulture)}.");
         }
     }
 

@@ -1,6 +1,14 @@
+using PPDS.Cli.Tests.TestHelpers;
 using System.CommandLine;
 using System.CommandLine.Parsing;
+using Microsoft.Extensions.DependencyInjection;
+using Moq;
+using PPDS.Cli.Commands;
 using PPDS.Cli.Commands.Plugins;
+using PPDS.Cli.Infrastructure;
+using PPDS.Cli.Infrastructure.Errors;
+using PPDS.Cli.Infrastructure.Output;
+using PPDS.Cli.Plugins.Registration;
 using Xunit;
 
 namespace PPDS.Cli.Tests.Commands.Plugins;
@@ -12,6 +20,31 @@ public class UnregisterCommandTests
     public UnregisterCommandTests()
     {
         _command = UnregisterCommand.Create();
+    }
+
+    // A script can tell "something is in the way" from a failure by the exit code.
+    [Theory]
+    [InlineData(ErrorCodes.Plugin.HasChildren, ExitCodes.PreconditionFailed)]
+    [InlineData(ErrorCodes.Plugin.HasHiddenSteps, ExitCodes.PreconditionFailed)]
+    [InlineData(ErrorCodes.Plugin.InUse, ExitCodes.PreconditionFailed)]
+    [InlineData(ErrorCodes.Plugin.NotFound, ExitCodes.NotFoundError)]
+    [InlineData(ErrorCodes.Operation.NotSupported, ExitCodes.Failure)]
+    public async Task ExecuteAsync_ExitCodeFollowsTheRefusal(string code, int expected)
+    {
+        var id = Guid.NewGuid();
+        var service = new Mock<IPluginRegistrationService>();
+        service.Setup(s => s.GetPluginTypeByNameOrIdAsync(id.ToString(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new PluginTypeInfo { Id = id, TypeName = "Contoso.Plugin" });
+        service.Setup(s => s.UnregisterPluginTypeAsync(id, false, It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new UnregisterException("Refused.", "Contoso.Plugin", "Type", code));
+        using var output = new StringWriter();
+
+        var exit = await UnregisterCommand.ExecuteAsync("type", id.ToString(), cascade: false, null, null,
+            new GlobalOptionValues { OutputFormat = OutputFormat.Json }, CancellationToken.None,
+            _ => Task.FromResult(new ServiceCollection().AddEnvironmentConfirmation().AddSingleton(service.Object).BuildServiceProvider()), new JsonOutputWriter(output));
+
+        Assert.Equal(expected, exit);
+        Assert.Contains($"\"{code}\"", output.ToString());
     }
 
     #region Command Structure Tests
@@ -43,12 +76,11 @@ public class UnregisterCommandTests
     }
 
     [Fact]
-    public void Create_HasOptionalForceOption()
+    public void Create_HasOptionalCascadeOption()
     {
-        var option = _command.Options.FirstOrDefault(o => o.Name == "--force");
+        var option = _command.Options.FirstOrDefault(o => o.Name == "--cascade");
         Assert.NotNull(option);
         Assert.False(option.Required);
-        Assert.Contains("-f", option.Aliases);
     }
 
     [Fact]
@@ -100,16 +132,9 @@ public class UnregisterCommandTests
     }
 
     [Fact]
-    public void Parse_WithForceOption_Succeeds()
+    public void Parse_WithCascadeOption_Succeeds()
     {
-        var result = _command.Parse("assembly MyPlugin --force");
-        Assert.Empty(result.Errors);
-    }
-
-    [Fact]
-    public void Parse_WithForceShortAlias_Succeeds()
-    {
-        var result = _command.Parse("assembly MyPlugin -f");
+        var result = _command.Parse("assembly MyPlugin --cascade");
         Assert.Empty(result.Errors);
     }
 
@@ -153,7 +178,7 @@ public class UnregisterCommandTests
     {
         var result = _command.Parse(
             "assembly MyPlugin " +
-            "--force " +
+            "--cascade " +
             "--profile dev " +
             "--environment https://org.crm.dynamics.com " +
             "--output-format Json");

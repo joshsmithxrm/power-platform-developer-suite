@@ -18,7 +18,7 @@ public static class UsersCommandGroup
     /// <summary>
     /// Shared environment option for all user commands.
     /// </summary>
-    public static readonly Option<string?> EnvironmentOption = new("--environment", "-e")
+    public static readonly Option<string?> EnvironmentOption = new("--environment", "-e", "-env")
     {
         Description = "Target environment (name, URL, or ID)"
     };

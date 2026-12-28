@@ -12,7 +12,7 @@ test('the built site includes all audit routes at the published base URL', () =>
   for (const { route } of manifest.entries) {
     if (!route) continue;
     const page = html(route === '/' ? 'index' : route);
-    assert.ok(page.includes('https://joshsmithxrm.github.io/ppds-docs' + route), route);
+    assert.ok(page.includes('https://joshsmithxrm.github.io/power-platform-developer-suite' + route), route);
   }
 });
 

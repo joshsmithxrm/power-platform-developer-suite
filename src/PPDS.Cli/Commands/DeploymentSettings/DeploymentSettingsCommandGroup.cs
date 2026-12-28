@@ -14,7 +14,7 @@ public static class DeploymentSettingsCommandGroup
     };
 
     /// <summary>Shared environment option.</summary>
-    public static readonly Option<string?> EnvironmentOption = new("--environment", "-e")
+    public static readonly Option<string?> EnvironmentOption = new("--environment", "-e", "-env")
     {
         Description = "Environment URL override"
     };

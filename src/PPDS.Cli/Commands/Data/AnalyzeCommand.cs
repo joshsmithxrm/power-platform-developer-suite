@@ -1,5 +1,4 @@
 using System.CommandLine;
-using System.Text.Json;
 using Microsoft.Extensions.DependencyInjection;
 using PPDS.Cli.Infrastructure;
 using PPDS.Cli.Infrastructure.Errors;
@@ -18,7 +17,7 @@ public static class AnalyzeCommand
 {
     public static Command Create()
     {
-        var schemaOption = new Option<FileInfo>("--schema", "-s")
+        var schemaOption = new Option<FileInfo>("--schema")
         {
             Description = "Path to schema.xml file",
             Required = true
@@ -90,7 +89,7 @@ public static class AnalyzeCommand
 
             if (outputFormat == OutputFormat.Json)
             {
-                WriteJsonOutput(analysis);
+                WriteJsonOutput(analysis, writer);
             }
             else
             {
@@ -216,7 +215,7 @@ public static class AnalyzeCommand
         }
     }
 
-    private static void WriteJsonOutput(SchemaAnalysis analysis)
+    private static void WriteJsonOutput(SchemaAnalysis analysis, IOutputWriter writer)
     {
         var output = new
         {
@@ -233,13 +232,7 @@ public static class AnalyzeCommand
             manyToManyRelationships = analysis.ManyToManyRelationships
         };
 
-        var options = new JsonSerializerOptions
-        {
-            WriteIndented = true,
-            DefaultIgnoreCondition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull
-        };
-
-        Console.WriteLine(JsonSerializer.Serialize(output, options));
+        writer.WriteSuccess(output);
     }
 }
 

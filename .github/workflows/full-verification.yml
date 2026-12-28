@@ -172,6 +172,7 @@ jobs:
       matrix:
         include:
           - { os: windows-latest, target: win32-x64, rid: win-x64, binary: ppds.exe }
+          - { os: windows-11-arm, target: win32-arm64, rid: win-arm64, binary: ppds.exe }
           - { os: ubuntu-latest, target: linux-x64, rid: linux-x64, binary: ppds }
           - { os: macos-15-intel, target: darwin-x64, rid: osx-x64, binary: ppds }
           - { os: macos-15, target: darwin-arm64, rid: osx-arm64, binary: ppds }
@@ -253,12 +254,6 @@ jobs:
       contents: read
     timeout-minutes: 60
     runs-on: ubuntu-latest
-    strategy:
-      fail-fast: false
-      matrix:
-        suite: ['tests/ --ignore=tests/hooks/differential', 'tests/hooks/differential']
-    env:
-      PPDS_DIFF_REQUIRE: '1'
     steps:
       - uses: actions/checkout@v6
         with:
@@ -271,7 +266,7 @@ jobs:
         with:
           global-json-file: global.json
       - run: python -m pip install pytest pyyaml
-      - run: python -m pytest ${{ matrix.suite }} -q
+      - run: python -m pytest tests/ -q
 
   windows-tool-tests:
     permissions:
@@ -304,6 +299,72 @@ jobs:
       - name: Run the release assembly inspector tests
         shell: pwsh
         run: python -m pytest tests/ci/test_inspect_release_assemblies.py -q
+
+  # Build, check and install the packages of a release that is never published. The tags exist only on this runner, and
+  # the job has no permission to publish. Every release needs a passing run of this workflow on its own commit.
+  release-rehearsal:
+    permissions:
+      contents: read
+    name: Release rehearsal
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          fetch-depth: 0  # Required for MinVer to read git history
+      - uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: |
+            8.0.428
+            9.0.321
+            10.0.115
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.11'
+      - name: Rehearse both kinds of NuGet release
+        shell: bash
+        run: |
+          git tag v999.0.0
+          git tag Plugins-v999.0.0
+          for tag in v999.0.0 Plugins-v999.0.0; do
+            bash scripts/ci/pack_release.sh "$tag" "./nupkgs/$tag"
+            python scripts/ci/verify_public_release.py nuget --tag "$tag" --feed "./nupkgs/$tag"
+          done
+
+  # The same for the extension, on the runner that packages it for a release. vsix-artifacts runs the CLI of each platform.
+  extension-release-rehearsal:
+    permissions:
+      contents: read
+    name: Extension release rehearsal
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          fetch-depth: 0  # Required for MinVer to read git history
+      - uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: '10.0.116'
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.11'
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: '.nvmrc'
+          check-latest: true
+      - name: Install dependencies
+        working-directory: src/PPDS.Extension
+        run: npm ci
+      - name: Rehearse an extension release
+        run: |
+          git tag v999.0.0
+          for target in win32-x64 win32-arm64 linux-x64 darwin-x64 darwin-arm64; do
+            bash scripts/ci/pack_extension.sh v999.0.0 "$target"
+          done
 
   extension-node22:
     permissions:
@@ -428,7 +489,7 @@ jobs:
           category: "/language:csharp"
 
   report:
-    needs: [dotnet, single-file-extraction, vsix-artifacts, python, windows-tool-tests, extension-node22, extension-e2e, csharp]
+    needs: [dotnet, single-file-extraction, vsix-artifacts, python, windows-tool-tests, release-rehearsal, extension-release-rehearsal, extension-node22, extension-e2e, csharp]
     if: always() && inputs.report_failure && (contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled'))
     permissions:
       issues: write

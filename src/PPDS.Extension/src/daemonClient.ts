@@ -126,6 +126,10 @@ interface PluginsToggleStepResponse { id: string; enabled: boolean }
 interface PluginsRegisterResponse { id: string }
 /** `unclassifiedTypeNames`: classes left out because their base class is in an assembly that is not in the file. */
 interface PluginsRegisterNewAssemblyResponse extends PluginsRegisterResponse { unclassifiedTypeNames: string[] }
+/** The name a new package would get, which cannot be changed later. `underOtherPublishers`: the same package, already registered under another prefix. */
+interface PluginsResolveNewPackageResponse { registeredName: string; underOtherPublishers: string[] }
+/** `readBackProblem`: why the package could not be read back, and so not counted. It was created all the same. */
+interface PluginsRegisterNewPackageResponse extends PluginsRegisterResponse { pluginTypeCount?: number | null; readBackProblem?: string | null }
 interface PluginsUpdateResponse { success: boolean }
 interface PluginsUnregisterResponse { entityName: string; entityType: string; totalDeleted: number }
 interface PluginsDownloadResponse { content: string; fileName: string }
@@ -408,7 +412,7 @@ export class DaemonClient implements vscode.Disposable {
     /** Connections of daemons that died, kept only to deliver the replies already written (see {@link retireConnection}). */
     private readonly draining = new Set<MessageConnection>();
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    private pendingNotificationHandlers: Array<{ method: string; handler: (...args: any[]) => void }> = [];
+    private readonly notificationHandlers: Array<{ method: string; handler: (...args: any[]) => void }> = [];
     private _disposed = false;
     private _state: DaemonState = 'stopped';
     private _heartbeatTimer: ReturnType<typeof setInterval> | undefined;
@@ -439,6 +443,11 @@ export class DaemonClient implements vscode.Disposable {
     }
 
     get state(): DaemonState { return this._state; }
+
+    /** Opens the output channel that this client and the daemon write to. */
+    showLog(): void {
+        this.log.show();
+    }
 
     /**
      * Resolves the ppds CLI binary to start.
@@ -738,11 +747,10 @@ export class DaemonClient implements vscode.Disposable {
         if (!attempt.isOpen() || attempt.outputEnded) return;
         if (this._disposed) throw new DaemonDisposedError();
 
-        // Flush any notification handlers that were registered before the daemon was accepted
-        for (const pending of this.pendingNotificationHandlers) {
-            connection.onNotification(pending.method, pending.handler);
+        // Every connection gets them, also the one after a restart of the daemon
+        for (const { method, handler } of this.notificationHandlers) {
+            connection.onNotification(method, handler);
         }
-        this.pendingNotificationHandlers = [];
 
         attempt.close();
         this.connection = connection;
@@ -907,13 +915,13 @@ export class DaemonClient implements vscode.Disposable {
     }
 
     /**
-     * Selects (activates) a Dataverse environment by URL or name.
+     * Selects (activates) a Dataverse environment by URL or name, for the given profile or the active one.
      */
-    async envSelect(environment: string): Promise<EnvSelectResponse> {
+    async envSelect(environment: string, profileName?: string): Promise<EnvSelectResponse> {
         await this.ensureConnected();
 
         this.log.info(`Calling env/select for "${environment}"...`);
-        const result = await this.connection!.sendRequest<EnvSelectResponse>('env/select', { environment });
+        const result = await this.connection!.sendRequest<EnvSelectResponse>('env/select', { environment, profileName });
         this.log.debug(`Selected environment: ${result.displayName} (${result.url})`);
 
         return result;
@@ -951,9 +959,12 @@ export class DaemonClient implements vscode.Disposable {
      */
     async envConfigSet(params: {
         environmentUrl: string;
+        /** Left out: the saved label stays. Empty: it is removed. */
         label?: string;
         type?: string;
+        /** Left out: the saved color stays, unless `clearColor` removes it. */
         color?: string;
+        clearColor?: boolean;
         /**
          * The environment URL, sent only after the user confirmed in a modal that the change lowers
          * write protection. Without it the daemon refuses such a change with
@@ -971,13 +982,14 @@ export class DaemonClient implements vscode.Disposable {
     }
 
     /**
-     * Removes a configured environment from environments.json.
+     * Removes a configured environment from environments.json. `confirmLowerProtection` is as in `envConfigSet`: the
+     * daemon refuses to remove a saved type that protects the environment without it.
      */
-    async envConfigRemove(environmentUrl: string): Promise<EnvConfigRemoveResponse> {
+    async envConfigRemove(environmentUrl: string, confirmLowerProtection?: string): Promise<EnvConfigRemoveResponse> {
         await this.ensureConnected();
 
         this.log.debug(`Calling env/config/remove for "${environmentUrl}"...`);
-        const result = await this.connection!.sendRequest<EnvConfigRemoveResponse>('env/config/remove', { environmentUrl });
+        const result = await this.connection!.sendRequest<EnvConfigRemoveResponse>('env/config/remove', { environmentUrl, confirmLowerProtection });
         this.log.debug(`Removed: ${result.removed}`);
 
         return result;
@@ -995,7 +1007,6 @@ export class DaemonClient implements vscode.Disposable {
         profileName?: string;
         top?: number;
         count?: boolean;
-        dmlSafety?: { isConfirmed?: boolean; isDryRun?: boolean; noLimit?: boolean; rowCap?: number };
     }, token?: CancellationToken): Promise<QueryResultResponse> {
         await this.ensureConnected();
 
@@ -1112,11 +1123,13 @@ export class DaemonClient implements vscode.Disposable {
         certificateThumbprint?: string;
         username?: string;
         password?: string;
-    }): Promise<ProfileCreateResponse> {
+    }, token?: CancellationToken): Promise<ProfileCreateResponse> {
         await this.ensureConnected();
 
         this.log.info(`Calling profiles/create (method=${params.authMethod})...`);
-        const result = await this.connection!.sendRequest<ProfileCreateResponse>('profiles/create', params);
+        const result = token
+            ? await this.connection!.sendRequest<ProfileCreateResponse>('profiles/create', params, token)
+            : await this.connection!.sendRequest<ProfileCreateResponse>('profiles/create', params);
         this.log.debug(`Profile created: index=${result.index}, name=${result.name ?? '(auto)'}`);
 
         return result;
@@ -1293,11 +1306,13 @@ export class DaemonClient implements vscode.Disposable {
         connectionId: string | null,
         environmentUrl?: string,
         profileName?: string,
+        confirmEnvironment?: string,
     ): Promise<ConnectionReferencesGetResponse> {
         await this.ensureConnected();
         const params: Record<string, unknown> = { logicalName, connectionId };
         if (environmentUrl !== undefined) params.environmentUrl = environmentUrl;
         if (profileName !== undefined) params.profileName = profileName;
+        if (confirmEnvironment !== undefined) params.confirmEnvironment = confirmEnvironment;
         this.log.info(`Calling connectionReferences/bind for ${logicalName} -> ${connectionId ?? '(cleared)'}...`);
         return await this.connection!.sendRequest<ConnectionReferencesGetResponse>('connectionReferences/bind', params);
     }
@@ -1351,11 +1366,12 @@ export class DaemonClient implements vscode.Disposable {
         return await this.connection!.sendRequest<EnvironmentVariablesGetResponse>('environmentVariables/get', params);
     }
 
-    async environmentVariablesSet(schemaName: string, value: string, environmentUrl?: string, profileName?: string): Promise<EnvironmentVariablesSetResponse> {
+    async environmentVariablesSet(schemaName: string, value: string, environmentUrl?: string, profileName?: string, confirmEnvironment?: string): Promise<EnvironmentVariablesSetResponse> {
         await this.ensureConnected();
         const params: Record<string, unknown> = { schemaName, value };
         if (environmentUrl !== undefined) params.environmentUrl = environmentUrl;
         if (profileName !== undefined) params.profileName = profileName;
+        if (confirmEnvironment !== undefined) params.confirmEnvironment = confirmEnvironment;
         this.log.info(`Calling environmentVariables/set for ${schemaName}...`);
         return await this.connection!.sendRequest<EnvironmentVariablesSetResponse>('environmentVariables/set', params);
     }
@@ -1405,7 +1421,7 @@ export class DaemonClient implements vscode.Disposable {
         id: string,
         environmentUrl?: string,
         profileName?: string,
-    ): Promise<{ modifiedOn: string | null }> {
+    ): Promise<{ modifiedOn: string | null; rowVersion?: string | null }> {
         await this.ensureConnected();
 
         const params: Record<string, unknown> = { id };
@@ -1413,7 +1429,7 @@ export class DaemonClient implements vscode.Disposable {
         if (profileName !== undefined) params.profileName = profileName;
 
         this.log.info(`Calling webResources/getModifiedOn for ${id}...`);
-        const result = await this.connection!.sendRequest<{ modifiedOn: string | null }>('webResources/getModifiedOn', params);
+        const result = await this.connection!.sendRequest<{ modifiedOn: string | null; rowVersion?: string | null }>('webResources/getModifiedOn', params);
         this.log.debug(`Got modifiedOn: ${result.modifiedOn ?? 'null'}`);
 
         return result;
@@ -1424,12 +1440,16 @@ export class DaemonClient implements vscode.Disposable {
         content: string,
         environmentUrl?: string,
         profileName?: string,
+        confirmEnvironment?: string,
+        expectedRowVersion?: string,
     ): Promise<{ success: boolean }> {
         await this.ensureConnected();
 
         const params: Record<string, unknown> = { id, content };
         if (environmentUrl !== undefined) params.environmentUrl = environmentUrl;
         if (profileName !== undefined) params.profileName = profileName;
+        if (confirmEnvironment !== undefined) params.confirmEnvironment = confirmEnvironment;
+        if (expectedRowVersion !== undefined) params.expectedRowVersion = expectedRowVersion;
 
         this.log.info(`Calling webResources/update for ${id}...`);
         const result = await this.connection!.sendRequest<{ success: boolean }>('webResources/update', params);
@@ -1442,12 +1462,14 @@ export class DaemonClient implements vscode.Disposable {
         ids: string[],
         environmentUrl?: string,
         profileName?: string,
+        confirmEnvironment?: string,
     ): Promise<{ publishedCount: number }> {
         await this.ensureConnected();
 
         const params: Record<string, unknown> = { ids };
         if (environmentUrl !== undefined) params.environmentUrl = environmentUrl;
         if (profileName !== undefined) params.profileName = profileName;
+        if (confirmEnvironment !== undefined) params.confirmEnvironment = confirmEnvironment;
 
         this.log.info(`Calling webResources/publish for ${ids.length} resources...`);
         const result = await this.connection!.sendRequest<{ publishedCount: number }>('webResources/publish', params);
@@ -1459,12 +1481,14 @@ export class DaemonClient implements vscode.Disposable {
     async webResourcesPublishAll(
         environmentUrl?: string,
         profileName?: string,
+        confirmEnvironment?: string,
     ): Promise<{ success: boolean }> {
         await this.ensureConnected();
 
         const params: Record<string, unknown> = {};
         if (environmentUrl !== undefined) params.environmentUrl = environmentUrl;
         if (profileName !== undefined) params.profileName = profileName;
+        if (confirmEnvironment !== undefined) params.confirmEnvironment = confirmEnvironment;
 
         this.log.info('Calling webResources/publishAll...');
         const result = await this.connection!.sendRequest<{ success: boolean }>('webResources/publishAll', params);
@@ -1475,7 +1499,7 @@ export class DaemonClient implements vscode.Disposable {
 
     // ── Schema ──────────────────────────────────────────────────────────────
 
-    async pluginTracesList(filter?: TraceFilterDto, top?: number, environmentUrl?: string, profileName?: string): Promise<PluginTracesListResponse> {
+    async pluginTracesList(filter?: TraceFilterDto, top?: number, environmentUrl?: string, profileName?: string, token?: CancellationToken): Promise<PluginTracesListResponse> {
         await this.ensureConnected();
 
         const params: Record<string, unknown> = {};
@@ -1485,7 +1509,9 @@ export class DaemonClient implements vscode.Disposable {
         if (profileName !== undefined) params.profileName = profileName;
 
         this.log.info('Calling pluginTraces/list...');
-        const result = await this.connection!.sendRequest<PluginTracesListResponse>('pluginTraces/list', params);
+        const result = token
+            ? await this.connection!.sendRequest<PluginTracesListResponse>('pluginTraces/list', params, token)
+            : await this.connection!.sendRequest<PluginTracesListResponse>('pluginTraces/list', params);
         this.log.debug(`Got ${result.traces.length} plugin traces`);
 
         return result;
@@ -1519,14 +1545,15 @@ export class DaemonClient implements vscode.Disposable {
         return result;
     }
 
-    async pluginTracesDelete(ids?: string[], olderThanDays?: number, environmentUrl?: string, profileName?: string): Promise<PluginTracesDeleteResponse> {
+    async pluginTracesDelete(which: { ids: string[] } | { filter: TraceFilterDto }, environmentUrl?: string, profileName?: string, confirmEnvironment?: string): Promise<PluginTracesDeleteResponse> {
         await this.ensureConnected();
 
         const params: Record<string, unknown> = {};
-        if (ids !== undefined) params.ids = ids;
-        if (olderThanDays !== undefined) params.olderThanDays = olderThanDays;
+        if ('ids' in which) params.ids = which.ids;
+        else params.filter = which.filter;
         if (environmentUrl !== undefined) params.environmentUrl = environmentUrl;
         if (profileName !== undefined) params.profileName = profileName;
+        if (confirmEnvironment !== undefined) params.confirmEnvironment = confirmEnvironment;
 
         this.log.info('Calling pluginTraces/delete...');
         const result = await this.connection!.sendRequest<PluginTracesDeleteResponse>('pluginTraces/delete', params);
@@ -1549,12 +1576,13 @@ export class DaemonClient implements vscode.Disposable {
         return result;
     }
 
-    async pluginTracesSetTraceLevel(level: string, environmentUrl?: string, profileName?: string): Promise<PluginTracesSetTraceLevelResponse> {
+    async pluginTracesSetTraceLevel(level: string, environmentUrl?: string, profileName?: string, confirmEnvironment?: string): Promise<PluginTracesSetTraceLevelResponse> {
         await this.ensureConnected();
 
         const params: Record<string, unknown> = { level };
         if (environmentUrl !== undefined) params.environmentUrl = environmentUrl;
         if (profileName !== undefined) params.profileName = profileName;
+        if (confirmEnvironment !== undefined) params.confirmEnvironment = confirmEnvironment;
 
         this.log.info(`Calling pluginTraces/setTraceLevel with level=${level}...`);
         const result = await this.connection!.sendRequest<PluginTracesSetTraceLevelResponse>('pluginTraces/setTraceLevel', params);
@@ -1640,38 +1668,42 @@ export class DaemonClient implements vscode.Disposable {
 
     // ── Metadata Authoring ─────────────────────────────────────────────────
 
-    async metadataCreateTable(params: Record<string, unknown>, environmentUrl?: string, profileName?: string): Promise<MetadataAuthoringResult> {
+    async metadataCreateTable(params: Record<string, unknown>, environmentUrl?: string, profileName?: string, confirmEnvironment?: string): Promise<MetadataAuthoringResult> {
         await this.ensureConnected();
         const rpcParams: Record<string, unknown> = { ...params };
         if (environmentUrl !== undefined) rpcParams.environmentUrl = environmentUrl;
         if (profileName !== undefined) rpcParams.profileName = profileName;
+        if (confirmEnvironment !== undefined) rpcParams.confirmEnvironment = confirmEnvironment;
         this.log.info('Calling metadata/createTable...');
         return await this.connection!.sendRequest<MetadataAuthoringResult>('metadata/createTable', rpcParams);
     }
 
-    async metadataDeleteTable(params: Record<string, unknown>, environmentUrl?: string, profileName?: string): Promise<MetadataDeleteResult> {
+    async metadataDeleteTable(params: Record<string, unknown>, environmentUrl?: string, profileName?: string, confirmEnvironment?: string): Promise<MetadataDeleteResult> {
         await this.ensureConnected();
         const rpcParams: Record<string, unknown> = { ...params };
         if (environmentUrl !== undefined) rpcParams.environmentUrl = environmentUrl;
         if (profileName !== undefined) rpcParams.profileName = profileName;
+        if (confirmEnvironment !== undefined) rpcParams.confirmEnvironment = confirmEnvironment;
         this.log.info('Calling metadata/deleteTable...');
         return await this.connection!.sendRequest<MetadataDeleteResult>('metadata/deleteTable', rpcParams);
     }
 
-    async metadataCreateColumn(params: Record<string, unknown>, environmentUrl?: string, profileName?: string): Promise<MetadataAuthoringResult> {
+    async metadataCreateColumn(params: Record<string, unknown>, environmentUrl?: string, profileName?: string, confirmEnvironment?: string): Promise<MetadataAuthoringResult> {
         await this.ensureConnected();
         const rpcParams: Record<string, unknown> = { ...params };
         if (environmentUrl !== undefined) rpcParams.environmentUrl = environmentUrl;
         if (profileName !== undefined) rpcParams.profileName = profileName;
+        if (confirmEnvironment !== undefined) rpcParams.confirmEnvironment = confirmEnvironment;
         this.log.info('Calling metadata/createColumn...');
         return await this.connection!.sendRequest<MetadataAuthoringResult>('metadata/createColumn', rpcParams);
     }
 
-    async metadataDeleteColumn(params: Record<string, unknown>, environmentUrl?: string, profileName?: string): Promise<MetadataDeleteResult> {
+    async metadataDeleteColumn(params: Record<string, unknown>, environmentUrl?: string, profileName?: string, confirmEnvironment?: string): Promise<MetadataDeleteResult> {
         await this.ensureConnected();
         const rpcParams: Record<string, unknown> = { ...params };
         if (environmentUrl !== undefined) rpcParams.environmentUrl = environmentUrl;
         if (profileName !== undefined) rpcParams.profileName = profileName;
+        if (confirmEnvironment !== undefined) rpcParams.confirmEnvironment = confirmEnvironment;
         this.log.info('Calling metadata/deleteColumn...');
         return await this.connection!.sendRequest<MetadataDeleteResult>('metadata/deleteColumn', rpcParams);
     }
@@ -1714,87 +1746,117 @@ export class DaemonClient implements vscode.Disposable {
         return await this.connection!.sendRequest<PluginsEntityAttributesResponse>('plugins/entityAttributes', params);
     }
 
-    async pluginsToggleStep(id: string, enabled: boolean, environmentUrl?: string, profileName?: string): Promise<PluginsToggleStepResponse> {
+    async pluginsToggleStep(id: string, enabled: boolean, environmentUrl?: string, profileName?: string, confirmEnvironment?: string): Promise<PluginsToggleStepResponse> {
         await this.ensureConnected();
         const params: Record<string, unknown> = { id, enabled };
         if (environmentUrl !== undefined) params.environmentUrl = environmentUrl;
         if (profileName !== undefined) params.profileName = profileName;
+        if (confirmEnvironment !== undefined) params.confirmEnvironment = confirmEnvironment;
         this.log.info(`Calling plugins/toggleStep for ${id} enabled=${enabled}...`);
         return await this.connection!.sendRequest<PluginsToggleStepResponse>('plugins/toggleStep', params);
     }
 
-    async pluginsRegisterAssembly(target: PluginUploadTarget, content: string, solutionName?: string, environmentUrl?: string, profileName?: string): Promise<PluginsRegisterResponse> {
+    async pluginsRegisterAssembly(target: PluginUploadTarget, content: string, solutionName?: string, environmentUrl?: string, profileName?: string, confirmEnvironment?: string): Promise<PluginsRegisterResponse> {
         await this.ensureConnected();
         const params: Record<string, unknown> = { ...uploadTargetParams(target), content };
         if (solutionName !== undefined) params.solutionName = solutionName;
         if (environmentUrl !== undefined) params.environmentUrl = environmentUrl;
         if (profileName !== undefined) params.profileName = profileName;
+        if (confirmEnvironment !== undefined) params.confirmEnvironment = confirmEnvironment;
         this.log.info('Calling plugins/registerAssembly...');
         return await this.connection!.sendRequest<PluginsRegisterResponse>('plugins/registerAssembly', params);
     }
 
     /** Registers an assembly for the first time, with its plug-in classes. A name that is taken is refused. */
-    async pluginsRegisterNewAssembly(content: string, environmentUrl?: string, profileName?: string): Promise<PluginsRegisterNewAssemblyResponse> {
+    async pluginsRegisterNewAssembly(content: string, environmentUrl?: string, profileName?: string, confirmEnvironment?: string): Promise<PluginsRegisterNewAssemblyResponse> {
         await this.ensureConnected();
         const params: Record<string, unknown> = { content };
         if (environmentUrl !== undefined) params.environmentUrl = environmentUrl;
         if (profileName !== undefined) params.profileName = profileName;
+        if (confirmEnvironment !== undefined) params.confirmEnvironment = confirmEnvironment;
         this.log.info('Calling plugins/registerNewAssembly...');
         return await this.connection!.sendRequest<PluginsRegisterNewAssemblyResponse>('plugins/registerNewAssembly', params);
     }
 
-    async pluginsRegisterPackage(target: PluginUploadTarget, content: string, solutionName?: string, environmentUrl?: string, profileName?: string): Promise<PluginsRegisterResponse> {
+    /** Works out the name a package would be registered with for the first time. Writes nothing; one that is registered is refused. */
+    async pluginsResolveNewPackage(content: string, solutionName: string, environmentUrl?: string, profileName?: string): Promise<PluginsResolveNewPackageResponse> {
+        await this.ensureConnected();
+        const params: Record<string, unknown> = { content, solutionName };
+        if (environmentUrl !== undefined) params.environmentUrl = environmentUrl;
+        if (profileName !== undefined) params.profileName = profileName;
+        this.log.info('Calling plugins/resolveNewPackage...');
+        return await this.connection!.sendRequest<PluginsResolveNewPackageResponse>('plugins/resolveNewPackage', params);
+    }
+
+    /** Registers a package for the first time, under the name `pluginsResolveNewPackage` gave. One that is registered is refused. */
+    async pluginsRegisterNewPackage(content: string, solutionName: string, registeredName: string, environmentUrl?: string, profileName?: string, confirmEnvironment?: string): Promise<PluginsRegisterNewPackageResponse> {
+        await this.ensureConnected();
+        const params: Record<string, unknown> = { content, solutionName, registeredName };
+        if (environmentUrl !== undefined) params.environmentUrl = environmentUrl;
+        if (profileName !== undefined) params.profileName = profileName;
+        if (confirmEnvironment !== undefined) params.confirmEnvironment = confirmEnvironment;
+        this.log.info('Calling plugins/registerNewPackage...');
+        return await this.connection!.sendRequest<PluginsRegisterNewPackageResponse>('plugins/registerNewPackage', params);
+    }
+
+    async pluginsRegisterPackage(target: PluginUploadTarget, content: string, solutionName?: string, environmentUrl?: string, profileName?: string, confirmEnvironment?: string): Promise<PluginsRegisterResponse> {
         await this.ensureConnected();
         const params: Record<string, unknown> = { ...uploadTargetParams(target), content };
         if (solutionName !== undefined) params.solutionName = solutionName;
         if (environmentUrl !== undefined) params.environmentUrl = environmentUrl;
         if (profileName !== undefined) params.profileName = profileName;
+        if (confirmEnvironment !== undefined) params.confirmEnvironment = confirmEnvironment;
         this.log.info('Calling plugins/registerPackage...');
         return await this.connection!.sendRequest<PluginsRegisterResponse>('plugins/registerPackage', params);
     }
 
-    async pluginsRegisterStep(config: PluginsRegisterStepParams, environmentUrl?: string, profileName?: string): Promise<PluginsRegisterResponse> {
+    async pluginsRegisterStep(config: PluginsRegisterStepParams, environmentUrl?: string, profileName?: string, confirmEnvironment?: string): Promise<PluginsRegisterResponse> {
         await this.ensureConnected();
         const params: Record<string, unknown> = { ...config };
         if (environmentUrl !== undefined) params.environmentUrl = environmentUrl;
         if (profileName !== undefined) params.profileName = profileName;
+        if (confirmEnvironment !== undefined) params.confirmEnvironment = confirmEnvironment;
         this.log.info('Calling plugins/registerStep...');
         return await this.connection!.sendRequest<PluginsRegisterResponse>('plugins/registerStep', params);
     }
 
-    async pluginsRegisterImage(config: PluginsRegisterImageParams, environmentUrl?: string, profileName?: string): Promise<PluginsRegisterResponse> {
+    async pluginsRegisterImage(config: PluginsRegisterImageParams, environmentUrl?: string, profileName?: string, confirmEnvironment?: string): Promise<PluginsRegisterResponse> {
         await this.ensureConnected();
         const params: Record<string, unknown> = { ...config };
         if (environmentUrl !== undefined) params.environmentUrl = environmentUrl;
         if (profileName !== undefined) params.profileName = profileName;
+        if (confirmEnvironment !== undefined) params.confirmEnvironment = confirmEnvironment;
         this.log.info('Calling plugins/registerImage...');
         return await this.connection!.sendRequest<PluginsRegisterResponse>('plugins/registerImage', params);
     }
 
-    async pluginsUpdateStep(id: string, updates: PluginsUpdateStepParams, environmentUrl?: string, profileName?: string): Promise<PluginsUpdateResponse> {
+    async pluginsUpdateStep(id: string, updates: PluginsUpdateStepParams, environmentUrl?: string, profileName?: string, confirmEnvironment?: string): Promise<PluginsUpdateResponse> {
         await this.ensureConnected();
         const params: Record<string, unknown> = { id, ...updates };
         if (environmentUrl !== undefined) params.environmentUrl = environmentUrl;
         if (profileName !== undefined) params.profileName = profileName;
+        if (confirmEnvironment !== undefined) params.confirmEnvironment = confirmEnvironment;
         this.log.info(`Calling plugins/updateStep for ${id}...`);
         return await this.connection!.sendRequest<PluginsUpdateResponse>('plugins/updateStep', params);
     }
 
-    async pluginsUpdateImage(id: string, updates: PluginsUpdateImageParams, environmentUrl?: string, profileName?: string): Promise<PluginsUpdateResponse> {
+    async pluginsUpdateImage(id: string, updates: PluginsUpdateImageParams, environmentUrl?: string, profileName?: string, confirmEnvironment?: string): Promise<PluginsUpdateResponse> {
         await this.ensureConnected();
         const params: Record<string, unknown> = { id, ...updates };
         if (environmentUrl !== undefined) params.environmentUrl = environmentUrl;
         if (profileName !== undefined) params.profileName = profileName;
+        if (confirmEnvironment !== undefined) params.confirmEnvironment = confirmEnvironment;
         this.log.info(`Calling plugins/updateImage for ${id}...`);
         return await this.connection!.sendRequest<PluginsUpdateResponse>('plugins/updateImage', params);
     }
 
-    async pluginsUnregister(type: string, id: string, force?: boolean, environmentUrl?: string, profileName?: string): Promise<PluginsUnregisterResponse> {
+    async pluginsUnregister(type: string, id: string, force?: boolean, environmentUrl?: string, profileName?: string, confirmEnvironment?: string): Promise<PluginsUnregisterResponse> {
         await this.ensureConnected();
         const params: Record<string, unknown> = { type, id };
         if (force !== undefined) params.force = force;
         if (environmentUrl !== undefined) params.environmentUrl = environmentUrl;
         if (profileName !== undefined) params.profileName = profileName;
+        if (confirmEnvironment !== undefined) params.confirmEnvironment = confirmEnvironment;
         this.log.info(`Calling plugins/unregister for ${type} ${id}...`);
         return await this.connection!.sendRequest<PluginsUnregisterResponse>('plugins/unregister', params);
     }
@@ -1819,30 +1881,33 @@ export class DaemonClient implements vscode.Disposable {
         return await this.connection!.sendRequest<ServiceEndpointsGetResponse>('serviceEndpoints/get', params);
     }
 
-    async serviceEndpointsRegister(fields: WebhookRegisterParams | ServiceBusRegisterParams, environmentUrl?: string, profileName?: string): Promise<ServiceEndpointsRegisterResponse> {
+    async serviceEndpointsRegister(fields: WebhookRegisterParams | ServiceBusRegisterParams, environmentUrl?: string, profileName?: string, confirmEnvironment?: string): Promise<ServiceEndpointsRegisterResponse> {
         await this.ensureConnected();
         const params: Record<string, unknown> = { ...fields };
         if (environmentUrl !== undefined) params.environmentUrl = environmentUrl;
         if (profileName !== undefined) params.profileName = profileName;
+        if (confirmEnvironment !== undefined) params.confirmEnvironment = confirmEnvironment;
         this.log.info('Calling serviceEndpoints/register...');
         return await this.connection!.sendRequest<ServiceEndpointsRegisterResponse>('serviceEndpoints/register', params);
     }
 
-    async serviceEndpointsUpdate(id: string, fields: ServiceEndpointsUpdateParams, environmentUrl?: string, profileName?: string): Promise<ServiceEndpointsRegisterResponse> {
+    async serviceEndpointsUpdate(id: string, fields: ServiceEndpointsUpdateParams, environmentUrl?: string, profileName?: string, confirmEnvironment?: string): Promise<ServiceEndpointsRegisterResponse> {
         await this.ensureConnected();
         const params: Record<string, unknown> = { id, ...fields };
         if (environmentUrl !== undefined) params.environmentUrl = environmentUrl;
         if (profileName !== undefined) params.profileName = profileName;
+        if (confirmEnvironment !== undefined) params.confirmEnvironment = confirmEnvironment;
         this.log.info(`Calling serviceEndpoints/update for ${id}...`);
         return await this.connection!.sendRequest<ServiceEndpointsRegisterResponse>('serviceEndpoints/update', params);
     }
 
-    async serviceEndpointsUnregister(id: string, force?: boolean, environmentUrl?: string, profileName?: string): Promise<{ success: boolean }> {
+    async serviceEndpointsUnregister(id: string, force?: boolean, environmentUrl?: string, profileName?: string, confirmEnvironment?: string): Promise<{ success: boolean }> {
         await this.ensureConnected();
         const params: Record<string, unknown> = { id };
         if (force !== undefined) params.force = force;
         if (environmentUrl !== undefined) params.environmentUrl = environmentUrl;
         if (profileName !== undefined) params.profileName = profileName;
+        if (confirmEnvironment !== undefined) params.confirmEnvironment = confirmEnvironment;
         this.log.info(`Calling serviceEndpoints/unregister for ${id}...`);
         return await this.connection!.sendRequest<{ success: boolean }>('serviceEndpoints/unregister', params);
     }
@@ -1858,12 +1923,13 @@ export class DaemonClient implements vscode.Disposable {
         return await this.connection!.sendRequest<CustomApisGetResponse>('customApis/get', params);
     }
 
-    async customApisUnregister(id: string, force?: boolean, environmentUrl?: string, profileName?: string): Promise<{ success: boolean }> {
+    async customApisUnregister(id: string, force?: boolean, environmentUrl?: string, profileName?: string, confirmEnvironment?: string): Promise<{ success: boolean }> {
         await this.ensureConnected();
         const params: Record<string, unknown> = { id };
         if (force !== undefined) params.force = force;
         if (environmentUrl !== undefined) params.environmentUrl = environmentUrl;
         if (profileName !== undefined) params.profileName = profileName;
+        if (confirmEnvironment !== undefined) params.confirmEnvironment = confirmEnvironment;
         this.log.info(`Calling customApis/unregister for ${id}...`);
         return await this.connection!.sendRequest<{ success: boolean }>('customApis/unregister', params);
     }
@@ -1887,13 +1953,32 @@ export class DaemonClient implements vscode.Disposable {
      * The daemon sends these when interactive browser-based auth is required.
      */
     onDeviceCode(handler: (params: { userCode: string; verificationUrl: string; message: string; profileName?: string }) => void): void {
-        const method = 'auth/deviceCode';
-        if (this.connection) {
-            this.connection.onNotification(method, handler);
-        } else {
-            this.pendingNotificationHandlers.push({ method, handler });
-        }
-        this.log.debug('Registered auth/deviceCode notification handler');
+        this.onDaemonNotification('auth/deviceCode', handler);
+    }
+
+    /** The daemon opened a browser window for a sign-in and waits for it. */
+    onBrowserSignIn(handler: (params: { id: string; username?: string; timeLimitMinutes: number }) => void): void {
+        this.onDaemonNotification('auth/browserSignIn', handler);
+    }
+
+    /** The wait that `auth/browserSignIn` announced is over, whatever the outcome. */
+    onBrowserSignInEnded(handler: (params: { id: string }) => void): void {
+        this.onDaemonNotification('auth/browserSignInEnded', handler);
+    }
+
+    /** Stops that wait. The request that needed the sign-in then fails with `Operation.Cancelled`. */
+    async cancelBrowserSignIn(id: string): Promise<void> {
+        await this.ensureConnected();
+
+        this.log.info('Calling auth/cancelBrowserSignIn...');
+        await this.connection!.sendRequest('auth/cancelBrowserSignIn', { id });
+    }
+
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    private onDaemonNotification(method: string, handler: (params: any) => void): void {
+        this.notificationHandlers.push({ method, handler });
+        this.connection?.onNotification(method, handler);
+        this.log.debug(`Registered ${method} notification handler`);
     }
 
     // ── Diagnostic accessors ────────────────────────────────────────────────

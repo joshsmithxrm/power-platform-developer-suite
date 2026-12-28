@@ -6,6 +6,8 @@ using System.Threading.Tasks;
 using PPDS.Auth.Cloud;
 using PPDS.Auth.Credentials;
 using PPDS.Auth.Profiles;
+using PPDS.Auth.Pooling;
+using PPDS.Internal;
 
 namespace PPDS.Auth.Discovery;
 
@@ -78,7 +80,7 @@ public sealed class EnvironmentResolutionService : IDisposable
         CancellationToken cancellationToken = default)
     {
         if (string.IsNullOrWhiteSpace(identifier))
-            return EnvironmentResolutionResult.Failed("Environment identifier is required.");
+            return EnvironmentResolutionResult.Failed("Environment identifier is required.", "Validation.RequiredField");
 
         identifier = identifier.Trim();
 
@@ -95,7 +97,7 @@ public sealed class EnvironmentResolutionService : IDisposable
             if (!CanUseGlobalDiscovery(_profile.AuthMethod))
             {
                 return EnvironmentResolutionResult.Failed(
-                    $"Failed to connect to environment: {directResult.ErrorMessage}");
+                    $"Failed to connect to environment: {directResult.ErrorMessage}", directResult.ErrorCode, directResult.Cause);
             }
 
             // Fall through to Global Discovery for interactive profiles
@@ -109,7 +111,7 @@ public sealed class EnvironmentResolutionService : IDisposable
             return EnvironmentResolutionResult.Failed(
                 $"Auth method '{_profile.AuthMethod}' does not support name-based environment resolution. " +
                 "Provide a full environment URL (e.g., https://org.crm.dynamics.com), or use " +
-                "ClientSecret, CertificateFile, or CertificateStore authentication.");
+                "ClientSecret, CertificateFile, or CertificateStore authentication.", "Validation.InvalidValue");
         }
 
         // Try Global Discovery (interactive auth)
@@ -142,7 +144,7 @@ public sealed class EnvironmentResolutionService : IDisposable
             if (!client.IsReady)
             {
                 return EnvironmentResolutionResult.Failed(
-                    client.LastError ?? "Failed to connect to Dataverse");
+                    client.LastError ?? "Failed to connect to Dataverse", "Connection.Failed");
             }
 
             // Extract org metadata from ServiceClient
@@ -167,7 +169,7 @@ public sealed class EnvironmentResolutionService : IDisposable
         }
         catch (Exception ex)
         {
-            return EnvironmentResolutionResult.Failed($"Direct connection failed: {ex.Message}");
+            return EnvironmentResolutionResult.Failed($"Direct connection failed: {ex.Message}", ProfileConnectionSource.ErrorCodeOf(ex), ex);
         }
     }
 
@@ -220,11 +222,11 @@ public sealed class EnvironmentResolutionService : IDisposable
         }
         catch (AuthenticationException ex)
         {
-            return EnvironmentResolutionResult.Failed($"Global Discovery failed: {ex.Message}", ex.ErrorCode);
+            return EnvironmentResolutionResult.Failed($"Global Discovery failed: {ex.Message}", ex.ErrorCode ?? "Auth.InvalidCredentials");
         }
         catch (Exception ex)
         {
-            return EnvironmentResolutionResult.Failed($"Global Discovery failed: {ex.Message}");
+            return EnvironmentResolutionResult.Failed($"Global Discovery failed: {ex.Message}", ex.Data[ErrorCodeData.Key] as string ?? "Connection.DiscoveryFailed");
         }
     }
 
@@ -282,15 +284,15 @@ public sealed class EnvironmentResolutionService : IDisposable
                 $"BAP API access denied. {ex.Message}",
                 AuthErrorCodes.BapApiForbidden);
         }
-        catch (AuthenticationException ex)
+        catch (AuthenticationException ex) when (!NativeCredentialStore.IsKeyringLibraryMissing(ex))
         {
             return EnvironmentResolutionResult.Failed(
                 $"BAP Environment Discovery failed: {ex.Message}",
-                ex.ErrorCode);
+                ex.ErrorCode ?? "Auth.InvalidCredentials");
         }
         catch (Exception ex)
         {
-            return EnvironmentResolutionResult.Failed($"BAP Environment Discovery failed: {ex.Message}");
+            return EnvironmentResolutionResult.Failed($"BAP Environment Discovery failed: {ex.Message}", ex.Data[ErrorCodeData.Key] as string ?? "Connection.DiscoveryFailed", ex);
         }
     }
 
@@ -321,7 +323,7 @@ public sealed class EnvironmentResolutionService : IDisposable
     }
 
     /// <summary>
-    /// Normalizes a URL to ensure it has https:// prefix.
+    /// Adds https:// to an address without a scheme, and uses https in place of http.
     /// </summary>
     private static string NormalizeUrl(string url)
     {
@@ -333,7 +335,7 @@ public sealed class EnvironmentResolutionService : IDisposable
             url = "https://" + url;
         }
 
-        return url;
+        return EnvironmentAddress.Accept(url);
     }
 
     /// <summary>
@@ -407,9 +409,14 @@ public sealed class EnvironmentResolutionResult
 
     /// <summary>
     /// Gets the structured error code carried from the underlying failure (null if successful or unknown).
-    /// Values come from <see cref="AuthErrorCodes"/>.
+    /// The values are the error codes of the CLI, such as those in <see cref="AuthErrorCodes"/>.
     /// </summary>
     public string? ErrorCode { get; private init; }
+
+    /// <summary>
+    /// Gets the exception behind a failed connection or lookup, when it was one. Its text can hold the server's own.
+    /// </summary>
+    public Exception? Cause { get; private init; }
 
     private EnvironmentResolutionResult() { }
 
@@ -430,12 +437,17 @@ public sealed class EnvironmentResolutionResult
     /// Creates a failed result.
     /// </summary>
     public static EnvironmentResolutionResult Failed(string errorMessage, string? errorCode = null)
+        => Failed(errorMessage, errorCode, cause: null);
+
+    /// <summary>Creates a failed result with the exception behind it.</summary>
+    internal static EnvironmentResolutionResult Failed(string errorMessage, string? errorCode, Exception? cause)
     {
         return new EnvironmentResolutionResult
         {
             Success = false,
             ErrorMessage = errorMessage,
-            ErrorCode = errorCode
+            ErrorCode = errorCode,
+            Cause = cause
         };
     }
 }

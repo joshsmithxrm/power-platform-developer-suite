@@ -13,6 +13,15 @@ Thread-safe for concurrent access during parallel import.
 
 ## Members
 
+### Constructors
+
+#### IdMappingCollection()
+
+`IdMappingCollection()`
+
+Documentation summary unavailable. This public member is included from assembly metadata.
+
+
 ### Methods
 
 #### AddMapping
@@ -87,4 +96,3 @@ Tries to get the new ID for an old ID.
 `int TotalMappingCount { get; }`
 
 Gets the total count of mappings across all entities.
-

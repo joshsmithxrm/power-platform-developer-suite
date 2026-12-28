@@ -2,7 +2,6 @@ using System.Text.Json;
 using PPDS.Cli.Commands.Serve.Handlers;
 using PPDS.Cli.Services.Query;
 using PPDS.Dataverse.Query;
-using PPDS.Dataverse.Query.Planning;
 using Xunit;
 
 namespace PPDS.Cli.Tests.Commands.Serve.Handlers;

@@ -41,14 +41,13 @@ public sealed class LabelNoticeCommandTests
         "optionset update --solution Sol --name new_choice --display-name Renamed",
         // AC-147: table and column label updates report the same notice.
         "entity update --solution Sol --entity new_table --display-name Renamed",
-        "table update --solution Sol --entity new_table --display-name Renamed --publish",
+        "entity update --solution Sol --entity new_table --display-name Renamed --publish",
         "attribute update --solution Sol --entity new_table --column new_text --display-name Renamed",
-        "column update --solution Sol --entity new_table --column new_text --description Renamed"
+        "attribute update --solution Sol --entity new_table --column new_text --description Renamed"
     };
 
     [Theory]
     [MemberData(nameof(Commands))]
-    [Trait("AC", "AC-145")]
     public async Task Text_WarnsThatOnlyTheEnglishLabelIsWritten(string command)
     {
         var (exit, stdout, stderr) = await Invoke(command, Notice);
@@ -59,7 +58,6 @@ public sealed class LabelNoticeCommandTests
 
     [Theory]
     [MemberData(nameof(Commands))]
-    [Trait("AC", "AC-145")]
     public async Task Json_ReportsTheNoticeInValidationMessages(string command)
     {
         var (exit, stdout, _) = await Invoke(command + " --output-format json", Notice);
@@ -72,7 +70,6 @@ public sealed class LabelNoticeCommandTests
 
     [Theory]
     [MemberData(nameof(Commands))]
-    [Trait("AC", "AC-145")]
     public async Task NoNotice_AddsNothing(string command)
     {
         var (_, stdout, _) = await Invoke(command + " --output-format json", MetadataLabelWriteResult.None);
@@ -88,20 +85,11 @@ public sealed class LabelNoticeCommandTests
     [InlineData("entity", "update-statusreason", "--new-label")]
     [InlineData("optionset", "update", "--display-name")]
     [InlineData("optionset", "update", "--description")]
-    [InlineData("choice", "update", "--display-name")]
-    [InlineData("choice", "update", "--description")]
-    [InlineData("choice", "update-option", "--label")]
     [InlineData("entity", "update", "--display-name")]
     [InlineData("entity", "update", "--plural-name")]
     [InlineData("entity", "update", "--description")]
-    [InlineData("table", "update", "--display-name")]
-    [InlineData("table", "update", "--plural-name")]
-    [InlineData("table", "update", "--description")]
     [InlineData("attribute", "update", "--display-name")]
     [InlineData("attribute", "update", "--description")]
-    [InlineData("column", "update", "--display-name")]
-    [InlineData("column", "update", "--description")]
-    [Trait("AC", "AC-145")]
     public void Help_SaysTheLabelIsInTheBaseLanguage(string group, string verb, string option)
     {
         var command = MetadataCommandGroup.Create(null).Subcommands.Single(c => c.Name == group).Subcommands.Single(c => c.Name == verb);
@@ -112,11 +100,10 @@ public sealed class LabelNoticeCommandTests
     [InlineData("optionset update-option --solution Sol --name new_choice --value 1")]
     [InlineData("attribute update-option --solution Sol --entity new_table --column new_pick --value 1")]
     [InlineData("entity update-statusreason --solution Sol --entity new_table --value 1")]
-    [Trait("AC", "AC-146")]
     public async Task UpdateOption_WithNothingToChange_IsAValidationErrorBeforeConnecting(string command)
     {
         var (exit, stdout, stderr) = await Invoke(command + " --output-format json", MetadataLabelWriteResult.None);
-        Assert.Equal(ExitCodes.ValidationError, exit);
+        Assert.Equal(ExitCodes.InvalidArguments, exit);
         Assert.Contains("Nothing to update: provide --new-label or --color.", stdout + stderr);
 
         // The check runs before any connection: a provider factory that must not be called.
@@ -128,7 +115,7 @@ public sealed class LabelNoticeCommandTests
         {
             Console.SetOut(quiet); Console.SetError(quiet);
             var parsed = MetadataCommandGroup.Create(NeverConnect).Parse(command.Split(' '));
-            Assert.Equal(ExitCodes.ValidationError, await parsed.InvokeAsync());
+            Assert.Equal(ExitCodes.InvalidArguments, await parsed.InvokeAsync());
         }
         finally { Console.SetOut(oldOut); Console.SetError(oldError); }
         Assert.Equal(0, connected);
@@ -144,7 +131,7 @@ public sealed class LabelNoticeCommandTests
         service.Setup(s => s.UpdateTableAsync(It.IsAny<UpdateTableRequest>(), It.IsAny<IMetadataAuthoringProgressReporter?>(), It.IsAny<CancellationToken>())).ReturnsAsync(result);
         service.Setup(s => s.UpdateColumnAsync(It.IsAny<UpdateColumnRequest>(), It.IsAny<IMetadataAuthoringProgressReporter?>(), It.IsAny<CancellationToken>())).ReturnsAsync(result);
 
-        Task<ServiceProvider> Provider(CancellationToken _) => Task.FromResult(new ServiceCollection()
+        Task<ServiceProvider> Provider(CancellationToken _) => Task.FromResult(new ServiceCollection().AddEnvironmentConfirmation()
             .AddSingleton(service.Object)
             .AddSingleton(new ResolvedConnectionInfo { Profile = new AuthProfile { Name = "synthetic-only" }, EnvironmentUrl = "https://fixture.example.test" })
             .BuildServiceProvider());

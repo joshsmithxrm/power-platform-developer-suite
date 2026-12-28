@@ -18,6 +18,7 @@ using PPDS.Cli.Infrastructure.Safety;
 using PPDS.Cli.Services.Environment;
 using PPDS.Cli.Services.ModelDrivenApps;
 using PPDS.Cli.Tests.Services.Shared;
+using PPDS.Cli.Tests.TestHelpers;
 using PPDS.Dataverse.Metadata;
 using PPDS.Dataverse.Metadata.Models;
 using PPDS.Dataverse.Pooling;
@@ -44,7 +45,6 @@ public class ModelDrivenAppServiceTests
     [InlineData("Principal", "Ventes")]
     [InlineData("area_main", "group_sales")]
     [Trait("Category", "Unit")]
-    [Trait("AC", "AC-35")]
     public async Task LocalizedSitemap_InspectAndMatchPreserveTranslations(string area, string group)
     {
         var h = new Harness();
@@ -196,7 +196,6 @@ public class ModelDrivenAppServiceTests
     [InlineData("views")]
     [InlineData("charts")]
     [Trait("Category", "Unit")]
-    [Trait("AC", "AC-33")]
     public async Task Replacement_InvalidInput_DoesNotWrite(string kind)
     {
         var h = SelectionHarness(kind);
@@ -211,7 +210,6 @@ public class ModelDrivenAppServiceTests
     [InlineData("views")]
     [InlineData("charts")]
     [Trait("Category", "Unit")]
-    [Trait("AC", "AC-34")]
     public async Task Replacement_AmbiguousName_ListsCandidates(string kind)
     {
         var h = SelectionHarness(kind, duplicateNames: true);
@@ -227,7 +225,6 @@ public class ModelDrivenAppServiceTests
     [InlineData("views")]
     [InlineData("charts")]
     [Trait("Category", "Unit")]
-    [Trait("AC", "AC-34")]
     public async Task Replacement_ExplicitId_SelectsCandidate(string kind)
     {
         var h = SelectionHarness(kind, duplicateNames: true);
@@ -270,7 +267,6 @@ public class ModelDrivenAppServiceTests
     [InlineData("views")]
     [InlineData("charts")]
     [Trait("Category", "Unit")]
-    [Trait("AC", "AC-33")]
     public async Task Replacement_AddFailure_DoesNotRemove(string kind)
     {
         var h = SelectionHarness(kind);
@@ -332,17 +328,15 @@ public class ModelDrivenAppServiceTests
 
     // ── Mock harness ──────────────────────────────────────────────────────────
 
-    private const string TestEnvUrl = "https://test.crm.dynamics.com/";
 
     private sealed class Harness
     {
         public Mock<IDataverseConnectionPool> Pool { get; } = new();
         public Mock<IPooledClient> Client { get; } = new();
         public Mock<ICachedMetadataProvider> Metadata { get; } = new();
-        public Mock<IEnvironmentConfigService> EnvConfig { get; } = new();
 
         /// <summary>
-        /// The environment type the mocked <see cref="IEnvironmentConfigService"/> reports. Defaults to
+        /// The environment type the environment has saved. Defaults to
         /// Sandbox (Development protection) so write operations are not blocked. Flip to Production to
         /// exercise the #1195 write guard.
         /// </summary>
@@ -360,34 +354,37 @@ public class ModelDrivenAppServiceTests
         /// <summary>The sitemapnameunique passed to CreateAsync when a new sitemap was created, if any.</summary>
         public string? CreatedSitemapName { get; private set; }
 
+        /// <summary>The sitemapname passed to CreateAsync when a new sitemap was created, if any.</summary>
+        public string? CreatedSitemapDisplayName { get; private set; }
+
+        /// <summary>The sitemapname of the sitemap that <see cref="Setup"/> supplies.</summary>
+        public string? ExistingSitemapDisplayName { get; init; }
+
+        /// <summary>The sitemapname written by the last update of the sitemap record, if any.</summary>
+        public string? WrittenSitemapDisplayName { get; private set; }
+
         /// <summary>All organization requests passed to ExecuteAsync (for Add/RemoveAppComponents assertions).</summary>
         public List<OrganizationRequest> ExecutedRequests { get; } = new();
 
         public IShakedownGuard Shakedown { get; set; } = new InactiveFakeShakedownGuard();
+
+        private IEnvironmentConfirmationService? _confirmation;
+
+        /// <summary>The real check, over <see cref="EnvType"/> and <see cref="Shakedown"/> as they are at its first use.</summary>
+        public IEnvironmentConfirmationService Confirmation => _confirmation ??= TestEnvironmentConfirmation.Create(EnvType, Shakedown);
+
         public string? PublishedVersion { get; set; } = "444";
 
         public ModelDrivenAppService Build()
         {
             Client.Setup(c => c.RetrieveMultipleAsync(It.Is<QueryExpression>(q => q.EntityName == "sitemap" && q.ColumnSet.Columns.Single() == "versionnumber"),
                 It.IsAny<CancellationToken>())).ReturnsAsync(() => new EntityCollection([new Entity("sitemap", SitemapId) { RowVersion = PublishedVersion }]));
-            // Resolve the env type lazily so a test can set EnvType before Build() (or anytime before the call).
-            EnvConfig.Setup(e => e.GetConfigAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
-                .ReturnsAsync(() => new EnvironmentConfig { Url = TestEnvUrl, Type = EnvType });
-
-            var connectionInfo = new ResolvedConnectionInfo
-            {
-                Profile = new AuthProfile(),
-                EnvironmentUrl = TestEnvUrl
-            };
-
             return new ModelDrivenAppService(
-                Shakedown,
                 Pool.Object,
                 Metadata.Object,
                 new SitemapXmlValidator(new SitemapSchemaResources()),
                 new NullLogger<ModelDrivenAppService>(),
-                EnvConfig.Object,
-                connectionInfo);
+                Confirmation);
         }
 
         /// <summary>
@@ -493,7 +490,8 @@ public class ModelDrivenAppServiceTests
                                     {
                                         RowVersion = "418",
                                         ["sitemapid"] = SitemapId,
-                                        ["sitemapxml"] = WrittenSitemapXml ?? sitemapXml
+                                        ["sitemapxml"] = WrittenSitemapXml ?? sitemapXml,
+                                        ["sitemapname"] = ExistingSitemapDisplayName
                                     }
                                 })
                             }
@@ -508,6 +506,7 @@ public class ModelDrivenAppServiceTests
                 .Callback<OrganizationRequest, CancellationToken>((request, _) =>
                 {
                     var e = ((UpdateRequest)request).Target;
+                    WrittenSitemapDisplayName = e.GetAttributeValue<string>("sitemapname");
                     if (e.LogicalName == "sitemap" && e.Contains("sitemapxml"))
                     {
                         WrittenSitemapXml = (string)e["sitemapxml"];
@@ -584,6 +583,7 @@ public class ModelDrivenAppServiceTests
                         CreatedSitemapXml = (string)e["sitemapxml"];
                     if (e.LogicalName == "sitemap" && e.Contains("sitemapnameunique"))
                         CreatedSitemapName = (string)e["sitemapnameunique"];
+                    CreatedSitemapDisplayName = e.GetAttributeValue<string>("sitemapname");
                 })
                 .ReturnsAsync(SitemapId);
         }
@@ -917,6 +917,22 @@ public class ModelDrivenAppServiceTests
 
     [Fact]
     [Trait("Category", "Unit")]
+    public async Task RemoveTable_ListedInTwoAreas_RemovesEveryEntry()
+    {
+        var h = new Harness();
+        h.Setup("<SiteMap><Area Id='sales' Title='Sales'><Group Id='g1' Title='Core'><SubArea Id='s1' Entity='account' Title='Accounts'/>"
+            + "<SubArea Id='s2' Entity='contact' Title='Contacts'/></Group></Area>"
+            + "<Area Id='service' Title='Service'><Group Id='g2' Title='Core'><SubArea Id='s3' Entity='account' Title='Customers'/></Group></Area></SiteMap>",
+            DefaultEntities);
+
+        await h.Build().RemoveTableAsync(AppName, "account", new(null, false), null, default);
+
+        var left = Assert.Single(XDocument.Parse(h.WrittenSitemapXml!).Descendants("SubArea"));
+        Assert.Equal("s2", (string?)left.Attribute("Id"));
+    }
+
+    [Fact]
+    [Trait("Category", "Unit")]
     public async Task RemoveTable_RemovesEntityComponentViaRemoveAppComponents()
     {
         var h = new Harness();
@@ -1232,6 +1248,33 @@ public class ModelDrivenAppServiceTests
         // The created sitemap must share the app's uniquename so a later run discovers it via Tier 2
         // instead of minting a duplicate (which Dataverse rejects: "App can't have multiple site maps").
         h.CreatedSitemapName.Should().Be(AppUniqueName);
+        // Without a display name, Dataverse refuses to import a solution with the app (GH #2406).
+        h.CreatedSitemapDisplayName.Should().Be(AppName);
+    }
+
+    [Theory]
+    [InlineData("add", null, AppName)]
+    [InlineData("remove", null, AppName)]
+    [InlineData("set", null, AppName)]
+    [InlineData("set", "", AppName)]
+    [InlineData("add", "Maker's name", null)]
+    [InlineData("remove", "Maker's name", null)]
+    [InlineData("set", "Maker's name", null)]
+    public async Task SitemapWrite_NamesOnlyASitemapWithoutAName(string write, string? existing, string? written)
+    {
+        var h = new Harness { ExistingSitemapDisplayName = existing };
+        h.Setup(SitemapWithAccount, DefaultEntities);
+        var service = h.Build();
+
+        await (write switch
+        {
+            "add" => service.AddTableAsync(AppName, ["contact"], new AddTableOptions(null, null, null, null, false), null, default),
+            "remove" => service.RemoveTableAsync(AppName, "account", new(null, false), null, default),
+            _ => service.SetSitemapXmlAsync(AppName, SitemapWithAccount, new(null, false), null, default)
+        });
+
+        h.WrittenSitemapXml.Should().NotBeNull();
+        h.WrittenSitemapDisplayName.Should().Be(written);
     }
 
     // ── add-table: maker-created draft sitemap found via uniquename (Tier 2) ────
@@ -1343,24 +1386,16 @@ public class ModelDrivenAppServiceTests
 
     // ── Constructor guards ─────────────────────────────────────────────────────
 
-    private static ResolvedConnectionInfo TestConnectionInfo() => new()
-    {
-        Profile = new AuthProfile(),
-        EnvironmentUrl = TestEnvUrl
-    };
-
     [Fact]
     [Trait("Category", "Unit")]
     public void Constructor_ThrowsOnNullPool()
     {
         var act = () => new ModelDrivenAppService(
-            new InactiveFakeShakedownGuard(),
             null!,
             new Mock<ICachedMetadataProvider>().Object,
             new SitemapXmlValidator(new SitemapSchemaResources()),
             new NullLogger<ModelDrivenAppService>(),
-            new Mock<IEnvironmentConfigService>().Object,
-            TestConnectionInfo());
+            TestEnvironmentConfirmation.Create());
 
         act.Should().Throw<ArgumentNullException>().WithParameterName("pool");
     }
@@ -1370,31 +1405,27 @@ public class ModelDrivenAppServiceTests
     public void Constructor_ThrowsOnNullMetadata()
     {
         var act = () => new ModelDrivenAppService(
-            new InactiveFakeShakedownGuard(),
             new Mock<IDataverseConnectionPool>().Object,
             null!,
             new SitemapXmlValidator(new SitemapSchemaResources()),
             new NullLogger<ModelDrivenAppService>(),
-            new Mock<IEnvironmentConfigService>().Object,
-            TestConnectionInfo());
+            TestEnvironmentConfirmation.Create());
 
         act.Should().Throw<ArgumentNullException>().WithParameterName("metadata");
     }
 
     [Fact]
     [Trait("Category", "Unit")]
-    public void Constructor_ThrowsOnNullEnvConfig()
+    public void Constructor_ThrowsOnNullConfirmation()
     {
         var act = () => new ModelDrivenAppService(
-            new InactiveFakeShakedownGuard(),
             new Mock<IDataverseConnectionPool>().Object,
             new Mock<ICachedMetadataProvider>().Object,
             new SitemapXmlValidator(new SitemapSchemaResources()),
             new NullLogger<ModelDrivenAppService>(),
-            null!,
-            TestConnectionInfo());
+            null!);
 
-        act.Should().Throw<ArgumentNullException>().WithParameterName("envConfig");
+        act.Should().Throw<ArgumentNullException>().WithParameterName("confirmation");
     }
 
     // ── Copilot wiring (add/remove/list) ───────────────────────────────────────
@@ -1817,7 +1848,7 @@ public class ModelDrivenAppServiceTests
             AppName, CopilotBotName, new CopilotOptions(Publish: false, DryRun: false), progress: null, CancellationToken.None);
 
         var ex = await act.Should().ThrowAsync<PpdsException>();
-        ex.Which.ErrorCode.Should().Be(ModelDrivenAppErrorCodes.WriteBlockedOnProduction);
+        ex.Which.ErrorCode.Should().Be(EnvironmentConfirmationErrorCodes.Required);
         h.Client.Verify(c => c.CreateAsync(It.IsAny<Entity>(), It.IsAny<CancellationToken>()), Times.Never);
     }
 
@@ -1835,9 +1866,10 @@ public class ModelDrivenAppServiceTests
         h.Client.Setup(c => c.CreateAsync(It.IsAny<Entity>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(newId);
 
+        await h.Confirmation.EnsureConfirmedAsync("test", TestEnvironmentConfirmation.Url);
         var service = h.Build();
         var result = await service.AddCopilotAsync(
-            AppName, CopilotBotName, new CopilotOptions(Publish: false, DryRun: false, Force: false, Confirm: true),
+            AppName, CopilotBotName, new CopilotOptions(Publish: false, DryRun: false),
             progress: null, CancellationToken.None);
 
         result.AppElementId.Should().Be(newId);
@@ -1866,7 +1898,7 @@ public class ModelDrivenAppServiceTests
 
     [Theory]
     [InlineData(EnvironmentType.Production, "")]
-    [InlineData(EnvironmentType.Unknown, " This environment has no saved type, so it is treated as Production.")]
+    [InlineData(EnvironmentType.Unknown, " A saved type Unknown is treated as Production.")]
     [Trait("Category", "Unit")]
     public async Task AddTable_ProductionWithoutConfirm_ThrowsWriteBlocked(EnvironmentType type, string reason)
     {
@@ -1883,15 +1915,14 @@ public class ModelDrivenAppServiceTests
             CancellationToken.None);
 
         var ex = await act.Should().ThrowAsync<PpdsException>();
-        ex.Which.ErrorCode.Should().Be(ModelDrivenAppErrorCodes.WriteBlockedOnProduction);
-        ex.Which.Message.Should().Be(
-            $"Mutating request blocked on Production environment '{TestEnvUrl}'. Add --confirm to proceed.{reason}");
+        ex.Which.ErrorCode.Should().Be(EnvironmentConfirmationErrorCodes.Required);
+        ex.Which.Message.Should().Contain($"--confirm-env {TestEnvironmentConfirmation.Url}").And.EndWith(reason);
         h.WrittenSitemapXml.Should().BeNull();
     }
 
     [Fact]
     [Trait("Category", "Unit")]
-    public async Task AddTable_DuringAShakedown_IsRefusedEvenWithConfirm()
+    public async Task AddTable_DuringAShakedown_IsRefused()
     {
         var h = new Harness { Shakedown = new ActiveFakeShakedownGuard() };
         h.Setup(SitemapWithAccount, DefaultEntities);
@@ -1899,7 +1930,7 @@ public class ModelDrivenAppServiceTests
         var act = async () => await h.Build().AddTableAsync(
             AppName,
             new[] { "contact" },
-            new AddTableOptions(Group: null, Area: null, Title: null, Solution: null, Publish: false, Confirm: true),
+            new AddTableOptions(Group: null, Area: null, Title: null, Solution: null, Publish: false),
             progress: null,
             CancellationToken.None);
 
@@ -1913,12 +1944,13 @@ public class ModelDrivenAppServiceTests
     {
         var h = new Harness { EnvType = EnvironmentType.Production };
         h.Setup(SitemapWithAccount, DefaultEntities);
+        await h.Confirmation.EnsureConfirmedAsync("test", TestEnvironmentConfirmation.Url);
         var service = h.Build();
 
         await service.AddTableAsync(
             AppName,
             new[] { "contact" },
-            new AddTableOptions(Group: null, Area: null, Title: null, Solution: null, Publish: false, Confirm: true),
+            new AddTableOptions(Group: null, Area: null, Title: null, Solution: null, Publish: false),
             progress: null,
             CancellationToken.None);
 
@@ -2023,7 +2055,7 @@ public class ModelDrivenAppServiceTests
 
         var service = h.Build();
         var result = await service.AddCopilotAsync(
-            AppName, CopilotBotName, new CopilotOptions(Publish: false, DryRun: false, Force: true, Confirm: false),
+            AppName, CopilotBotName, new CopilotOptions(Publish: false, DryRun: false, Force: true),
             progress: null, CancellationToken.None);
 
         result.Forced.Should().BeTrue();
@@ -2249,5 +2281,151 @@ public class ModelDrivenAppServiceTests
         h.Client.Verify(c => c.DeleteAsync(It.IsAny<string>(), It.IsAny<Guid>(), It.IsAny<CancellationToken>()), Times.Never);
         h.Client.Verify(c => c.ExecuteAsync(
             It.Is<OrganizationRequest>(r => r.GetType() != typeof(RetrieveUnpublishedMultipleRequest)), It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    // ── --app names one app: unique name first, an ambiguous display name is refused ──
+
+    private static readonly Guid SecondAppId = new("aaaaaaaa-1111-1111-1111-222222222222");
+    private static readonly Guid ThirdAppId = new("aaaaaaaa-1111-1111-1111-333333333333");
+
+    private static void SetupMatchingApps(Harness h, params (Guid Id, string Name, string UniqueName)[] apps)
+        => h.Client.Setup(c => c.ExecuteAsync(
+                It.Is<OrganizationRequest>(r => r is RetrieveUnpublishedMultipleRequest
+                    && ((QueryExpression)((RetrieveUnpublishedMultipleRequest)r).Query).EntityName == "appmodule"),
+                It.IsAny<CancellationToken>()))
+            .ReturnsAsync((OrganizationRequest request, CancellationToken _) =>
+            {
+                var limit = ((QueryExpression)((RetrieveUnpublishedMultipleRequest)request).Query).TopCount ?? int.MaxValue;
+                var rows = apps.Take(limit).Select(a => new Entity("appmodule")
+                {
+                    ["appmoduleid"] = a.Id, ["name"] = a.Name, ["uniquename"] = a.UniqueName
+                });
+                return new RetrieveUnpublishedMultipleResponse { Results = { ["EntityCollection"] = new EntityCollection(rows.ToList()) } };
+            });
+
+    [Fact]
+    [Trait("Category", "Unit")]
+    public async Task RemoveTable_TwoAppsWithTheDisplayName_IsRefusedAndNamesThem()
+    {
+        var h = new Harness();
+        h.Setup(SitemapWithAccount, DefaultEntities);
+        SetupMatchingApps(h, (AppModuleId, "Sales", "new_Sales"), (SecondAppId, "Sales", "contoso_Sales"));
+
+        var act = () => h.Build().RemoveTableAsync("Sales", "account", new(null, false), null, default);
+
+        var error = (await act.Should().ThrowAsync<PpdsException>()).Which;
+        error.ErrorCode.Should().Be("ModelDrivenApp.AppAmbiguous");
+        error.UserMessage.Should().Contain("new_Sales").And.Contain("contoso_Sales");
+        h.WrittenSitemapXml.Should().BeNull();
+        h.ExecutedRequests.Should().NotContain(r => r.RequestName == "RemoveAppComponents");
+    }
+
+    [Fact]
+    [Trait("Category", "Unit")]
+    public async Task RemoveTable_UniqueNameWinsOverOtherAppsDisplayName()
+    {
+        var h = new Harness();
+        h.Setup(SitemapWithAccount, DefaultEntities);
+        SetupMatchingApps(h, (AppModuleId, "contoso_Sales", "new_Sales"), (SecondAppId, "contoso_Sales", "new_Sales2"),
+            (ThirdAppId, "Sales Hub", "contoso_Sales"));
+
+        await h.Build().RemoveTableAsync("contoso_Sales", "account", new(null, false), null, default);
+
+        var removed = Assert.Single(h.ExecutedRequests, r => r.RequestName == "RemoveAppComponents");
+        Assert.Equal(ThirdAppId, removed["AppId"]);
+    }
+
+    [Fact]
+    [Trait("Category", "Unit")]
+    public async Task GetAppAsync_AppThatWasNeverPublished_IsFound()
+    {
+        var h = new Harness();
+        h.Setup(SitemapWithAccount, DefaultEntities);
+        var publisherId = Guid.NewGuid();
+        // As Dataverse does for an app that was never published: the published read returns nothing.
+        h.Client.Setup(c => c.RetrieveMultipleAsync(It.Is<QueryExpression>(q => q.EntityName == "appmodule"), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new EntityCollection());
+        h.Client.Setup(c => c.RetrieveMultipleAsync(It.Is<QueryExpression>(q => q.EntityName == "publisher"), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new EntityCollection(new List<Entity> { new("publisher") { ["friendlyname"] = "Contoso" } }));
+        h.Client.Setup(c => c.ExecuteAsync(It.Is<OrganizationRequest>(r => r is RetrieveUnpublishedMultipleRequest), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new RetrieveUnpublishedMultipleResponse
+            {
+                Results =
+                {
+                    ["EntityCollection"] = new EntityCollection(new List<Entity>
+                    {
+                        new("appmodule")
+                        {
+                            ["appmoduleid"] = AppModuleId,
+                            ["uniquename"] = AppUniqueName,
+                            ["name"] = AppName,
+                            ["description"] = "Draft",
+                            ["publisherid"] = new EntityReference("publisher", publisherId)
+                        }
+                    })
+                }
+            });
+
+        var app = await h.Build().GetAppAsync(AppName, default);
+
+        Assert.Equal(AppModuleId, app.AppModuleId);
+        Assert.Equal("Draft", app.Description);
+        Assert.Equal("Contoso", app.PublisherName);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    [Trait("Category", "Unit")]
+    public async Task ComponentCounts_IncludeEveryPage(bool list)
+    {
+        var h = new Harness();
+        h.Setup(SitemapWithAccount, DefaultEntities);
+        var rows = Enumerable.Range(0, 7000).Select(_ => new Entity("appmodulecomponent")
+        {
+            ["componenttype"] = new OptionSetValue(1),
+            ["am.appmoduleid"] = new AliasedValue("appmodule", "appmoduleid", AppModuleId)
+        }).ToList();
+        h.Client.Setup(c => c.RetrieveMultipleAsync(It.Is<QueryExpression>(q => q.EntityName == "appmodulecomponent"), It.IsAny<CancellationToken>()))
+            .ReturnsAsync((QueryBase query, CancellationToken _) =>
+            {
+                // As Dataverse does: at most 5,000 rows, with MoreRecords when there are others.
+                var skip = Math.Max(((QueryExpression)query).PageInfo?.PageNumber ?? 1, 1) * 5000 - 5000;
+                return new EntityCollection(rows.Skip(skip).Take(5000).ToList()) { MoreRecords = rows.Count > skip + 5000, PagingCookie = "cookie" };
+            });
+
+        var count = list
+            ? Assert.Single(await h.Build().ListAppsAsync(default)).ComponentCount
+            : (await h.Build().GetAppAsync(AppName, default)).EntityCount;
+
+        Assert.Equal(7000, count);
+    }
+
+    [Theory]
+    [InlineData("add-table")]
+    [InlineData("remove-table")]
+    [InlineData("set-sitemap-xml")]
+    [Trait("Category", "Unit")]
+    public async Task SitemapChange_AppWithACustomPage_KeepsThePage(string command)
+    {
+        const string xml = "<SiteMap><Area Id='main'><Group Id='g1'><SubArea Id='s1' Entity='account' Title='Accounts'/>"
+            + "<SubArea Id='s2' Page='new_overview_1a2b3'><IsVisible settings='new_ShowOverview' defaultValue='true'/>"
+            + "<Titles><Title LCID='1033' Title='Overview'/></Titles></SubArea></Group></Area></SiteMap>";
+        var h = new Harness();
+        h.Setup(xml, DefaultEntities);
+        var service = h.Build();
+
+        await (command switch
+        {
+            "add-table" => service.AddTableAsync(AppName, ["contact"], new(null, null, null, null, false), null, default),
+            "remove-table" => service.RemoveTableAsync(AppName, "account", new(null, false), null, default),
+            _ => service.SetSitemapXmlAsync(AppName, xml, new(null, false), null, default)
+        });
+
+        var before = XDocument.Parse(xml).Descendants("SubArea").Single(s => (string?)s.Attribute("Id") == "s2");
+        var after = XDocument.Parse(h.WrittenSitemapXml!).Descendants("SubArea").ToList();
+        Assert.True(XNode.DeepEquals(before, after.Single(s => (string?)s.Attribute("Id") == "s2")));
+        string[] tables = command switch { "add-table" => ["account", "contact"], "remove-table" => [], _ => ["account"] };
+        Assert.Equal(tables, after.Select(s => (string?)s.Attribute("Entity")).OfType<string>());
     }
 }

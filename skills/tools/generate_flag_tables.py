@@ -22,12 +22,12 @@ from pathlib import Path
 SKILL_GROUPS: dict[str, list[str]] = {
     "ppds-core": ["auth", "env", "users", "roles", "logs"],
     "ppds-query": ["query"],
-    "ppds-plugins": ["plugins", "plugintraces", "custom-apis", "service-endpoints"],
+    "ppds-plugins": ["plugins", "plugin-traces", "custom-apis", "service-endpoints"],
     "ppds-solutions-alm": [
         "solutions",
-        "importjobs",
-        "environmentvariables",
-        "connectionreferences",
+        "import-jobs",
+        "environment-variables",
+        "connection-references",
         "connections",
         "deployment-settings",
         "publish",
@@ -75,8 +75,8 @@ def emit_group_file(skill: str, group: str, tree: dict, version: str) -> Path | 
     )
     lines.append("")
     lines.append(
-        f"Captured verbatim from PPDS CLI **{version}**. Every flag below is real; "
-        "any flag not listed here does not exist on that command."
+        f"Captured verbatim from PPDS CLI **{version}**. On another version, "
+        "the command's own `--help` decides."
     )
     lines.append("")
     for node in nodes:

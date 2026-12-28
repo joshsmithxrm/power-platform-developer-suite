@@ -21,10 +21,10 @@ public sealed partial class MetadataLeaseLifetimeTests
 
     /// <summary>
     /// AC-97 amended by AC-146: the colour read-back runs after the committed write, so its cancellation (immediate or
-    /// delayed) is reported as WRITE_NOT_CONFIRMED carrying the exact cancellation exception and token as the cause,
+    /// delayed) is reported as MetadataAuthoring.WriteNotConfirmed carrying the exact cancellation exception and token as the cause,
     /// stops later work and returns every lease.
     /// </summary>
-    [Theory, MemberData(nameof(ColorCancellationCases)), Trait("AC", "AC-97")]
+    [Theory, MemberData(nameof(ColorCancellationCases))]
     public async Task ErrorContract_ColorCancellation_IsWriteNotConfirmedCarryingTheCancellation(string route, string stage, bool delayed)
     {
         using var h = new Harness(route, true, true, stage, "cancel", delayFault: delayed);
@@ -44,7 +44,7 @@ public sealed partial class MetadataLeaseLifetimeTests
             Assert.Equal(h.Token, cause.CancellationToken);
             Assert.Contains("the read was cancelled", error.Message);
             Assert.True(operation.IsFaulted);
-            AssertCliEnvelope(error, MetadataErrorCodes.WriteNotConfirmed, 2);
+            AssertCliEnvelope(error, MetadataErrorCodes.WriteNotConfirmed, 12);
             var failedIndex = Array.IndexOf(h.ExpectedStages, stage);
             h.AssertFinished(h.ExpectedStages.Take(failedIndex + 1));
             Assert.Equal(h.ExpectedStages.Take(failedIndex), h.SuccessfulStages);
@@ -52,7 +52,7 @@ public sealed partial class MetadataLeaseLifetimeTests
         finally { h.ReleaseFault(); }
     }
 
-    [Fact, Trait("AC", "AC-97")]
+    [Fact]
     public async Task ErrorContract_ColorCancellation_DoesNotRequireCallerTokenCancellation()
     {
         using var sdkCancellation = new CancellationTokenSource();
@@ -84,7 +84,7 @@ public sealed partial class MetadataLeaseLifetimeTests
             yield return [route, stage];
     }
 
-    [Theory, MemberData(nameof(CodedAcquisitionBoundaries)), Trait("AC", "AC-98"), Trait("AC", "AC-101")]
+    [Theory, MemberData(nameof(CodedAcquisitionBoundaries))]
     public async Task ErrorContract_PoolBoundary_IsCodedAndStopsLaterWork(string route, string stage)
     {
         using var h = new Harness(route, route is not ("table-create" or "status-remove"), true,
@@ -109,7 +109,7 @@ public sealed partial class MetadataLeaseLifetimeTests
             yield return [boundary[0], boundary[1], kind];
     }
 
-    [Theory, MemberData(nameof(AcquisitionIdentityCases)), Trait("AC", "AC-98")]
+    [Theory, MemberData(nameof(AcquisitionIdentityCases))]
     public async Task ErrorContract_AcquisitionIdentity_PropagatesWithoutWrapping(string route, string stage, string kind)
     {
         Exception original = kind switch
@@ -123,20 +123,20 @@ public sealed partial class MetadataLeaseLifetimeTests
             stage, "checkout", faultFactory: () => original);
         var operation = h.Run();
         var actual = await Record.ExceptionAsync(() => operation);
-        if (stage == "publish" && kind == "cancel" && route != "status-remove") // a remove writes no label (outside #1761)
+        if (stage == "publish" && kind == "cancel")
         {
-            // #1761: the write is committed, so a cancelled publish is PUBLISH_NOT_COMPLETED, not a plain cancellation.
+            // #1761: the write is committed, so a cancelled publish is MetadataAuthoring.PublishNotCompleted, not a plain cancellation.
             // The cancellation came while acquiring the connection, before the publish request was sent: not published.
             Assert.Same(original, actual!.InnerException);
             Assert.Contains("publication (--publish) was cancelled before the publish request was sent, so it is not published.", actual.Message);
             Assert.DoesNotContain("unknown", actual.Message);
             Assert.True(operation.IsFaulted);
-            AssertCliEnvelope(actual, MetadataErrorCodes.PublishNotCompleted, 2);
+            AssertCliEnvelope(actual, MetadataErrorCodes.PublishNotCompleted, 12);
             return;
         }
-        if (stage == "publish" && Harness.IsOptionWriteRoute(route))
+        if (stage == "publish")
         {
-            // After a committed option write the publish failure is re-raised with what was written, same code/exit.
+            // After a committed write the publish failure is re-raised with what was written, same code/exit.
             Assert.Same(original, actual!.InnerException);
             Assert.Contains("is saved but not published", actual.Message);
             AssertCliEnvelope(actual, ExceptionMapper.Map(original).Code, ExceptionMapper.ToExitCode(original));
@@ -150,7 +150,7 @@ public sealed partial class MetadataLeaseLifetimeTests
         h.AssertFinished(h.ExpectedStages.Take(Array.IndexOf(h.ExpectedStages, stage)));
     }
 
-    [Theory, Trait("AC", "AC-99")]
+    [Theory]
     [InlineData("pool")]
     [InlineData("timeout")]
     [InlineData("configuration")]
@@ -204,7 +204,7 @@ public sealed partial class MetadataLeaseLifetimeTests
 
 public sealed partial class TableUpdateLeaseTests
 {
-    [Theory, Trait("AC", "AC-101")]
+    [Theory]
     [InlineData("update-checkout", "pool")]
     [InlineData("publish-checkout", "pool")]
     [InlineData("update-checkout", "timeout")]
@@ -216,7 +216,9 @@ public sealed partial class TableUpdateLeaseTests
         using var h = new Harness(true, failureBoundary: boundary, failureKind: kind);
         var actual = await Record.ExceptionAsync(h.Invoke);
         var coded = Assert.IsAssignableFrom<PpdsException>(actual);
-        Assert.Same(h.Injected, coded.InnerException);
+        Assert.True(ReferenceEquals(h.Injected, coded.InnerException) || ReferenceEquals(h.Injected, coded.InnerException?.InnerException));
+        if (boundary == "publish-checkout")
+            Assert.Contains("was updated. Its labels were confirmed. The change is saved but not published: publishing failed: Could not acquire a Dataverse connection.", coded.Message);
         AssertCli(coded, ExceptionMapper.Map(h.Injected!).Code, ExceptionMapper.ToExitCode(h.Injected!));
         // AC-147: the table's labels are read before the update.
         Assert.Equal(boundary == "publish-checkout" ? new[] { "read", "update", "confirm" } : ["read"], h.SuccessfulSdk);

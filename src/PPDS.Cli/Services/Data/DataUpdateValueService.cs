@@ -1,3 +1,4 @@
+using PPDS.Cli.Infrastructure;
 using System;
 using System.Collections.Generic;
 using System.IO;
@@ -39,10 +40,24 @@ public sealed class DataUpdateValueService : IDataUpdateValueService
     }
 
     /// <inheritdoc />
-    public async Task<IReadOnlyDictionary<string, object?>> ConvertSetValuesAsync(
+    public Task<IReadOnlyDictionary<string, object?>> ConvertSetValuesAsync(
         string entity,
         string setText,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default) =>
+        ConvertAsync(entity, setText, forCreate: false, cancellationToken);
+
+    /// <inheritdoc />
+    public Task<IReadOnlyDictionary<string, object?>> ConvertNewRecordValuesAsync(
+        string entity,
+        string setText,
+        CancellationToken cancellationToken = default) =>
+        ConvertAsync(entity, setText, forCreate: true, cancellationToken);
+
+    private async Task<IReadOnlyDictionary<string, object?>> ConvertAsync(
+        string entity,
+        string setText,
+        bool forCreate,
+        CancellationToken cancellationToken)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(entity);
         ArgumentNullException.ThrowIfNull(setText);
@@ -56,16 +71,17 @@ public sealed class DataUpdateValueService : IDataUpdateValueService
         var values = new Dictionary<string, object?>(StringComparer.Ordinal);
         var options = new ColumnValueOptions
         {
+            TableInLookupText = true,
             CurrencyPlaces = await CurrencyPlacesReader.ReadIfNeededAsync(
                 _pool, pairs.Select(p => (columns.GetValueOrDefault(p.Field), Enumerable.Repeat(p.Value, 1))), cancellationToken).ConfigureAwait(false),
             RecordCurrency = pairs
                 .Where(p => string.Equals(p.Field, CurrencyPlaces.RecordCurrencyColumn, StringComparison.OrdinalIgnoreCase))
-                .Select(p => GivenCurrency(p.Value))
+                .Select(p => GivenCurrency(p.Value[(p.Value.IndexOf(':') + 1)..])) // the table may stand before the GUID
                 .FirstOrDefault()
         };
         foreach (var pair in pairs)
         {
-            var column = FindColumn(columns, pair.Field, pair.Field, problems);
+            var column = FindColumn(columns, pair.Field, pair.Field, problems, forCreate);
             if (column == null)
             {
                 continue;
@@ -113,7 +129,7 @@ public sealed class DataUpdateValueService : IDataUpdateValueService
         Dictionary<string, ColumnMappingEntry>? columnMappings = null;
         if (mappingPath != null)
         {
-            var mappingContent = await File.ReadAllTextAsync(mappingPath, cancellationToken).ConfigureAwait(false);
+            var mappingContent = await TextFile.ReadAsync(mappingPath, cancellationToken).ConfigureAwait(false);
             try
             {
                 columnMappings = new Dictionary<string, ColumnMappingEntry>(
@@ -210,7 +226,10 @@ public sealed class DataUpdateValueService : IDataUpdateValueService
             }
 
             targets[j] = column;
-            valueOptions[j] = CsvRecordParser.ValueOptions(mapping);
+            valueOptions[j] = CsvRecordParser.ValueOptions(mapping) with
+            {
+                LookupTable = string.IsNullOrEmpty(mapping?.Lookup?.Entity) ? null : mapping.Lookup.Entity
+            };
         }
 
         ThrowIfAny(problems);
@@ -305,12 +324,11 @@ public sealed class DataUpdateValueService : IDataUpdateValueService
             return "The mapping's lookup.matchBy is not 'guid'. An update takes the record's GUID in a lookup column and does not look it up by a key field.";
         }
 
-        // A generated mapping names the only table of a lookup, or none.
-        return string.IsNullOrEmpty(lookup.Entity)
-            || (targets is [var only] && string.Equals(only, lookup.Entity, StringComparison.OrdinalIgnoreCase))
+        // A generated mapping can name no table. That is enough for a lookup to one table; for any other, each GUID is refused.
+        return string.IsNullOrEmpty(lookup.Entity) || (targets ?? []).Contains(lookup.Entity, StringComparer.OrdinalIgnoreCase)
             ? null
-            : $"The mapping's lookup table is not the only table '{column.LogicalName}' points to ({string.Join(", ", targets ?? [])}). " +
-              "An update writes only lookups to one table.";
+            : $"The mapping's lookup table is not one '{column.LogicalName}' points to ({string.Join(", ", targets ?? [])}); " +
+              "set lookup.entity to one of them.";
     }
 
     private sealed record SetPair(int Number, string Field, string Value, bool Quoted);
@@ -455,8 +473,11 @@ public sealed class DataUpdateValueService : IDataUpdateValueService
         }
         catch (Exception ex) when (ex is not OperationCanceledException and not PpdsException)
         {
-            throw new PpdsException(ErrorCodes.Query.ExecutionFailed,
-                $"The columns of table '{entity}' could not be read, so the values cannot be checked against their types. Nothing was updated.",
+            var code = ExceptionMapper.CodeOfFailedRead(ex);
+            throw new PpdsException(code,
+                code == ErrorCodes.Query.ExecutionFailed
+                    ? $"The columns of table '{entity}' could not be read, so the values cannot be checked against their types. Nothing was written."
+                    : $"The columns of table '{entity}' could not be read: {ex.Message.TrimEnd('.')}. Nothing was written.",
                 ex);
         }
     }
@@ -480,7 +501,7 @@ public sealed class DataUpdateValueService : IDataUpdateValueService
     }
 
     private static AttributeMetadata? FindColumn(
-        Dictionary<string, AttributeMetadata> columns, string field, string where, List<DataValueProblem> problems)
+        Dictionary<string, AttributeMetadata> columns, string field, string where, List<DataValueProblem> problems, bool forCreate = false)
     {
         if (!columns.TryGetValue(field, out var column))
         {
@@ -488,9 +509,11 @@ public sealed class DataUpdateValueService : IDataUpdateValueService
             return null;
         }
 
-        if (column.IsValidForUpdate == false)
+        if ((forCreate ? column.IsValidForCreate : column.IsValidForUpdate) == false)
         {
-            problems.Add(new DataValueProblem(null, where, $"'{column.LogicalName}' cannot be updated."));
+            problems.Add(new DataValueProblem(null, where, forCreate
+                ? $"'{column.LogicalName}' cannot be set when a record is created."
+                : $"'{column.LogicalName}' cannot be updated."));
             return null;
         }
 

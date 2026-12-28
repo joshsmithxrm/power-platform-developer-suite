@@ -7,7 +7,7 @@ namespace PPDS.Dataverse.Configuration
     /// <summary>
     /// Resolves named environments from DataverseOptions.
     /// </summary>
-    public static class EnvironmentResolver
+    internal static class EnvironmentResolver
     {
         /// <summary>
         /// Gets a named environment from the configuration.

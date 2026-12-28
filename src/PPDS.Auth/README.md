@@ -2,11 +2,9 @@
 
 Authentication profile management for Power Platform with encrypted credential storage and multi-cloud support.
 
-## Installation
-
-```bash
-dotnet add package PPDS.Auth
-```
+PPDS.Auth is a part of the PPDS CLI and the MCP server. Since PPDS 2.0 it is not published as a package of its own; 1.1.2 is
+the last version on NuGet. A program that connects to Dataverse uses [PPDS.Dataverse](../PPDS.Dataverse/README.md), which
+signs in by itself. This page is for people who work on PPDS.
 
 ## Quick Start
 
@@ -224,11 +222,21 @@ public class CustomCredentialProvider : ICredentialProvider
 
 ## Security
 
-### Credential Encryption
+### Credential storage
 
-Secrets (client secrets, passwords, etc.) are encrypted at rest:
-- **Windows**: DPAPI (user-scoped encryption)
-- **Linux/macOS**: Base64 encoding (use OS-level file permissions)
+Secrets (client secrets, certificate passwords and user passwords) are not kept in
+`profiles.json`. `NativeCredentialStore` puts them in the credential store of the
+operating system:
+- **Windows**: Windows Credential Manager
+- **macOS**: Keychain
+- **Linux**: libsecret (GNOME Keyring or KWallet)
+
+On Linux, a caller can pass `allowCleartextFallback: true` to store secrets in a
+plain-text file instead, for build servers without a keyring. Plain text is never
+chosen automatically because libsecret is missing. A secret in that file is read and
+removed by every store, so only the caller that stores it passes the option. A store
+opened with the option removes only the plain-text copy when there is one. Open it
+without the option to remove a copy in the keyring too.
 
 ### Token Caching
 

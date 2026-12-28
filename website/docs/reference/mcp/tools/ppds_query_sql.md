@@ -2,7 +2,7 @@
 
 # ppds_query_sql
 
-Execute a SQL SELECT query against Dataverse. The SQL is transpiled to FetchXML internally. Supports JOINs, WHERE, ORDER BY, TOP, and aggregate functions. Example: SELECT name, revenue FROM account WHERE statecode = 0 ORDER BY revenue DESC
+Run one read-only SQL SELECT against Dataverse, which executes it itself (T-SQL through the TDS endpoint). Supports JOINs, subqueries, UNION, GROUP BY, window functions, TOP and OFFSET/FETCH. Not supported: statements that write, WITH, and more than one statement. Choice and lookup labels are separate columns with 'name' added, such as statecodename. Example: SELECT name, statecodename, revenue FROM account WHERE statecode = 0 ORDER BY revenue DESC
 
 ## Input schema
 

@@ -15,6 +15,15 @@ server-side behavior (e.g., bypassing plugins or flows).
 
 ## Members
 
+### Constructors
+
+#### QueryExecutionOptions()
+
+`QueryExecutionOptions()`
+
+Documentation summary unavailable. This public member is included from assembly metadata.
+
+
 ### Properties
 
 #### BypassFlows
@@ -23,7 +32,6 @@ server-side behavior (e.g., bypassing plugins or flows).
 
 When true, adds `SuppressCallbackRegistrationExpanderJob = true` to the request,
 preventing Power Automate flows from triggering for the query.
-Set by the `-- ppds:BYPASS_FLOWS` query hint.
 
 #### BypassPlugins
 
@@ -31,5 +39,3 @@ Set by the `-- ppds:BYPASS_FLOWS` query hint.
 
 When true, adds `BypassCustomPluginExecution = true` to the request,
 skipping synchronous plugin execution for the query.
-Set by the `-- ppds:BYPASS_PLUGINS` query hint.
-

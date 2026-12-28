@@ -89,7 +89,7 @@ public sealed class ManagedIdentityCredentialProvider : ICredentialProvider
             throw new ArgumentNullException(nameof(environmentUrl));
 
         // Normalize URL
-        environmentUrl = environmentUrl.TrimEnd('/');
+        environmentUrl = EnvironmentAddress.Secure(environmentUrl).TrimEnd('/');
 
         // Get token and prime the cache (uses cancellationToken for cancellable first request)
         await GetTokenAsync(environmentUrl, cancellationToken).ConfigureAwait(false);

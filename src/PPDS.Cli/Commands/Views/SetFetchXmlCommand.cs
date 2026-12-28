@@ -33,7 +33,7 @@ public static class SetFetchXmlCommand
     internal static Command Create(
         Func<string?, string?, GlobalOptionValues, CancellationToken, Task<ServiceProvider>>? providerFactory)
     {
-        var viewOption = RecordIdValues.IdOrName(new Option<string>("--view", "-v")
+        var viewOption = RecordIdValues.IdOrName(new Option<string>("--view")
         {
             Description = "[Required] View name or ID",
             Required = true
@@ -96,7 +96,12 @@ public static class SetFetchXmlCommand
             string fetchXmlContent;
             try
             {
-                fetchXmlContent = await File.ReadAllTextAsync(fetchXmlPath, cancellationToken);
+                fetchXmlContent = await TextFile.ReadAsync(fetchXmlPath, cancellationToken);
+            }
+            catch (PpdsException ex)
+            {
+                writer.WriteError(ExceptionMapper.Map(ex));
+                return ExceptionMapper.ToExitCode(ex);
             }
             catch (Exception ex)
             {

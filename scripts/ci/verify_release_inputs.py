@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+from dataclasses import dataclass
 import hashlib
 import json
 from pathlib import Path
@@ -16,7 +17,6 @@ import zipfile
 
 if __package__ in {None, ""}:
     sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
-from scripts.ci.release_model import ReleaseGraph
 from scripts.ci import verify_public_release as public
 from scripts.ci.verify_nuget_handoff import nuget_inventory_key, Error as HandoffError
 
@@ -45,48 +45,55 @@ def strict_version(value: str) -> str:
     return version
 
 
-def resolve_cli_version(tags: list[str], extension_tag: str) -> str:
-    _, extension_version = public.parse_release_tag(extension_tag, "Extension")
-    strict_version(extension_version)
-    matches = [tag for tag in tags if tag.startswith("Cli-v")]
-    if extension_tag not in tags or len(matches) != 1:
-        raise Error("Extension requires one unambiguous same-commit CLI tag")
-    _, version = public.parse_release_tag(matches[0], "Cli")
+def extension_version(tag: str) -> str:
+    """Return the version that a tag gives the extension, which is the one of the whole release."""
+    _, version = public.parse_release_tag(tag, public.SHARED)
     strict_version(version)
-    if int(extension_version.split(".")[1]) % 2 == 0 and "-" in version:
-        raise Error("Stable Extension cannot bundle a prerelease CLI")
+    if "-" in version:
+        raise Error("The Marketplace takes only major.minor.patch, so a release candidate does not publish the extension")
     return version
 
 
-def tagged_graph(root: Path, tag: str, *, runner=run) -> tuple[str, dict[str, str], ReleaseGraph]:
-    package, version = public.package_from_tag(tag)
-    strict_version(version)
-    graph = ReleaseGraph.discover(root)
+@dataclass(frozen=True)
+class Project:
+    assembly: str
+    frameworks: tuple[str, ...]
+    is_tool: bool
+    references: frozenset[str]
+
+
+def read_project(root: Path, name: str) -> Project:
+    nodes = list(ET.parse(root / "src" / name / f"{name}.csproj").getroot().iter())
+
+    def value(*tags: str) -> str:
+        return next((node.text.strip() for node in nodes if node.tag in tags and node.text), "")
+
+    references = frozenset(
+        Path(node.get("Include", "").replace("\\", "/")).stem for node in nodes
+        if node.tag == "ProjectReference" and node.get("ReferenceOutputAssembly", "true").casefold() != "false")
+    return Project(value("AssemblyName") or name, tuple(value("TargetFramework", "TargetFrameworks").split(";")),
+                   value("PackAsTool").casefold() == "true", references)
+
+
+def shipped_projects(root: Path, package: str) -> dict[str, Project]:
+    """A tool carries every project it uses. A library carries only itself."""
+    projects = {package: read_project(root, package)}
+    frontier = list(projects[package].references) if projects[package].is_tool else []
+    while frontier:
+        name = frontier.pop()
+        if name not in projects:
+            projects[name] = read_project(root, name)
+            frontier.extend(projects[name].references)
+    return projects
+
+
+def tagged_source(root: Path, tag: str, *, runner=run) -> str:
     sha = runner(["git", "rev-parse", "HEAD"], root).strip()
     if not re.fullmatch(r"[0-9a-f]{40}", sha):
         raise Error("Invalid source commit")
-    tags = runner(["git", "tag", "--points-at", sha], root).splitlines()
-    if tag not in tags:
+    if tag not in runner(["git", "tag", "--points-at", sha], root).splitlines():
         raise Error("Requested release tag does not point at the checkout")
-    needed: set[str] = set()
-    frontier = [package]
-    while frontier:
-        name = frontier.pop()
-        if name in needed:
-            continue
-        needed.add(name)
-        frontier.extend(graph.nodes[name].project_dependencies)
-    versions = {}
-    for name in sorted(needed & graph.surfaces.keys()):
-        prefix = graph.surfaces[name].tag_prefix
-        matches = [candidate for candidate in tags if candidate.startswith(prefix)]
-        if len(matches) != 1:
-            raise Error(f"Expected one same-commit tag for {name}; found {matches}")
-        dep_version = strict_version(matches[0][len(prefix):])
-        if "-" not in version and "-" in dep_version:
-            raise Error(f"Stable release has a prerelease internal dependency: {name}")
-        versions[name] = dep_version
-    return sha, versions, graph
+    return sha
 
 
 def checked_zip(path: Path) -> zipfile.ZipFile:
@@ -119,12 +126,13 @@ def inspect_assemblies(directory: Path, public_key: Path | None, *, runner=run) 
     return result
 
 
-def verify_nuget(path: Path, tag: str, root: Path, sha: str, versions: dict[str, str], graph: ReleaseGraph, *, inspect=inspect_assemblies) -> None:
-    package, version = public.package_from_tag(tag)
-    surface = graph.surfaces[package]
-    project = ET.parse(root / surface.project_path).getroot()
-    frameworks = next((node.text for node in project.iter() if node.tag in {"TargetFramework", "TargetFrameworks"}), "").split(";")
-    dependencies = surface.project_dependencies & graph.surfaces.keys()
+def verify_nuget(path: Path, package: str, version: str, root: Path, sha: str, *, inspect=inspect_assemblies) -> None:
+    shipped = shipped_projects(root, package)
+    project = shipped[package]
+    dependencies = frozenset() if project.is_tool else project.references
+    published = {name for packages in public.RELEASES.values() for name in packages}
+    if dependencies - published:
+        raise Error(f"{package} depends on a project that is not published: {sorted(dependencies - published)}")
     with checked_zip(path) as archive:
         specs = [name for name in archive.namelist() if name.endswith(".nuspec")]
         if len(specs) != 1:
@@ -135,13 +143,11 @@ def verify_nuget(path: Path, tag: str, root: Path, sha: str, versions: dict[str,
         if one_xml(metadata, "repository").get("commit") != sha:
             raise Error("Package repository commit differs from release source")
         groups = [node for node in metadata.iter() if node.tag.rsplit("}", 1)[-1] == "group"]
-        if dependencies and not surface.is_tool:
+        if dependencies:
             target_frameworks = [group.get("targetFramework") for group in groups]
-            if len(target_frameworks) != len(frameworks) or set(target_frameworks) != set(frameworks):
+            if sorted(target_frameworks, key=str) != sorted(project.frameworks):
                 raise Error("Internal dependency groups do not cover the expected frameworks")
         for group in groups:
-            if group.tag.rsplit("}", 1)[-1] != "group":
-                continue
             internal = {}
             for dep in xml_children(group, "dependency"):
                 name = dep.get("id", "")
@@ -149,39 +155,40 @@ def verify_nuget(path: Path, tag: str, root: Path, sha: str, versions: dict[str,
                     if name in internal:
                         raise Error("Duplicate internal package dependency")
                     internal[name] = dep.get("version")
-            if set(internal) != (set() if surface.is_tool else dependencies):
+            if set(internal) != dependencies:
                 raise Error("Package internal dependency graph differs from project graph")
             for name, actual in internal.items():
-                if actual not in {versions[name], f"[{versions[name]}]"}:
-                    raise Error(f"Internal dependency {name} does not match its same-commit tag")
+                # Exact, because one library uses internals of the other. "2.0.0" without brackets also accepts later versions.
+                if actual != f"[{version}]":
+                    raise Error(f"Internal dependency {name} is not exactly the version of this release")
         if path.suffix == ".snupkg":
             return
-        assembly_map = {}
-        for name in versions if surface.is_tool else [package]:
-            dep_project = ET.parse(root / graph.surfaces[name].project_path).getroot()
-            assembly = next((node.text for node in dep_project.iter() if node.tag == "AssemblyName"), name)
-            assembly_map[assembly] = name
-        prefix = "tools" if surface.is_tool else "lib"
-        expected_paths = {f"{prefix}/{tfm}/" + ("any/" if surface.is_tool else "") + f"{assembly}.dll" for tfm in frameworks for assembly in assembly_map}
+        assembly_map = {item.assembly: name for name, item in shipped.items()}
+        prefix, folder = ("tools", "any/") if project.is_tool else ("lib", "")
+        expected_paths = {f"{prefix}/{tfm}/{folder}{assembly}.dll" for tfm in project.frameworks for assembly in assembly_map}
         actual_paths = {name for name in archive.namelist() if name.endswith(".dll") and (Path(name).stem in assembly_map or Path(name).stem.startswith("PPDS."))}
         if actual_paths != expected_paths:
             raise Error("Package framework/assembly inventory differs from expected graph")
         with tempfile.TemporaryDirectory(prefix="ppds-release-inspect-") as temporary:
-            for tfm in frameworks:
+            for tfm in project.frameworks:
                 directory = Path(temporary) / tfm
                 directory.mkdir()
                 for assembly in assembly_map:
-                    entry = f"{prefix}/{tfm}/" + ("any/" if surface.is_tool else "") + f"{assembly}.dll"
-                    (directory / f"{assembly}.dll").write_bytes(archive.read(entry))
+                    (directory / f"{assembly}.dll").write_bytes(archive.read(f"{prefix}/{tfm}/{folder}{assembly}.dll"))
                 key = root / "src/PPDS.Plugins/PPDS.Plugins.PublicKey" if package == "PPDS.Plugins" else None
                 rows = inspect(directory, key)
                 names = [row.get("name") for row in rows]
                 if len(names) != len(set(names)) or set(names) != set(assembly_map):
                     raise Error("Assembly metadata inventory differs from package graph")
                 for row in rows:
-                    expected = f"{versions[assembly_map[row['name']]]}+{sha}"
-                    if row.get("version") != expected:
-                        raise Error(f"Assembly {row['name']} informational version differs from tag/source: expected {expected}")
+                    actual = str(row.get("version"))
+                    # PPDS.Plugins has its own version line. Inside a tool only its source commit is checked.
+                    if assembly_map[row["name"]] == "PPDS.Plugins" and package != "PPDS.Plugins":
+                        matches = actual.endswith(f"+{sha}")
+                    else:
+                        matches = actual == f"{version}+{sha}"
+                    if not matches:
+                        raise Error(f"Assembly {row['name']} informational version {actual} differs from tag/source")
 
 
 def nuget_vacant(package: str, version: str, *, fetch=public.default_http_fetch) -> None:
@@ -220,42 +227,44 @@ def marketplace_vacant(version: str, target: str | None = None, *, fetch=public.
             raise Error(f"Marketplace version/target is already occupied: {version} {target or 'any'}")
 
 
-def verify_vsix(path: Path, tag: str, cli_version: str, target: str, source: str, extension_root: Path, *, prerelease: bool) -> None:
-    _, version = public.parse_release_tag(tag, "Extension")
-    strict_version(version)
-    if prerelease != (int(version.split(".")[1]) % 2 == 1):
-        raise Error("Extension tag/channel parity mismatch")
-    strict_version(cli_version)
-    if not prerelease and "-" in cli_version:
-        raise Error("Stable Extension cannot bundle a prerelease CLI")
+def verify_vsix(path: Path, tag: str, target: str, source: str, extension_root: Path) -> None:
+    version = extension_version(tag)
     if not re.fullmatch(r"[0-9a-f]{40}", source):
         raise Error("Invalid bundled CLI source commit")
     package = object_json((extension_root / "package.json").read_text(encoding="utf-8"))
-    lock = object_json((extension_root / "package-lock.json").read_text(encoding="utf-8"))
-    if package.get("publisher") != public.MARKETPLACE_PUBLISHER or package.get("name") != public.MARKETPLACE_EXTENSION or lock.get("name") != public.MARKETPLACE_EXTENSION:
+    if package.get("publisher") != public.MARKETPLACE_PUBLISHER or package.get("name") != public.MARKETPLACE_EXTENSION:
         raise Error("Extension source identity mismatch")
-    if package.get("version") != version or lock.get("version") != version or lock.get("packages", {}).get("", {}).get("version") != version:
-        raise Error("Extension source manifest/lock/tag mismatch")
-    public.verify_vsix(path.read_bytes(), target=target, extension_version=version, cli_version=cli_version)
+    public.verify_vsix(path.read_bytes(), target=target, version=version)
     with checked_zip(path) as archive:
         manifest = ET.fromstring(archive.read("extension.vsixmanifest"))
         identity = next((node for node in manifest.iter() if node.tag.rsplit("}", 1)[-1] == "Identity"), None)
         if identity is None or identity.get("Id") != public.MARKETPLACE_EXTENSION or identity.get("Publisher") != public.MARKETPLACE_PUBLISHER or identity.get("Version") != version or identity.get("TargetPlatform") != target:
             raise Error("VSIX XML identity/platform differs from tag")
-        pre = [node.get("Value") for node in manifest.iter() if node.get("Id") == "Microsoft.VisualStudio.Code.PreRelease"]
-        if pre != (["true"] if prerelease else []):
-            raise Error("VSIX prerelease channel mismatch")
+        if any(node.get("Id") == "Microsoft.VisualStudio.Code.PreRelease" for node in manifest.iter()):
+            raise Error("VSIX is marked as a pre-release")
         bundled = object_json(archive.read("extension/bin/ppds.version.json"))
-        if bundled.get("informationalVersion") != f"{cli_version}+{source}":
+        if bundled.get("informationalVersion") != f"{version}+{source}":
             raise Error("Bundled CLI source commit differs from release source")
         binary = "ppds.exe" if target.startswith("win32-") else "ppds"
         if archive.read(f"extension/bin/{binary}") != (extension_root / "bin" / binary).read_bytes():
             raise Error("VSIX bundled CLI bytes differ from validated build output")
 
 
+# GitHub refuses a release body of more than 125,000 characters. The rest is for the marker that the body ends with.
+MAX_NOTES = 120_000
+
+
 def changelog_notes(text: str, version: str) -> str:
+    """Return the notes of a version. A release candidate without a section of its own uses the one of its version.
+
+    A section that is too long for a GitHub release gives its introduction, the number of changes of each package and
+    a link to the whole section.
+    """
     headings = list(re.finditer(r"^## \[([^\]\r\n]+)\][^\r\n]*$", text, re.MULTILINE))
     matches = [index for index, heading in enumerate(headings) if heading.group(1) == version]
+    if not matches and "-" in version:
+        version = version.split("-", 1)[0]
+        matches = [index for index, heading in enumerate(headings) if heading.group(1) == version]
     if len(matches) != 1:
         raise Error("Expected one exact-version CHANGELOG section")
     index = matches[0]
@@ -264,11 +273,42 @@ def changelog_notes(text: str, version: str) -> str:
     notes = re.split(r"(?m)^\[[^\]]+\]:", notes)[0].strip()
     if not notes or not re.search(r"(?m)^[-*] \S", notes):
         raise Error("Release CHANGELOG section has no release notes")
+    if len(notes) > MAX_NOTES:
+        notes = short_notes(notes, headings[index].group(0))
     return notes + "\n"
 
 
+def short_notes(notes: str, heading: str) -> str:
+    intro, *parts = re.split(r"(?m)^### ", notes)
+    counts = []
+    for part in parts:
+        entries = re.findall(r"(?m)^[-*] .*$", part)
+        breaking = sum(1 for entry in entries if re.match(r"[-*] \*\*Breaking\b", entry))
+        counts.append(f"- {part.splitlines()[0].strip()}: {len(entries)} changes, {breaking} of them breaking")
+    link = section_link("CHANGELOG.md", heading)
+    short = "\n".join([intro.strip(), "", f"The full list is too long for this page. [Read it in the changelog]({link}):", "", *counts]).strip()
+    if len(short) > MAX_NOTES:
+        raise Error("The introduction of the CHANGELOG section is too long for a GitHub release")
+    return short
+
+
+def section_link(path: str, heading: str) -> str:
+    """Link to a changelog section by the anchor GitHub gives it. cli_release_plan points it at the released commit."""
+    anchor = re.sub(r"[^\w\- ]", "", heading.removeprefix("## ").strip().lower()).replace(" ", "-")
+    return f"https://github.com/{public.REPOSITORY}/blob/main/{path}#{anchor}"
+
+
+def extension_notes(text: str, version: str) -> str:
+    """The extension has a changelog of its own, which the Marketplace shows. The release page links to it."""
+    headings = re.findall(rf"^## \[{re.escape(version)}\][^\r\n]*$", text, re.MULTILINE)
+    if len(headings) != 1:
+        raise Error("Expected one exact-version section in the extension's changelog")
+    link = section_link("src/PPDS.Extension/CHANGELOG.md", headings[0])
+    return f"PPDS for VS Code {version} is part of this release. [Read what changed in it]({link}).\n"
+
+
 def cli_release_plan(pages: Any, tag: str, sha: str, run_id: str, notes: str, directory: Path, *, require_complete: bool = False) -> dict:
-    _, version = public.parse_release_tag(tag, "Cli")
+    _, version = public.parse_release_tag(tag, public.SHARED)
     strict_version(version)
     if not re.fullmatch(r"[0-9a-f]{40}", sha) or not re.fullmatch(r"[0-9]+", run_id):
         raise Error("Invalid release source/workflow identity")
@@ -279,7 +319,8 @@ def cli_release_plan(pages: Any, tag: str, sha: str, run_id: str, notes: str, di
     for name, digest in checksums.items():
         if hashlib.sha256((directory / name).read_bytes()).hexdigest() != digest:
             raise Error("Local CLI asset checksum mismatch")
-    notes = notes.replace(f"https://github.com/{public.REPOSITORY}/blob/main/", f"https://github.com/{public.REPOSITORY}/blob/{sha}/")
+    # Only a changelog is certainly in the released commit. Other files, such as a notice, may be merged after the release.
+    notes = re.sub(rf"(https://github\.com/{re.escape(public.REPOSITORY)}/blob/)main(/(?:src/[^/\s)]+/)?CHANGELOG\.md)", rf"\g<1>{sha}\g<2>", notes)
     body = notes.rstrip() + f"\n\n<!-- ppds-release source={sha} run={run_id} -->\n"
     if not isinstance(pages, list) or not pages or not all(isinstance(page, list) for page in pages):
         raise Error("Incomplete GitHub release inventory")
@@ -320,12 +361,10 @@ def main(argv: list[str] | None = None) -> int:
     vacant = commands.add_parser("marketplace-vacant")
     vacant.add_argument("--tag", required=True)
     vacant.add_argument("--target", choices=list(public.MARKETPLACE_TARGETS))
-    resolve = commands.add_parser("resolve-cli")
-    resolve.add_argument("--tag", required=True)
-    resolve.add_argument("--source", required=True)
-    resolve.add_argument("--output", type=Path, required=True)
+    extension = commands.add_parser("extension-version", help="print the version a tag on this commit gives the extension")
+    extension.add_argument("--tag", required=True)
     vsix = commands.add_parser("vsix")
-    for arg in ("tag", "cli-version", "target", "source", "channel"):
+    for arg in ("tag", "target", "source"):
         vsix.add_argument("--" + arg, required=True)
     vsix.add_argument("--path", type=Path, required=True)
     vsix.add_argument("--extension-root", type=Path, required=True)
@@ -336,41 +375,46 @@ def main(argv: list[str] | None = None) -> int:
     cli = commands.add_parser("cli-plan")
     for arg in ("tag", "source", "run-id"):
         cli.add_argument("--" + arg, required=True)
-    for arg in ("changelog", "directory", "output", "notes"):
+    for arg in ("changelog", "extension-changelog", "directory", "output", "notes"):
         cli.add_argument("--" + arg, type=Path, required=True)
     cli.add_argument("--require-complete", action="store_true")
     args = parser.parse_args(argv)
     try:
         if args.command == "nuget":
-            sha, versions, graph = tagged_graph(args.root, args.tag)
-            package, version = public.package_from_tag(args.tag)
-            files = sorted(args.directory.iterdir())
-            if len([path for path in files if path.suffix == ".nupkg"]) != 1 or len([path for path in files if path.suffix == ".snupkg"]) > 1 or any(path.suffix not in {".nupkg", ".snupkg"} for path in files):
+            packages, version = public.packages_from_tag(args.tag)
+            strict_version(version)
+            sha = tagged_source(args.root, args.tag)
+            files = {path.name: path for path in args.directory.iterdir()}
+            required = {f"{package}.{version}.nupkg" for package in packages}
+            optional = {f"{package}.{version}.snupkg" for package in packages}
+            if not required <= set(files) <= required | optional:
                 raise Error("Unexpected package output inventory")
-            for path in files:
-                verify_nuget(path, args.tag, args.root, sha, versions, graph)
-            nuget_vacant(package, version)
+            for package in packages:
+                for suffix in ("nupkg", "snupkg"):
+                    if path := files.get(f"{package}.{version}.{suffix}"):
+                        verify_nuget(path, package, version, args.root, sha)
+            # Every number must be free before the first upload.
+            for package in packages:
+                nuget_vacant(package, version)
         elif args.command == "marketplace-vacant":
-            _, version = public.parse_release_tag(args.tag, "Extension")
-            marketplace_vacant(strict_version(version), args.target)
-        elif args.command == "resolve-cli":
-            if not re.fullmatch(r"[0-9a-f]{40}", args.source) or run(["git", "rev-parse", "HEAD"]).strip() != args.source:
-                raise Error("CLI resolution source does not match checkout")
-            tags = run(["git", "tag", "--points-at", args.source]).splitlines()
-            version = resolve_cli_version(tags, args.tag)
-            args.output.write_text(json.dumps({"version": version}) + "\n", encoding="utf-8")
+            marketplace_vacant(extension_version(args.tag), args.target)
+        elif args.command == "extension-version":
+            version = extension_version(args.tag)
+            tagged_source(Path.cwd(), args.tag)
+            print(version)
+            return 0
         elif args.command == "vsix":
-            if args.channel not in {"true", "false"}:
-                raise Error("Invalid channel value")
-            verify_vsix(args.path, args.tag, args.cli_version, args.target, args.source, args.extension_root, prerelease=args.channel == "true")
+            verify_vsix(args.path, args.tag, args.target, args.source, args.extension_root)
         elif args.command == "binary":
-            _, version = public.parse_release_tag(args.tag, "Cli")
+            _, version = public.parse_release_tag(args.tag, public.SHARED)
             actual = public.extract_cli_version(run([str(args.path.resolve()), "--version"]))
             if actual != f"{strict_version(version)}+{args.source}" or not re.fullmatch(r"[0-9a-f]{40}", args.source):
                 raise Error("Native CLI binary version differs from release tag")
         elif args.command == "cli-plan":
-            _, version = public.parse_release_tag(args.tag, "Cli")
+            _, version = public.parse_release_tag(args.tag, public.SHARED)
             notes = changelog_notes(args.changelog.read_text(encoding="utf-8"), strict_version(version))
+            if "-" not in version:
+                notes += "\n" + extension_notes(args.extension_changelog.read_text(encoding="utf-8"), version)
             pages = json.loads(run(["gh", "api", f"repos/{public.REPOSITORY}/releases?per_page=100", "--paginate", "--slurp"]))
             plan = cli_release_plan(pages, args.tag, args.source, args.run_id, notes, args.directory, require_complete=args.require_complete)
             args.notes.write_text(plan["body"], encoding="utf-8")

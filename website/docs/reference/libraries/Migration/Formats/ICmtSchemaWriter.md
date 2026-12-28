@@ -37,4 +37,3 @@ Writes a migration schema to a file.
 - Param `path`: The output file path.
 
 - Param `cancellationToken`: Cancellation token.
-

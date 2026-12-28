@@ -53,8 +53,8 @@ namespace PPDS.Plugins
         public ApiParameterType Type { get; set; }
 
         /// <summary>
-        /// Gets or sets the logical name of the entity for EntityReference parameters.
-        /// Required when Type is EntityReference, Entity, or EntityCollection.
+        /// Gets or sets the logical name of the entity for EntityReference, Entity and EntityCollection parameters.
+        /// Required when Type is EntityReference. Leave it out for Entity or EntityCollection to accept any table (an open type).
         /// </summary>
         public string? LogicalEntityName { get; set; }
 

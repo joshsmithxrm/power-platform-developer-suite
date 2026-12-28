@@ -200,6 +200,13 @@ public sealed class CustomApiService : ICustomApiService
                 $"Custom API with ID '{id}' was not found.");
         }
 
+        // Dataverse sets these two only when the row is created. It accepts an update of isFunction and changes nothing.
+        if (request.IsFunction.HasValue)
+            EnsureUnchanged(existing, "isFunction", existing.IsFunction.ToString(), request.IsFunction.Value.ToString());
+        if (request.AllowedProcessingStepType is not null)
+            EnsureUnchanged(existing, "allowedProcessingStepType", existing.AllowedProcessingStepType,
+                MapProcessingStepTypeFromValue(MapProcessingStepTypeToValue(request.AllowedProcessingStepType)));
+
         var update = new Entity(CustomAPI.EntityLogicalName) { Id = id };
         var hasChanges = false;
 
@@ -258,6 +265,16 @@ public sealed class CustomApiService : ICustomApiService
         await UpdateEntityAsync(update, client, cancellationToken);
     }
 
+    private static void EnsureUnchanged(CustomApiInfo existing, string field, string stored, string requested)
+    {
+        if (stored == requested)
+            return;
+        throw new PpdsException(
+            ErrorCodes.CustomApi.ValidationFailed,
+            $"Custom API '{existing.UniqueName}' was not updated: {field} is {stored} and cannot be changed to {requested}. " +
+            "Dataverse sets it only when the Custom API is created. To change it, unregister the Custom API and register it again.");
+    }
+
     #endregion
 
     #region Unregister Operations
@@ -292,7 +309,7 @@ public sealed class CustomApiService : ICustomApiService
             throw new PpdsException(
                 ErrorCodes.CustomApi.HasDependents,
                 $"Custom API '{existing.UniqueName}' has {allDependents.Count} parameter(s)/property(ies). " +
-                "Use --force to cascade delete.");
+                "Use --cascade to delete them as well.");
         }
 
         if (allDependents.Count > 0)
@@ -615,12 +632,8 @@ public sealed class CustomApiService : ICustomApiService
                 $"Direction '{parameter.Direction}' is invalid. Must be 'Request' or 'Response'.");
         }
 
-        // Types requiring logical entity name
-        var entityTypes = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
-        {
-            "Entity", "EntityCollection", "EntityReference"
-        };
-        if (entityTypes.Contains(parameter.Type) && string.IsNullOrWhiteSpace(parameter.LogicalEntityName))
+        // Entity and EntityCollection without a logical entity name are open types, which Dataverse supports.
+        if (string.Equals(parameter.Type, "EntityReference", StringComparison.OrdinalIgnoreCase) && string.IsNullOrWhiteSpace(parameter.LogicalEntityName))
         {
             throw new PpdsException(
                 ErrorCodes.CustomApi.ValidationFailed,

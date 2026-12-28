@@ -87,7 +87,7 @@ public class PushCommandTests
     /// pointed `push` at a folder that hasn't been pulled.
     /// </summary>
     [Fact]
-    public void PushErrorsOnMissingTrackingFile_MapsToInvalidArgumentsExitCode()
+    public void PushErrorsOnMissingTrackingFile_MapsToNotFoundExitCode()
     {
         var ex = new PpdsException(
             ErrorCodes.Validation.FileNotFound,
@@ -95,14 +95,14 @@ public class PushCommandTests
 
         var exitCode = ExceptionMapper.ToExitCode(ex);
 
-        exitCode.Should().Be(ExitCodes.InvalidArguments);
+        exitCode.Should().Be(ExitCodes.NotFoundError);
     }
 
     /// <summary>
     /// AC-WR-52: environment-mismatch PpdsException maps to ConnectionError (4) exit code.
     /// </summary>
     [Fact]
-    public void PushErrorsOnEnvironmentMismatch_MapsToConnectionExitCode()
+    public void PushErrorsOnEnvironmentMismatch_MapsToInvalidArgumentsExitCode()
     {
         var ex = new PpdsException(
             ErrorCodes.Connection.InvalidEnvironmentUrl,
@@ -110,7 +110,7 @@ public class PushCommandTests
 
         var exitCode = ExceptionMapper.ToExitCode(ex);
 
-        exitCode.Should().Be(ExitCodes.ConnectionError);
+        exitCode.Should().Be(ExitCodes.InvalidArguments);
     }
 
     // SUGGESTION: A true handler-level test would arrange a conflict via a mocked

@@ -1,0 +1,25 @@
+Description:
+  Enable solution cloud flows with preflight and verified outcomes
+
+Usage:
+  ppds flows enable [options]
+
+Options:
+  --id <id>                                  Exact workflow ID
+  --name <name>                              Exact flow unique/schema name
+  --all                                      All eligible cloud-flow definitions in --solution
+  --dry-run                                  Inspect a fresh plan without writing
+  --confirm-env <confirm-env>                Confirm writing to this environment, by its full URL. Not needed for a sandbox, developer or trial environment, unless it is saved as Production
+  --timeout <timeout>                        State-verification deadline per flow in seconds (1-3600; default 60)
+  --max-flows <max-flows>                    Maximum eligible flow count (default 100); exceeding it fails without writes
+  --expected-plan-hash <expected-plan-hash>  Require this dry-run plan fingerprint before writes
+  -s, --solution <solution>                  Filter by solution unique name
+  -p, --profile <profile>                    Authentication profile name
+  -e, -env, --environment <environment>      Environment URL override
+  -q, --quiet                                Show only warnings and errors
+  -v, --verbose                              Show detailed output including debug messages
+  --debug                                    Show trace-level diagnostic output
+  --correlation-id <correlation-id>          Correlation ID for distributed tracing
+  -f, --output-format <Text|Json>            Output format [default: Text]
+  -?, -h, --help                             Show help and usage information
+

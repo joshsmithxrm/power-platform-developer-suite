@@ -12,6 +12,15 @@ Summary information for an entity in list views.
 
 ## Members
 
+### Constructors
+
+#### EntitySummary()
+
+`EntitySummary()`
+
+Documentation summary unavailable. This public member is included from assembly metadata.
+
+
 ### Properties
 
 #### Description
@@ -79,4 +88,3 @@ Gets the ownership type (UserOwned, OrganizationOwned, None).
 `string SchemaName { get; set; }`
 
 Gets the entity schema name.
-

@@ -103,6 +103,19 @@ public class KeyLookupUniquenessTests
     }
 
     [Fact]
+    public async Task KeyColumnsTypedInAnotherCase_AreQueriedByTheirLogicalNames()
+    {
+        _matches = [Guid.NewGuid()];
+
+        var id = await CreateService().ResolveByAlternateKeyAsync("account", "New_Region=West, AccountNumber=A-1");
+
+        id.Should().Be(_matches[0]);
+        var conditions = _queries.Should().ContainSingle().Which.Criteria.Conditions;
+        conditions.Select(c => c.AttributeName).Should().Equal("new_region", "accountnumber");
+        conditions.Select(c => c.Values.Single()).Should().Equal("West", "A-1");
+    }
+
+    [Fact]
     public async Task ColumnsThatAreOnlyPartOfAKey_AreNotThatKey()
     {
         _matches = [Guid.NewGuid(), Guid.NewGuid()];

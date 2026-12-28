@@ -7,7 +7,7 @@ Add one or more tables to the app's sitemap navigation
 ## Usage
 
 ```
-ppds model-driven-app add-table [options]
+ppds model-driven-app add-table <entities>... [options]
 ```
 
 ## Arguments
@@ -22,7 +22,7 @@ ppds model-driven-app add-table [options]
 | --- | --- | --- | --- | --- |
 | `--app` |  | `string` |  | [Required] App display name or unique name |
 | `--area` |  | `string` |  | Navigation area name (creates if not found, defaults to first area) |
-| `--confirm` |  | `bool` |  | Bypass write protection on production-flagged environments |
+| `--confirm-env` |  | `string` |  | Confirm writing to this environment, by its full URL. Not needed for a sandbox, developer or trial environment, unless it is saved as Production |
 | `--correlation-id` |  | `string` |  | Correlation ID for distributed tracing |
 | `--debug` |  | `bool` |  | Show trace-level diagnostic output |
 | `--environment` | `-e` | `string` |  | Environment URL override |

@@ -7,20 +7,20 @@ Manage custom environment type definitions
 ## Usage
 
 ```
-ppds env type [options]
+ppds env type [<name>] [options]
 ```
 
 ## Arguments
 
 | Name | Required | Description |
 | --- | --- | --- |
-| `name` | yes | Type name (Production, Sandbox, Development, Test, Trial) |
+| `name` | no | Type name (Production, Sandbox, Development, Test, Trial) |
 
 ## Options
 
 | Long | Short | Type | Default | Description |
 | --- | --- | --- | --- | --- |
-| `--color` | `-c` | `EnvironmentColor?` |  | Default color for this type |
+| `--color` |  | `EnvironmentColor?` |  | Default color for this type |
 | `--list` |  | `bool` |  | List all type definitions (built-in + custom) |
 | `--remove` |  | `bool` |  | Remove this custom type definition |
 

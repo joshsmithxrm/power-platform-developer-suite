@@ -7,7 +7,7 @@ namespace PPDS.Dataverse.Pooling.Strategies
     /// <summary>
     /// Simple round-robin rotation through available connections.
     /// </summary>
-    public sealed class RoundRobinStrategy : IConnectionSelectionStrategy
+    internal sealed class RoundRobinStrategy : IConnectionSelectionStrategy
     {
         private int _counter;
 

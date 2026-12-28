@@ -19,7 +19,8 @@ export interface FilterBarOptions<T> {
 }
 
 export class FilterBar<T> {
-    private items: T[] = [];
+    /** `null` while there is no data, for which there is nothing to filter. */
+    private items: T[] | null = [];
     private debounceTimer: ReturnType<typeof setTimeout> | null = null;
     private readonly opts: Required<Pick<FilterBarOptions<T>, 'debounceMs' | 'itemLabel'>> & FilterBarOptions<T>;
 
@@ -38,11 +39,16 @@ export class FilterBar<T> {
         this.apply();
     }
 
+    /** Drop the data set. Until the next `setItems`, typing filters nothing, so the page keeps its loading state. */
+    forget(): void {
+        this.items = null;
+        this.opts.countEl.textContent = '';
+    }
+
     /** Clear the filter input and reset */
     clear(): void {
         this.opts.input.value = '';
-        this.opts.countEl.textContent = '';
-        this.opts.onFilter(this.items, this.items.length);
+        this.apply();
     }
 
     /** Focus the filter input */
@@ -56,16 +62,18 @@ export class FilterBar<T> {
     }
 
     private apply(): void {
+        const items = this.items;
+        if (!items) return;
         const term = this.opts.input.value.toLowerCase();
         if (!term) {
             this.opts.countEl.textContent = '';
-            this.opts.onFilter(this.items, this.items.length);
+            this.opts.onFilter(items, items.length);
             return;
         }
-        const filtered = this.items.filter(item =>
+        const filtered = items.filter(item =>
             this.opts.getSearchableText(item).some(text => text.toLowerCase().includes(term))
         );
-        this.opts.countEl.textContent = `Showing ${filtered.length} of ${this.items.length} ${this.opts.itemLabel}`;
-        this.opts.onFilter(filtered, this.items.length);
+        this.opts.countEl.textContent = `Showing ${filtered.length} of ${items.length} ${this.opts.itemLabel}`;
+        this.opts.onFilter(filtered, items.length);
     }
 }

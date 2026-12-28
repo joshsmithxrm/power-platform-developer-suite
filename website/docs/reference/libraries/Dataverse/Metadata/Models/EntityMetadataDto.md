@@ -12,6 +12,15 @@ Full entity metadata including attributes, relationships, keys, and privileges.
 
 ## Members
 
+### Constructors
+
+#### EntityMetadataDto()
+
+`EntityMetadataDto()`
+
+Documentation summary unavailable. This public member is included from assembly metadata.
+
+
 ### Properties
 
 #### Attributes
@@ -223,4 +232,3 @@ Gets the entity privileges.
 `string SchemaName { get; set; }`
 
 Gets the entity schema name.
-

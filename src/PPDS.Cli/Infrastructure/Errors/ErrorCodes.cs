@@ -120,6 +120,24 @@ public static class ErrorCodes
         /// <summary>The saved token cache could not be read.</summary>
         public const string TokenCacheUnavailable = "Auth.TokenCacheUnavailable";
 
+        /// <summary>The user signed in with another account than the profile's.</summary>
+        public const string WrongAccount = "Auth.WrongAccount";
+
+        /// <summary>Nobody finished the sign-in in the browser or with the device code in time.</summary>
+        public const string SignInTimedOut = "Auth.SignInTimedOut";
+
+        /// <summary>Some of the four sign-in variables are set and some are not.</summary>
+        public const string IncompleteEnvironmentConfig = "Auth.IncompleteEnvironmentConfig";
+
+        /// <summary>The sign-in variable for the environment does not hold an https address.</summary>
+        public const string InvalidEnvironmentUrl = "Auth.InvalidEnvironmentUrl";
+
+        /// <summary>The sign-in variable for the cloud names a cloud PPDS does not know.</summary>
+        public const string InvalidCloud = "Auth.InvalidCloud";
+
+        /// <summary>The operating system's credential store could not be used.</summary>
+        public const string CredentialStoreFailure = "Auth.CredentialStoreFailure";
+
         /// <summary>User lacks required permissions.</summary>
         public const string InsufficientPermissions = "Auth.InsufficientPermissions";
 
@@ -266,8 +284,11 @@ public static class ErrorCodes
         /// <summary>The operation was cancelled.</summary>
         public const string Cancelled = "Operation.Cancelled";
 
-        /// <summary>The operation timed out.</summary>
+        /// <summary>The command stopped waiting. What it waited for can still be running, so its outcome is unknown.</summary>
         public const string Timeout = "Operation.Timeout";
+
+        /// <summary>A change was sent and Dataverse did not answer, so it may have been made.</summary>
+        public const string WriteNotConfirmed = "Operation.WriteNotConfirmed";
 
         /// <summary>An internal error occurred.</summary>
         public const string Internal = "Operation.Internal";
@@ -288,10 +309,19 @@ public static class ErrorCodes
         /// The records a <c>--filter</c> matches changed between the preview and the write, so nothing was written.
         /// </summary>
         public const string SelectionChanged = "Operation.SelectionChanged";
+
+        /// <summary>
+        /// The command asks before it goes on, and standard input is redirected, so nobody can answer. Nothing was
+        /// changed. Exit code 11.
+        /// </summary>
+        public const string ConfirmationRequired = "Operation.ConfirmationRequired";
+
+        /// <summary>A file could not be read or written: no permission, in use by another program, or no space left.</summary>
+        public const string FileAccessFailed = "Operation.FileAccessFailed";
     }
 
     /// <summary>
-    /// Data migration errors (<c>ppds data</c> export, import and copy).
+    /// Errors of the <c>ppds data</c> commands.
     /// </summary>
     public static class Data
     {
@@ -300,6 +330,89 @@ public static class ErrorCodes
         /// written. No output file was written, and a file already at the output path was left unchanged.
         /// </summary>
         public const string ExportFailed = "Data.ExportFailed";
+
+        /// <summary>The input file holds no records.</summary>
+        public const string NoRecords = "Data.NoRecords";
+
+        /// <summary>More records are affected than the limit the user gave allows. Nothing was written.</summary>
+        public const string LimitExceeded = "Data.LimitExceeded";
+
+        /// <summary>Columns of a CSV file could not be matched to columns of the table.</summary>
+        public const string MappingIncomplete = "Data.MappingIncomplete";
+
+        /// <summary>The mapping file does not say what to do with every column of the CSV file.</summary>
+        public const string MappingInvalid = "Data.MappingInvalid";
+
+        /// <summary>The mapping file has a format version this CLI cannot read.</summary>
+        public const string MappingVersionNotSupported = "Data.MappingVersionNotSupported";
+
+        /// <summary>A lookup value of a row matches no record.</summary>
+        public const string LookupNotResolved = "Data.LookupNotResolved";
+
+        /// <summary>A lookup value of a row matches several records.</summary>
+        public const string LookupDuplicate = "Data.LookupDuplicate";
+
+        /// <summary>Dataverse did not answer for the write of a row. Check the target before writing it again.</summary>
+        public const string WriteUnconfirmed = "Data.WriteUnconfirmed";
+
+        /// <summary>Dataverse refused a row.</summary>
+        public const string RowRefused = "Data.RowRefused";
+    }
+
+    /// <summary>Errors of <c>flows enable</c> and <c>flows disable</c>.</summary>
+    public static class Flow
+    {
+        /// <summary>More flows were selected than <c>--max-flows</c> allows; nothing was changed.</summary>
+        public const string BatchLimitExceeded = "Flow.BatchLimitExceeded";
+
+        /// <summary>At least one selected flow cannot be changed as it is; nothing was changed.</summary>
+        public const string PreflightBlocked = "Flow.PreflightBlocked";
+
+        /// <summary>The conditions for the change could not be read; nothing was changed.</summary>
+        public const string PreflightFailed = "Flow.PreflightFailed";
+
+        /// <summary>The session is read-only.</summary>
+        public const string ReadOnly = "Flow.ReadOnly";
+
+        /// <summary>The flow is not a component of the solution, or of any solution.</summary>
+        public const string SolutionMembershipRequired = "Flow.SolutionMembershipRequired";
+
+        /// <summary>The flows are not as they were in the dry run that <c>--expected-plan-hash</c> names; nothing was changed.</summary>
+        public const string PlanChanged = "Flow.PlanChanged";
+
+        /// <summary>A flow changed after the plan was made, so its change was not sent.</summary>
+        public const string PreconditionChanged = "Flow.PreconditionChanged";
+
+        /// <summary>The flow's current state is missing or unknown.</summary>
+        public const string StateUnverified = "Flow.StateUnverified";
+
+        /// <summary>The flow's connection references could not be read.</summary>
+        public const string DependenciesUnverified = "Flow.DependenciesUnverified";
+
+        /// <summary>A connection reference of the flow is missing, inactive or has no connection.</summary>
+        public const string ConnectionReferenceBlocked = "Flow.ConnectionReferenceBlocked";
+
+        /// <summary>Dataverse refused the change, or it failed before it was sent.</summary>
+        public const string StateChangeFailed = "Flow.StateChangeFailed";
+
+        /// <summary>The change was sent and not answered, so it is not known whether it happened.</summary>
+        public const string OutcomeUnknown = "Flow.OutcomeUnknown";
+
+        /// <summary>The change was accepted, and the new state could not be seen in time.</summary>
+        public const string VerificationTimeout = "Flow.VerificationTimeout";
+
+        /// <summary>The command was cancelled at this flow. Its message says whether the change had been sent.</summary>
+        public const string Cancelled = "Flow.Cancelled";
+
+        /// <summary>Not every selected flow was changed. The result of each flow says why.</summary>
+        public const string Incomplete = "Flow.Incomplete";
+    }
+
+    /// <summary>Errors of <c>api request</c>.</summary>
+    public static class Api
+    {
+        /// <summary>No sign-in could be obtained for the request, so it was not sent.</summary>
+        public const string AuthFailed = "Api.AuthFailed";
     }
 
     /// <summary>
@@ -316,47 +429,26 @@ public static class ErrorCodes
         /// <summary>Query execution failed.</summary>
         public const string ExecutionFailed = "Query.ExecutionFailed";
 
-        /// <summary>Aggregate query exceeded the Dataverse 50,000-record limit.</summary>
-        public const string AggregateLimitExceeded = "Query.AggregateLimitExceeded";
-
-        /// <summary>DML statement blocked by safety guard (e.g., DELETE/UPDATE without WHERE).</summary>
-        public const string DmlBlocked = "Query.DmlBlocked";
-
-        /// <summary>DML operation would affect more rows than the configured cap.</summary>
-        public const string DmlRowCapExceeded = "Query.DmlRowCapExceeded";
-
-        /// <summary>Query plan generation timed out.</summary>
-        public const string PlanTimeout = "Query.PlanTimeout";
-
-        /// <summary>Expression type mismatch (e.g., comparing string to int).</summary>
-        public const string TypeMismatch = "Query.TypeMismatch";
-
-        /// <summary>Query exceeded the in-memory working set limit.</summary>
-        public const string MemoryLimitExceeded = "Query.MemoryLimitExceeded";
-
         /// <summary>IntelliSense completion lookup failed.</summary>
         public const string CompletionFailed = "Query.CompletionFailed";
 
         /// <summary>SQL validation failed.</summary>
         public const string ValidationFailed = "Query.ValidationFailed";
 
-        /// <summary>DML operation requires user confirmation before execution.</summary>
-        public const string DmlConfirmationRequired = "Query.DmlConfirmationRequired";
-
-        /// <summary>Query is incompatible with TDS Endpoint (DML, unsupported entity, unsupported feature).</summary>
+        /// <summary>Dataverse cannot run the SQL: it writes, for example.</summary>
         public const string TdsIncompatible = "Query.TdsIncompatible";
 
         /// <summary>TDS Endpoint connection failed (endpoint may be disabled on environment).</summary>
         public const string TdsConnectionFailed = "Query.TdsConnectionFailed";
-
-        /// <summary>Subquery returned more than one row.</summary>
-        public const string SubqueryMultipleRows = "Query.SubqueryMultipleRows";
 
         /// <summary>
         /// The column metadata of the table a <c>data delete</c> or <c>data update</c> <c>--filter</c> names could not be
         /// read, so the filter's values cannot be checked against their columns' types; nothing was read or changed.
         /// </summary>
         public const string FilterMetadataUnavailable = "Query.FilterMetadataUnavailable";
+
+        /// <summary>The query has more rows than were read, and the output cannot say so; no rows were written.</summary>
+        public const string ResultIncomplete = "Query.ResultIncomplete";
     }
 
     /// <summary>
@@ -372,6 +464,12 @@ public static class ErrorCodes
 
         /// <summary>External service is unavailable.</summary>
         public const string ServiceUnavailable = "External.ServiceUnavailable";
+
+        /// <summary>Dataverse refused the request. The message gives its reason.</summary>
+        public const string DataverseRefused = "External.DataverseRefused";
+
+        /// <summary>Dataverse refused the request because the user lacks a privilege. A new sign-in does not help.</summary>
+        public const string MissingPrivilege = "External.MissingPrivilege";
     }
 
     /// <summary>
@@ -469,6 +567,12 @@ public static class ErrorCodes
         /// <summary>Entity has child components that must be removed first.</summary>
         public const string HasChildren = "Plugin.HasChildren";
 
+        /// <summary>A hidden step, usually the one Dataverse makes for a Custom API, is in the way of an unregister. --cascade does not help.</summary>
+        public const string HasHiddenSteps = "Plugin.HasHiddenSteps";
+
+        /// <summary>Something else, for example a data provider or a workflow, uses the record to unregister or one of its plugin types. Nothing was deleted, and --cascade does not help.</summary>
+        public const string InUse = "Plugin.InUse";
+
         /// <summary>Specified user for impersonation was not found.</summary>
         public const string UserNotFound = "Plugin.UserNotFound";
 
@@ -541,7 +645,7 @@ public static class ErrorCodes
         /// <summary>Input validation failed (binding type, bound entity, parameter type, etc.).</summary>
         public const string ValidationFailed = "CustomApi.ValidationFailed";
 
-        /// <summary>Custom API has parameters/properties that must be removed first (use --force to cascade).</summary>
+        /// <summary>Custom API has parameters/properties that must be removed first (use --cascade).</summary>
         public const string HasDependents = "CustomApi.HasDependents";
 
         /// <summary>Parameter or response property not found by ID.</summary>
@@ -588,6 +692,65 @@ public static class ErrorCodes
 
         /// <summary>A --label selector matched more than one option; the target is ambiguous and must be disambiguated with --value.</summary>
         public const string AmbiguousOptionLabel = "MetadataAuthoring.AmbiguousOptionLabel";
+
+        /// <summary>The components that depend on the one to delete could not all be read, so nothing was deleted.</summary>
+        public const string DependencyCheckIncomplete = "MetadataAuthoring.DependencyCheckIncomplete";
+
+        /// <summary>Schema name is invalid (must start with letter, alphanumeric + underscore only).</summary>
+        public const string InvalidSchemaName = PPDS.Dataverse.Metadata.Authoring.MetadataErrorCodes.InvalidSchemaName;
+
+        /// <summary>Schema name does not start with the expected publisher prefix.</summary>
+        public const string InvalidPrefix = PPDS.Dataverse.Metadata.Authoring.MetadataErrorCodes.InvalidPrefix;
+
+        /// <summary>Key attribute count is outside the allowed range (1-16).</summary>
+        public const string InvalidKeyAttributeCount = PPDS.Dataverse.Metadata.Authoring.MetadataErrorCodes.InvalidKeyAttributeCount;
+
+        /// <summary>Duplicate option values detected within a single option set.</summary>
+        public const string DuplicateOptionValue = PPDS.Dataverse.Metadata.Authoring.MetadataErrorCodes.DuplicateOptionValue;
+
+        /// <summary>The referenced entity was not found.</summary>
+        public const string EntityNotFound = PPDS.Dataverse.Metadata.Authoring.MetadataErrorCodes.EntityNotFound;
+
+        /// <summary>Lookup columns must be created via a relationship, not directly.</summary>
+        public const string UseRelationshipForLookup = PPDS.Dataverse.Metadata.Authoring.MetadataErrorCodes.UseRelationshipForLookup;
+
+        /// <summary>The maximum number of alternate keys per entity has been reached.</summary>
+        public const string KeyLimitExceeded = PPDS.Dataverse.Metadata.Authoring.MetadataErrorCodes.KeyLimitExceeded;
+
+        /// <summary>One or more key attributes are invalid for alternate key use.</summary>
+        public const string InvalidKeyAttribute = PPDS.Dataverse.Metadata.Authoring.MetadataErrorCodes.InvalidKeyAttribute;
+
+        /// <summary>A component with the same schema name already exists.</summary>
+        public const string DuplicateSchemaName = PPDS.Dataverse.Metadata.Authoring.MetadataErrorCodes.DuplicateSchemaName;
+
+        /// <summary>Cannot delete a managed component.</summary>
+        public const string CannotDeleteManaged = PPDS.Dataverse.Metadata.Authoring.MetadataErrorCodes.CannotDeleteManaged;
+
+        /// <summary>Deletion is blocked by existing dependencies.</summary>
+        public const string DependencyConflict = PPDS.Dataverse.Metadata.Authoring.MetadataErrorCodes.DependencyConflict;
+
+        /// <summary>The targeted status reason or local option was not found by value or label.</summary>
+        public const string OptionNotFound = PPDS.Dataverse.Metadata.Authoring.MetadataErrorCodes.OptionNotFound;
+
+        /// <summary>
+        /// A Dataverse SDK request failed with an unexpected error. This makes no statement about whether a write was
+        /// applied: for a write that was sent and not answered the message says the outcome is unknown and how to check it.
+        /// </summary>
+        public const string SdkOperationFailed = PPDS.Dataverse.Metadata.Authoring.MetadataErrorCodes.SdkOperationFailed;
+
+        /// <summary>
+        /// The write request returned success, but a follow-up confirmation (for example the stored option colour) failed
+        /// or disagreed. The message states what was written and that publication was not attempted when it was requested.
+        /// </summary>
+        public const string WriteNotConfirmed = PPDS.Dataverse.Metadata.Authoring.MetadataErrorCodes.WriteNotConfirmed;
+
+        /// <summary>
+        /// The write was committed (and its labels confirmed, when labels were sent), but the publication requested with it
+        /// was cancelled: whether it was published is unknown when the publish request had been sent, and it is not published
+        /// when the cancellation came first. The message states what was written, which of the two applies, and the publish
+        /// command that completes it.
+        /// </summary>
+        public const string PublishNotCompleted = PPDS.Dataverse.Metadata.Authoring.MetadataErrorCodes.PublishNotCompleted;
     }
 
     /// <summary>
@@ -601,7 +764,7 @@ public static class ErrorCodes
         /// <summary>A web resource with the requested name already exists.</summary>
         public const string AlreadyExists = "WebResource.AlreadyExists";
 
-        /// <summary>Attempted to edit a binary web resource (PNG/JPG/GIF/ICO/XAP).</summary>
+        /// <summary>The web resource is not text that PPDS can read or edit: it is binary (PNG/JPG/GIF/ICO/XAP), or not valid UTF-8.</summary>
         public const string NotEditable = "WebResource.NotEditable";
 
         /// <summary>Content conflict — server version has changed since last fetch.</summary>
@@ -660,6 +823,12 @@ public static class ErrorCodes
 
         /// <summary>View has no layoutxml and cannot be modified (e.g. system-generated "My" views).</summary>
         public const string NoLayout = "View.NoLayout";
+
+        /// <summary>Find columns are nested in an ordinary filter or sit on a related table, so a filter command cannot change one kind alone.</summary>
+        public const string FilterKindsMixed = "View.FilterKindsMixed";
+
+        /// <summary>Find columns were given for a view that is not a Quick Find view.</summary>
+        public const string NotQuickFind = "View.NotQuickFind";
     }
 
     /// <summary>

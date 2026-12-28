@@ -1,5 +1,5 @@
 Description:
-  Unregister a data source and cascade-delete all child data providers
+  Unregister a data source
 
 Usage:
   ppds data-sources unregister <name-or-id> [options]
@@ -8,13 +8,14 @@ Arguments:
   <name-or-id>  Data source logical name or GUID
 
 Options:
-  --force                            Cascade-delete all child data providers. Required if any providers exist.
-  -p, --profile <profile>            Authentication profile name
-  -env, --environment <environment>  Override the environment URL. Takes precedence over profile's bound environment.
-  -q, --quiet                        Show only warnings and errors
-  -v, --verbose                      Show detailed output including debug messages
-  --debug                            Show trace-level diagnostic output
-  --correlation-id <correlation-id>  Correlation ID for distributed tracing
-  -f, --output-format <Text|Json>    Output format [default: Text]
-  -?, -h, --help                     Show help and usage information
+  --cascade                              Also delete its data providers
+  -p, --profile <profile>                Authentication profile name
+  --confirm-env <confirm-env>            Confirm writing to this environment, by its full URL. Not needed for a sandbox, developer or trial environment, unless it is saved as Production
+  -e, -env, --environment <environment>  Override the environment URL. Takes precedence over profile's bound environment.
+  -q, --quiet                            Show only warnings and errors
+  -v, --verbose                          Show detailed output including debug messages
+  --debug                                Show trace-level diagnostic output
+  --correlation-id <correlation-id>      Correlation ID for distributed tracing
+  -f, --output-format <Text|Json>        Output format [default: Text]
+  -?, -h, --help                         Show help and usage information
 

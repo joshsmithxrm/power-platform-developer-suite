@@ -11,7 +11,6 @@ namespace PPDS.Cli.Tests.Services.Forms;
 /// id never takes the logical name of another column of the table.
 /// </summary>
 [Trait("Category", "Unit")]
-[Trait("AC", "AC-72")]
 public sealed class FormControlIdUniquenessTests
 {
     private const string TextBox = "{4273EDBD-AC1D-40d3-9FB2-095C621B552D}";

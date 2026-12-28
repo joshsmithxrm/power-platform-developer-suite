@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
@@ -7,7 +8,6 @@ using Microsoft.Extensions.Options;
 using PPDS.Dataverse.BulkOperations;
 using PPDS.Dataverse.Configuration;
 using PPDS.Dataverse.Metadata;
-using PPDS.Dataverse.Metadata.Authoring;
 using PPDS.Dataverse.Pooling;
 using PPDS.Dataverse.Query;
 using PPDS.Dataverse.Resilience;
@@ -29,7 +29,13 @@ namespace PPDS.Dataverse.DependencyInjection
         /// <code>
         /// services.AddDataverseConnectionPool(options =>
         /// {
-        ///     options.Connections.Add(new DataverseConnection("Primary", connectionString));
+        ///     options.Connections.Add(new DataverseConnection("Primary")
+        ///     {
+        ///         Url = "https://yourorg.crm.dynamics.com",
+        ///         TenantId = "your-tenant-id",
+        ///         ClientId = "your-client-id",
+        ///         ClientSecret = Environment.GetEnvironmentVariable("DATAVERSE_SECRET")
+        ///     });
         ///     options.Pool.MaxPoolSize = 50;
         ///     options.Pool.DisableAffinityCookie = true;
         /// });
@@ -145,16 +151,20 @@ namespace PPDS.Dataverse.DependencyInjection
                 {
                     // Explicit environment parameter - use that
                     var env = EnvironmentResolver.GetEnvironment(options, environment);
+                    RequireReadableConnections(section, options, env);
                     ApplyEnvironment(options, env);
                 }
                 else if (options.Environments.Count > 0)
                 {
                     // Environments defined but no explicit param - use default resolution
                     var env = EnvironmentResolver.GetDefaultEnvironment(options);
+                    RequireReadableConnections(section, options, env);
                     ApplyEnvironment(options, env);
                 }
                 else
                 {
+                    RequireReadableConnections(section.GetSection("Connections"));
+
                     // Root-level Connections - track source index (no environment)
                     TrackConnectionSources(options.Connections, environmentName: null);
                 }
@@ -176,6 +186,33 @@ namespace PPDS.Dataverse.DependencyInjection
             RegisterServices(services);
 
             return services;
+        }
+
+        private static void RequireReadableConnections(
+            IConfigurationSection section, DataverseOptions options, DataverseEnvironmentOptions env)
+        {
+            var name = options.Environments.First(e => ReferenceEquals(e.Value, env)).Key;
+            RequireReadableConnections(section.GetSection("Environments").GetSection(name).GetSection("Connections"));
+        }
+
+        /// <summary>
+        /// Refuses a connection with a value that cannot be converted, such as an unknown AuthType. Binding a list
+        /// leaves such an entry out without an error, so the pool would run without it. Binding the entry itself
+        /// reports the value and where it is.
+        /// </summary>
+        private static void RequireReadableConnections(IConfigurationSection connections)
+        {
+            foreach (var connection in connections.GetChildren())
+            {
+                try
+                {
+                    connection.Get<DataverseConnection>();
+                }
+                catch (InvalidOperationException ex)
+                {
+                    throw new ConfigurationException($"A Dataverse connection in the configuration cannot be read. {ex.Message}", ex);
+                }
+            }
         }
 
         /// <summary>
@@ -255,11 +292,7 @@ namespace PPDS.Dataverse.DependencyInjection
             // Pool-consuming services (transient - stateless, get pool connection per operation)
             services.AddTransient<IBulkOperationExecutor, BulkOperationExecutor>();
             services.AddTransient<IMetadataQueryService, DataverseMetadataQueryService>();
-            services.AddTransient<SchemaValidator>();
             services.AddTransient<IQueryExecutor, QueryExecutor>();
-
-            // Cached metadata provider (singleton - per-session cache for IntelliSense)
-            services.AddSingleton<ICachedMetadataProvider, CachedMetadataProvider>();
 
             // NOTE: Domain services (ISolutionService, IPluginTraceService, IWebResourceService,
             // IEnvironmentVariableService, IImportJobService, IMetadataAuthoringService, IUserService,

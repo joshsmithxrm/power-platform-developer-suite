@@ -1,3 +1,5 @@
+using PPDS.Cli.Tests.TestHelpers;
+using PPDS.Cli.Services.Environment;
 using System.Net;
 using System.Text;
 using Microsoft.Extensions.Logging;
@@ -34,8 +36,8 @@ public class RawWebApiServiceTests
         _logger = new Mock<ILogger<RawWebApiService>>();
     }
 
-    private RawWebApiService CreateService(HttpClient httpClient, ProtectionLevel protectionLevel = ProtectionLevel.Development)
-        => new(new InactiveFakeShakedownGuard(), _tokenProvider.Object, httpClient, _logger.Object);
+    private RawWebApiService CreateService(HttpClient httpClient, IEnvironmentConfirmationService? confirmation = null)
+        => new(confirmation ?? TestEnvironmentConfirmation.Create(), _tokenProvider.Object, httpClient, _logger.Object);
 
     private static HttpClient CreateHttpClient(HttpStatusCode statusCode, string body, string contentType = "application/json")
     {
@@ -78,14 +80,13 @@ public class RawWebApiServiceTests
     [Fact]
     public async Task DuringAShakedown_AWriteIsRefusedBeforeSigningIn_AndAReadStillWorks()
     {
-        var service = new RawWebApiService(new ActiveFakeShakedownGuard(), _tokenProvider.Object,
+        var service = new RawWebApiService(TestEnvironmentConfirmation.Create(shakedown: new ActiveFakeShakedownGuard()), _tokenProvider.Object,
             CreateHttpClient(HttpStatusCode.OK, "{}"), _logger.Object);
         RawWebApiRequest Request(HttpMethod method) => new()
         {
             EnvironmentUrl = EnvironmentUrl,
             Path = "/api/data/v9.2/accounts",
-            Method = method,
-            IsConfirmed = true
+            Method = method
         };
 
         var refused = await Assert.ThrowsAsync<PpdsException>(() => service.SendAsync(Request(HttpMethod.Post)));
@@ -93,6 +94,23 @@ public class RawWebApiServiceTests
         Assert.Equal(ErrorCodes.Safety.ShakedownActive, refused.ErrorCode);
         _tokenProvider.Verify(p => p.GetTokenForResourceAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Never);
         Assert.True((await service.SendAsync(Request(HttpMethod.Get))).IsSuccess);
+    }
+
+    /// <summary>The token never goes to an http address, whoever calls the service.</summary>
+    [Fact]
+    public async Task AnHttpAddress_IsCalledOverHttps()
+    {
+        var service = CreateService(CreateCapturingHttpClient(HttpStatusCode.OK, "{}", out var getLastRequest));
+
+        await service.SendAsync(new RawWebApiRequest
+        {
+            EnvironmentUrl = "http://org.crm.dynamics.com",
+            Path = "/api/data/v9.2/accounts",
+            Method = HttpMethod.Get
+        });
+
+        Assert.Equal("https://org.crm.dynamics.com/api/data/v9.2/accounts", getLastRequest()!.RequestUri!.ToString());
+        _tokenProvider.Verify(p => p.GetTokenForResourceAsync(EnvironmentUrl, It.IsAny<CancellationToken>()), Times.Once);
     }
 
     // AC-01: GET valid path returns response body
@@ -114,48 +132,48 @@ public class RawWebApiServiceTests
         Assert.True(result.IsSuccess);
     }
 
-    // AC-03: POST production with --confirm sends the request
+    // A confirmed POST to a production environment is sent
     [Fact]
     public async Task Post_Production_WithConfirm_Sends()
     {
         var httpClient = CreateHttpClient(HttpStatusCode.Created, "{}");
-        var service = CreateService(httpClient);
+        var confirmation = TestEnvironmentConfirmation.Create(EnvironmentType.Production);
+        await confirmation.EnsureConfirmedAsync("test", TestEnvironmentConfirmation.Url);
+        var service = CreateService(httpClient, confirmation);
 
         var result = await service.SendAsync(new RawWebApiRequest
         {
             EnvironmentUrl = EnvironmentUrl,
             Path = "/api/data/v9.2/accounts",
             Method = HttpMethod.Post,
-            Body = "{}",
-            IsConfirmed = true,
-            ProtectionLevel = ProtectionLevel.Production
+            Body = "{}"
         });
 
         Assert.Equal(201, result.StatusCode);
         Assert.True(result.IsSuccess);
     }
 
-    // Service-side portion of AC-02: write guard throws PpdsException
-    [Fact]
-    public async Task Post_Production_NoConfirm_ThrowsWriteBlocked()
+    [Theory]
+    [InlineData(EnvironmentType.Production)]
+    [InlineData(null)]
+    public async Task Post_Production_NotConfirmed_IsRefusedBeforeSigningIn(EnvironmentType? type)
     {
         var httpClient = CreateHttpClient(HttpStatusCode.OK, "{}");
-        var service = CreateService(httpClient);
+        var service = CreateService(httpClient, TestEnvironmentConfirmation.Create(type));
 
         var ex = await Assert.ThrowsAsync<PpdsException>(() => service.SendAsync(new RawWebApiRequest
         {
             EnvironmentUrl = EnvironmentUrl,
             Path = "/api/data/v9.2/accounts",
             Method = HttpMethod.Post,
-            Body = "{}",
-            IsConfirmed = false,
-            ProtectionLevel = ProtectionLevel.Production
+            Body = "{}"
         }));
 
-        Assert.Equal("Api.WriteBlocked", ex.ErrorCode);
+        Assert.Equal(EnvironmentConfirmationErrorCodes.Required, ex.ErrorCode);
+        _tokenProvider.Verify(p => p.GetTokenForResourceAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Never);
     }
 
-    // AC-04: Mutating request on development is allowed without --confirm
+    // AC-04: Mutating request on development is allowed without a confirmation
     [Theory]
     [InlineData("POST")]
     [InlineData("PATCH")]
@@ -169,9 +187,7 @@ public class RawWebApiServiceTests
         {
             EnvironmentUrl = EnvironmentUrl,
             Path = "/api/data/v9.2/accounts(00000000-0000-0000-0000-000000000001)",
-            Method = new HttpMethod(methodName),
-            IsConfirmed = false,
-            ProtectionLevel = ProtectionLevel.Development
+            Method = new HttpMethod(methodName)
         });
 
         Assert.True(result.IsSuccess || result.StatusCode == 204);
@@ -320,8 +336,7 @@ public class RawWebApiServiceTests
         {
             EnvironmentUrl = EnvironmentUrl,
             Path = "/api/data/v9.2/accounts(00000000-0000-0000-0000-000000000001)",
-            Method = HttpMethod.Delete,
-            ProtectionLevel = ProtectionLevel.Development
+            Method = HttpMethod.Delete
         });
 
         Assert.Equal(204, result.StatusCode);
@@ -360,10 +375,68 @@ public class RawWebApiServiceTests
             EnvironmentUrl = EnvironmentUrl,
             Path = "/api/data/v9.2/accounts",
             Method = HttpMethod.Post,
-            Body = body,
-            ProtectionLevel = ProtectionLevel.Development
+            Body = body
         });
 
         Assert.Equal(body, capturedBody);
+    }
+
+    public static TheoryData<string, Exception, string> RequestsWithoutAnAnswer => new()
+    {
+        { "POST", new TaskCanceledException("timeout", new TimeoutException()), ErrorCodes.Operation.WriteNotConfirmed },
+        { "DELETE", new HttpRequestException(HttpRequestError.ResponseEnded), ErrorCodes.Operation.WriteNotConfirmed },
+        { "PATCH", new HttpRequestException("reset", new IOException("reset")), ErrorCodes.Operation.WriteNotConfirmed },
+        // These never left the computer, or change nothing.
+        { "POST", new HttpRequestException(HttpRequestError.ConnectionError, "timed out", new System.Net.Sockets.SocketException(10060)), ErrorCodes.Connection.Failed },
+        { "POST", new HttpRequestException(HttpRequestError.NameResolutionError), ErrorCodes.Connection.Failed },
+        { "GET", new HttpRequestException(HttpRequestError.ResponseEnded), ErrorCodes.Connection.Failed },
+        { "GET", new TaskCanceledException("timeout", new TimeoutException()), ErrorCodes.Connection.Timeout },
+    };
+
+    [Theory]
+    [MemberData(nameof(RequestsWithoutAnAnswer))]
+    public async Task WithoutAnAnswer_AWriteThatWasSentIsNotConfirmed(string method, Exception failure, string expectedCode)
+    {
+        var handler = new Mock<HttpMessageHandler>();
+        handler.Protected()
+            .Setup<Task<HttpResponseMessage>>("SendAsync", ItExpr.IsAny<HttpRequestMessage>(), ItExpr.IsAny<CancellationToken>())
+            .ThrowsAsync(failure);
+        var service = CreateService(new HttpClient(handler.Object));
+
+        var ex = await Assert.ThrowsAnyAsync<Exception>(() => service.SendAsync(new RawWebApiRequest
+        {
+            EnvironmentUrl = EnvironmentUrl, Path = "/api/data/v9.2/accounts", Method = new HttpMethod(method)
+        }));
+
+        Assert.Equal(expectedCode, ExceptionMapper.Map(ex).Code);
+        Assert.Equal(expectedCode == ErrorCodes.Operation.WriteNotConfirmed ? 12 : 4, ExceptionMapper.ToExitCode(ex));
+    }
+
+    public static TheoryData<Exception, string> TokenFailures => new()
+    {
+        { new HttpRequestException(HttpRequestError.NameResolutionError), ErrorCodes.Connection.Failed },
+        // As PowerPlatformTokenProvider passes it on.
+        { new AuthenticationException("Failed to acquire token", new Azure.Identity.AuthenticationFailedException("failed",
+            new HttpRequestException(HttpRequestError.ConnectionError, "refused", new System.Net.Sockets.SocketException(10061)))), ErrorCodes.Connection.Failed },
+        { new AuthenticationException("Failed to acquire token", new Azure.Identity.AuthenticationFailedException("failed",
+            new Microsoft.Identity.Client.MsalServiceException("invalid_client", "expired", 401))), ErrorCodes.Api.AuthFailed },
+        { new AuthenticationException("No password found", ErrorCodes.Auth.InvalidCredentials), ErrorCodes.Api.AuthFailed },
+    };
+
+    [Theory]
+    [MemberData(nameof(TokenFailures))]
+    public async Task ATokenRequestWithoutAConnection_IsNotARefusedSignIn(Exception failure, string expectedCode)
+    {
+        _tokenProvider
+            .Setup(p => p.GetTokenForResourceAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
+            .ThrowsAsync(failure);
+        var service = CreateService(CreateHttpClient(HttpStatusCode.OK, "{}"));
+
+        var ex = await Assert.ThrowsAsync<PpdsException>(() => service.SendAsync(new RawWebApiRequest
+        {
+            EnvironmentUrl = EnvironmentUrl, Path = "/api/data/v9.2/accounts", Method = HttpMethod.Get
+        }));
+
+        Assert.Equal(expectedCode, ex.ErrorCode);
     }
 }

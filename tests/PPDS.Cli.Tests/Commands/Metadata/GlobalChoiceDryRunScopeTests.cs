@@ -27,12 +27,11 @@ public sealed class GlobalChoiceDryRunScopeTests
         $"optionset add-option --solution Sol --name {Typed} --label New --dry-run",
         $"optionset add-option --solution Sol --name {Typed} --label New --value 5 --dry-run",
         $"attribute create --solution Sol --entity new_table --name new_choice --display-name Choice --type Choice --choice {Typed} --dry-run",
-        $"column create --solution Sol --entity new_table --name new_choice --display-name Choice --type Choices --option-set-name {Typed} --dry-run"
+        $"attribute create --solution Sol --entity new_table --name new_choice --display-name Choice --type Choices --choice {Typed} --dry-run"
     };
 
     [Theory]
     [MemberData(nameof(GlobalChoiceDryRuns))]
-    [Trait("AC", "AC-143")]
     public async Task Json_PreviewSaysTheGlobalChoiceNameWasNotLookedUp(string command)
     {
         var (exit, stdout, _) = await Invoke(command + " --output-format json");
@@ -44,7 +43,6 @@ public sealed class GlobalChoiceDryRunScopeTests
 
     [Theory]
     [MemberData(nameof(GlobalChoiceDryRuns))]
-    [Trait("AC", "AC-143")]
     public async Task Text_DiagnosticSaysTheGlobalChoiceNameWasNotLookedUp(string command)
     {
         var (exit, _, stderr) = await Invoke(command);
@@ -55,7 +53,6 @@ public sealed class GlobalChoiceDryRunScopeTests
     [Theory]
     [InlineData("attribute create --solution Sol --entity new_table --name new_choice --display-name Choice --type Choice --options A,B --dry-run")]
     [InlineData("attribute create --solution Sol --entity new_table --name new_text --display-name Text --type String --dry-run")]
-    [Trait("AC", "AC-143")]
     public async Task OtherDryRuns_DoNotReportAGlobalChoiceName(string command)
     {
         var (exit, stdout, _) = await Invoke(command + " --output-format json");
@@ -88,7 +85,7 @@ public sealed class GlobalChoiceDryRunScopeTests
                 return new CreateColumnResult { LogicalName = r.SchemaName.ToLowerInvariant(), WasDryRun = true, ValidationMessages = [] };
             });
 
-        Task<ServiceProvider> Provider(CancellationToken _) => Task.FromResult(new ServiceCollection()
+        Task<ServiceProvider> Provider(CancellationToken _) => Task.FromResult(new ServiceCollection().AddEnvironmentConfirmation()
             .AddSingleton(service.Object)
             .AddSingleton(new ResolvedConnectionInfo { Profile = new AuthProfile { Name = "synthetic-only" }, EnvironmentUrl = "https://fixture.example.test" })
             .BuildServiceProvider());

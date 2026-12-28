@@ -31,6 +31,33 @@ public class EnvironmentResolutionTests
             because: "SPN auth should route to BAP discovery for name-based resolution");
     }
 
+    /// <summary>
+    /// Without libsecret, a failed connection or lookup keeps the connection code that it had before the error got a text of
+    /// its own (#2547), so that the exit code stays. A keyring that refuses keeps its own code.
+    /// </summary>
+    [Theory]
+    [InlineData("https://org.crm.dynamics.com", true, "Connection.Failed")]
+    [InlineData("MyEnvironment", true, "Connection.DiscoveryFailed")]
+    [InlineData("https://org.crm.dynamics.com", false, "Auth.CredentialStoreFailure")]
+    [InlineData("MyEnvironment", false, "Auth.CredentialStoreFailure")]
+    public async Task ASecretThatCannotBeRead_HasTheCodeOfWhatFailed(string identifier, bool libraryMissing, string code)
+    {
+        var failure = libraryMissing
+            ? NativeCredentialStore.KeyringLibraryMissing(new DllNotFoundException("Unable to load shared library"))
+            : new AuthenticationException("Credential store read failed: locked", "Auth.CredentialStoreFailure");
+        var store = new Mock<ISecureCredentialStore>();
+        store.Setup(s => s.GetAsync("app-id", It.IsAny<CancellationToken>())).ThrowsAsync(failure);
+        var profile = new AuthProfile { AuthMethod = AuthMethod.ClientSecret, ApplicationId = "app-id", TenantId = "tenant" };
+        using var service = new EnvironmentResolutionService(profile, credentialStore: store.Object);
+
+        var result = await service.ResolveAsync(identifier);
+
+        result.ErrorCode.Should().Be(code);
+        result.ErrorMessage.Should().Contain(failure.Message);
+        store.VerifyAll();
+        if (libraryMissing) result.Cause.Should().BeSameAs(failure);
+    }
+
     [Theory]
     [InlineData(AuthMethod.ManagedIdentity)]
     [InlineData(AuthMethod.GitHubFederated)]

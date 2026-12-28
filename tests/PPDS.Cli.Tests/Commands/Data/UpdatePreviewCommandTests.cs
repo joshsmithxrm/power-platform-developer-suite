@@ -65,7 +65,28 @@ public sealed class UpdatePreviewCommandTests
     }
 
     [Fact]
-    public async Task DryRun_Json_GivesTheTotalAndASampleWithBothValues()
+    public async Task DryRun_ShowsTheTableOfALookupToSeveralTables()
+    {
+        // The two records have the same id, so only the table tells that the value changes.
+        var target = Guid.NewGuid();
+        var id = _fake.Add("a", ("name", "Contoso"), ("customerid", new EntityReference("account", target) { Name = "Kim" }));
+        string[] args = ["--id", id.ToString(), "--dry-run", "--set", $"customerid=contact:{target}"];
+
+        var (exit, _, stderr) = await RunAsync(null, args);
+
+        exit.Should().Be(ExitCodes.Success);
+        Lines(stderr).Should().Contain($"customerid: Kim (account:{target}) -> contact:{target}");
+
+        var (_, stdout, _) = await RunAsync(null, [.. args, "--output-format", "json"]);
+        using var output = JsonDocument.Parse(stdout);
+        var change = output.RootElement.GetProperty("data").GetProperty("records")[0].GetProperty("changes")[0];
+        change.GetProperty("currentTable").GetString().Should().Be("account");
+        change.GetProperty("newTable").GetString().Should().Be("contact");
+        change.GetProperty("newValue").GetString().Should().Be(target.ToString());
+    }
+
+    [Fact]
+    public async Task DryRun_Json_GivesBothValuesOfEveryRecord()
     {
         for (var i = 0; i < 12; i++)
             _fake.Add($"r{i}", ("name", $"Account {i}"), ("numberofemployees", 0), ("industrycode", new OptionSetValue(1)));
@@ -75,20 +96,20 @@ public sealed class UpdatePreviewCommandTests
 
         exit.Should().Be(ExitCodes.Success);
         using var output = JsonDocument.Parse(stdout);
-        output.RootElement.GetProperty("recordCount").GetInt32().Should().Be(12);
-        output.RootElement.GetProperty("recordIds").GetArrayLength().Should().Be(12);
-        var sample = output.RootElement.GetProperty("sample");
-        sample.GetArrayLength().Should().Be(5);
-        sample[0].GetProperty("name").GetString().Should().Be("Account 0");
-        sample[0].GetProperty("found").GetBoolean().Should().BeTrue();
-        var change = sample[0].GetProperty("changes")[0];
+        output.RootElement.GetProperty("data").GetProperty("recordCount").GetInt32().Should().Be(12);
+        output.RootElement.GetProperty("data").GetProperty("recordIds").GetArrayLength().Should().Be(12);
+        var records = output.RootElement.GetProperty("data").GetProperty("records");
+        records.EnumerateArray().Select(r => r.GetProperty("name").GetString()).Should().Equal(Enumerable.Range(0, 12).Select(i => $"Account {i}"));
+        records[0].GetProperty("name").GetString().Should().Be("Account 0");
+        records[0].GetProperty("found").GetBoolean().Should().BeTrue();
+        var change = records[0].GetProperty("changes")[0];
         change.GetProperty("field").GetString().Should().Be("industrycode");
         change.GetProperty("currentValue").GetString().Should().Be("1");
         change.GetProperty("currentLabel").GetString().Should().Be("Retail");
         change.GetProperty("newValue").GetString().Should().Be("2");
         change.GetProperty("newLabel").GetString().Should().Be("Finance");
-        sample[0].GetProperty("changes")[1].GetProperty("newValue").ValueKind.Should().Be(JsonValueKind.Null);
-        _fake.Retrieved.Should().HaveCount(5, "only the sample is read");
+        records[0].GetProperty("changes")[1].TryGetProperty("newValue", out _).Should().BeFalse();
+        records[11].GetProperty("changes")[0].GetProperty("currentValue").GetString().Should().Be("1");
     }
 
     [Fact]
@@ -139,7 +160,7 @@ public sealed class UpdatePreviewCommandTests
 
         var (_, stdout, _) = await RunAsync(null, [.. args, "--output-format", "json"]);
         using var output = JsonDocument.Parse(stdout);
-        var changes = output.RootElement.GetProperty("sample")[0].GetProperty("changes");
+        var changes = output.RootElement.GetProperty("data").GetProperty("records")[0].GetProperty("changes");
         changes[0].GetProperty("currentValue").GetString().Should().Be("1,9,2");
         changes[0].GetProperty("currentLabel").GetString().Should().Be("Sports, 9, Music");
         changes[0].GetProperty("currentValueUnknown").GetBoolean().Should().BeFalse();
@@ -169,7 +190,7 @@ public sealed class UpdatePreviewCommandTests
         var (exit, _, stderr) = await RunAsync(null, "--id", missing.ToString(), "--dry-run", "--set", "name=x");
 
         exit.Should().Be(ExitCodes.Success);
-        Lines(stderr).Should().Contain([missing.ToString(), "This record does not exist. Its update will fail."]);
+        Lines(stderr).Should().Contain([missing.ToString(), "This record does not exist or cannot be read. Its update will fail."]);
         stderr.Should().NotContain("(empty)");
     }
 
@@ -179,7 +200,7 @@ public sealed class UpdatePreviewCommandTests
     public async Task WhenTheValuesCannotBeRead_NothingIsWritten(bool dryRun)
     {
         var id = _fake.Add("a", ("name", "Contoso"));
-        _fake.RetrieveFailure = new InvalidOperationException("No permission.");
+        _fake.ReadByIdFailure = new InvalidOperationException("No permission.");
         string[] extra = dryRun ? ["--dry-run"] : [];
 
         var (exit, _, stderr) = await RunAsync(new Confirmation("update 1"), ["--id", id.ToString(), "--set", "name=x", .. extra]);
@@ -198,7 +219,7 @@ public sealed class UpdatePreviewCommandTests
 
         exit.Should().Be(ExitCodes.Success);
         stderr.Should().Contain($"  {id}");
-        _fake.Retrieved.Should().BeEmpty();
+        _fake.ReadsById.Should().BeEmpty();
         _written.Should().Equal(id);
     }
 
@@ -266,11 +287,12 @@ public sealed class UpdatePreviewCommandTests
             ColumnValueTestSupport.Text("secret"), ColumnValueTestSupport.Text("writeonly"), ColumnValueTestSupport.Text("code"),
             ColumnValueTestSupport.Choice("industrycode", 1, 2), ColumnValueTestSupport.Currency("revenue", 2),
             ColumnValueTestSupport.Decimal("price", 2), ColumnValueTestSupport.Lookup("primarycontactid", "contact"),
+            ColumnValueTestSupport.Lookup("customerid", "account", "contact"),
             ColumnValueTestSupport.Date("birthdate", DateTimeBehavior.DateOnly, DateTimeFormat.DateOnly),
             ColumnValueTestSupport.Date("createdon", DateTimeBehavior.UserLocal, DateTimeFormat.DateAndTime),
             ColumnValueTestSupport.YesNo("donotemail"), ColumnValueTestSupport.MultiChoice("interests"), ColumnValueTestSupport.MultiChoice("morechoices"),
             new ImageAttributeMetadata { LogicalName = "entityimage" }, new LookupAttributeMetadata { LogicalName = "partylist" });
-        return Task.FromResult(new ServiceCollection()
+        return Task.FromResult(new ServiceCollection().AddEnvironmentConfirmation()
             .AddSingleton<IDataQueryService>(new DataQueryService(
                 _fake.CreatePool(), FilterTestColumns.Provider(read), NullLogger<DataQueryService>.Instance))
             .AddSingleton<IDataUpdateValueService>(new DataUpdateValueService(written.Object))

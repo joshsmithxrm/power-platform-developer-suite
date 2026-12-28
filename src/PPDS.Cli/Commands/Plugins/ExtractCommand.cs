@@ -1,4 +1,5 @@
 using System.CommandLine;
+using System.Text.Json;
 using Microsoft.Extensions.Logging;
 using PPDS.Cli.Infrastructure;
 using PPDS.Cli.Infrastructure.Errors;
@@ -16,7 +17,7 @@ public static class ExtractCommand
 {
     public static Command Create()
     {
-        var inputOption = new Option<FileInfo>("--input", "-i")
+        var inputOption = new Option<FileInfo>("--input")
         {
             Description = "Path to assembly (.dll) or plugin package (.nupkg)",
             Required = true
@@ -32,16 +33,21 @@ public static class ExtractCommand
             Description = "Solution unique name to add components to"
         };
 
-        var forceOption = new Option<bool>("--force", "-f")
+        var overwriteOption = new Option<bool>("--overwrite")
         {
-            Description = "Overwrite existing file without merging"
+            Description = "Replace an existing file instead of merging into it"
+        };
+
+        var stdoutOption = new Option<bool>("--stdout")
+        {
+            Description = "Print the configuration instead of writing the file. It is what would be written, so it is merged with an existing file unless --overwrite is given"
         };
 
         var registrationVersionOption = new Option<string?>("--registration-version")
         {
             Description = "Registration contract: 1.0 (legacy: deploy preserves omitted optional properties) or 2.0 " +
                 "(deploy resets omitted optional properties to PPDS defaults; extraction does not inherit earlier file overrides); " +
-                "defaults to the existing file version or 1.0. secureConfiguration is never written to the output; it is " +
+                "an existing file keeps its version unless you give this option, and a new file gets 2.0. secureConfiguration is never written to the output; it is " +
                 "write-only (never read back or compared), and under either version deploy preserves it when omitted, " +
                 "so it cannot be cleared by omission"
         };
@@ -63,7 +69,8 @@ public static class ExtractCommand
             inputOption,
             outputOption,
             solutionOption,
-            forceOption,
+            overwriteOption,
+            stdoutOption,
             referenceDirOption,
             registrationVersionOption
         };
@@ -76,14 +83,14 @@ public static class ExtractCommand
             var input = parseResult.GetValue(inputOption)!;
             var output = parseResult.GetValue(outputOption);
             var solution = parseResult.GetValue(solutionOption);
-            var force = parseResult.GetValue(forceOption);
+            var overwrite = parseResult.GetValue(overwriteOption);
             var referenceDirs = parseResult.GetValue(referenceDirOption)
                 ?.Select(d => d.FullName)
                 .ToArray();
             var globalOptions = GlobalOptions.GetValues(parseResult);
 
-            return await ExecuteWithVersionAsync(input, output, solution, force, referenceDirs, globalOptions, cancellationToken,
-                parseResult.GetValue(registrationVersionOption));
+            return await ExecuteWithVersionAsync(input, output, solution, overwrite, referenceDirs, globalOptions, cancellationToken,
+                parseResult.GetValue(registrationVersionOption), parseResult.GetValue(stdoutOption));
         });
 
         return command;
@@ -93,16 +100,16 @@ public static class ExtractCommand
         FileInfo input,
         FileInfo? output,
         string? solution,
-        bool force,
+        bool overwrite,
         IReadOnlyList<string>? referenceDirs,
         GlobalOptionValues globalOptions,
         CancellationToken cancellationToken) =>
-        ExecuteWithVersionAsync(input, output, solution, force, referenceDirs, globalOptions, cancellationToken, null);
+        ExecuteWithVersionAsync(input, output, solution, overwrite, referenceDirs, globalOptions, cancellationToken, null);
 
     private static Task<int> ExecuteWithVersionAsync(
-        FileInfo input, FileInfo? output, string? solution, bool force,
+        FileInfo input, FileInfo? output, string? solution, bool overwrite,
         IReadOnlyList<string>? referenceDirs, GlobalOptionValues globalOptions,
-        CancellationToken cancellationToken, string? registrationVersion)
+        CancellationToken cancellationToken, string? registrationVersion, bool toStdout = false)
     {
         var writer = ServiceFactory.CreateOutputWriter(globalOptions);
 
@@ -137,9 +144,12 @@ public static class ExtractCommand
                 return Task.FromResult(ExitCodes.InvalidArguments);
             }
 
-            // Every path (first extract, --force, JSON output, merge) applies the image-name rule deploy and
+            // Every path (first extract, --overwrite, --stdout, merge) applies the image-name rule deploy and
             // diff apply, before anything is written, so extract never produces a file they refuse (#1753).
             PluginImageNames.EnsureUniqueConfigured(assemblyConfig, extracted: true);
+
+            foreach (var warning in assemblyConfig.ExtractionWarnings)
+                Console.Error.WriteLine($"Warning: {warning}");
 
             // Make path relative to output location
             var inputDir = input.DirectoryName ?? ".";
@@ -169,13 +179,16 @@ public static class ExtractCommand
             // Check for existing file and merge if not forced
             PluginRegistrationConfig config;
             var excludedSecrets = 0;
+            var resetsFromNowOn = false;
+            var isNew = false;
+            List<PluginAssemblyConfig> assemblies = [assemblyConfig];
             var existingFile = new FileInfo(outputPath);
 
-            if (existingFile.Exists && !force && !globalOptions.IsJsonMode)
+            if (existingFile.Exists && !overwrite)
             {
                 Console.Error.WriteLine("Merging with existing configuration...");
 
-                var existingContent = File.ReadAllText(outputPath);
+                var existingContent = TextFile.Read(outputPath);
                 var existingConfig = PluginRegistrationJson.Deserialize(existingContent);
                 excludedSecrets += PluginRegistrationJson.CountExcludedSecrets(existingConfig);
 
@@ -183,21 +196,28 @@ public static class ExtractCommand
                 {
                     // Merge: preserve deployment settings from existing, update code-derived values from fresh
                     PluginExtractionMergeService.MergeAssemblyConfig(assemblyConfig, existingConfig, registrationVersion);
+                    assemblies = PluginExtractionMergeService.WithOtherAssemblies(assemblyConfig, existingConfig);
                 }
 
-                var version = registrationVersion ?? existingConfig?.Version ?? "1.0";
+                var version = registrationVersion ?? existingConfig?.Version ?? PluginRegistrationContract.LegacyVersion;
+                resetsFromNowOn = version == PluginRegistrationContract.ReconciliationVersion && existingConfig?.Version != version;
                 config = new PluginRegistrationConfig
                 {
                     Schema = PublishedSchemas.PluginRegistrationUrlFor(version),
                     Version = version,
                     GeneratedAt = DateTimeOffset.UtcNow,
-                    Assemblies = [assemblyConfig],
+                    Assemblies = assemblies,
+                    // Extraction puts an assembly's Custom APIs under the assembly, so it says nothing about these.
+                    CustomApis = existingConfig?.CustomApis,
                     ExtensionData = existingConfig?.ExtensionData
                 };
             }
             else
             {
-                var version = registrationVersion ?? "1.0";
+                // A file that is replaced keeps its version, so that the next deploy does not start to reset values (#1666).
+                var version = registrationVersion ?? (existingFile.Exists ? RecordedVersion(TextFile.Read(outputPath)) : null);
+                isNew = version == null;
+                version ??= PluginRegistrationContract.ReconciliationVersion;
                 config = new PluginRegistrationConfig
                 {
                     Schema = PublishedSchemas.PluginRegistrationUrlFor(version),
@@ -207,25 +227,49 @@ public static class ExtractCommand
                 };
             }
 
-            excludedSecrets += PluginRegistrationJson.CountExcludedSecrets(config);
+            // Those of the other assemblies were counted with the existing file.
+            excludedSecrets += PluginRegistrationJson.CountExcludedSecrets(new PluginRegistrationConfig { Assemblies = [assemblyConfig] });
+            var kept = assemblies.Where(a => a != assemblyConfig).Select(a => a.Name).ToArray();
             var jsonContent = PluginRegistrationJson.SerializeForOutput(config);
 
-            if (globalOptions.IsJsonMode)
+            var stepCount = assemblyConfig.Types.Sum(t => t.Steps.Count);
+            if (!toStdout) File.WriteAllText(outputPath, jsonContent);
+
+            if (isNew)
+                Console.Error.WriteLine("New registration file, version 2.0: plugins deploy resets optional values that the file leaves out. " +
+                    "To keep them as they are in Dataverse, use --registration-version 1.0.");
+
+            // The version belongs to the whole file, so changing it also changes what a deploy does to the others.
+            if (resetsFromNowOn && kept.Length > 0)
+                Console.Error.WriteLine("Registration version 2.0 applies to the whole file: the next deploy also resets values left out for: " +
+                    string.Join(", ", kept));
+
+            // Both are kept, because they can differ. Extraction writes its own entry again, so the other one has to go.
+            foreach (var repeated in CustomApiDeploymentPlanner.FindRepeated(config))
             {
-                // Output to stdout for tool integration
-                if (writer is JsonOutputWriter jsonWriter)
+                var others = repeated.Assemblies.Where(a => a != assemblyConfig.Name).Distinct().ToArray();
+                if (others.Length == 0 || others.Length == repeated.Assemblies.Count) continue;
+                Console.Error.WriteLine($"{repeated.Describe()} plugins deploy refuses that. Delete " +
+                    $"{string.Join(" and ", others.Select(a => $"the one {CustomApiDeploymentPlanner.RepeatedCustomApi.Place(a)}"))}; " +
+                    $"extract writes the one under {assemblyConfig.Name} again.");
+            }
+
+            if (writer is JsonOutputWriter jsonWriter)
+            {
+                if (toStdout)
                     jsonWriter.WriteSuccess(PluginRegistrationJson.ToOutputElement(config), new { excludedSecrets });
                 else
-                    writer.WriteSuccess(PluginRegistrationJson.ToOutputElement(config));
+                    jsonWriter.WriteSuccess(new { path = outputPath, version = config.Version, assembly = assemblyConfig.Name,
+                        typeCount = assemblyConfig.Types.Count, stepCount, keptAssemblies = kept }, new { excludedSecrets });
             }
             else
             {
+                if (toStdout) Console.Out.WriteLine(jsonContent);
                 if (excludedSecrets > 0) Console.Error.WriteLine($"{excludedSecrets} secure configuration value(s) excluded from output.");
-                // Write to file
-                File.WriteAllText(outputPath, jsonContent);
                 Console.Error.WriteLine();
-                Console.Error.WriteLine($"Found {assemblyConfig.Types.Count} plugin type(s) with {assemblyConfig.Types.Sum(t => t.Steps.Count)} step(s)");
-                Console.Error.WriteLine($"Output: {outputPath}");
+                Console.Error.WriteLine($"Found {assemblyConfig.Types.Count} plugin type(s) with {stepCount} step(s)");
+                if (kept.Length > 0) Console.Error.WriteLine($"Also in the file, not extracted: {string.Join(", ", kept)}");
+                if (!toStdout) Console.Error.WriteLine($"Output: {outputPath}");
             }
 
             return Task.FromResult(ExitCodes.Success);
@@ -239,8 +283,30 @@ public static class ExtractCommand
     }
 
     /// <summary>
+    /// The version of a file that is about to be replaced: 1.0 when it names none, as everywhere, and null when it is not a
+    /// registration file of a known version. Only the version is read, because --overwrite also replaces a file that cannot be merged.
+    /// </summary>
+    private static string? RecordedVersion(string content)
+    {
+        try
+        {
+            using var document = JsonDocument.Parse(content, new JsonDocumentOptions { CommentHandling = JsonCommentHandling.Skip, AllowTrailingCommas = true });
+            if (document.RootElement.ValueKind != JsonValueKind.Object) return null;
+            // As when the file is merged: the case of the name does not matter, and the last one counts.
+            var version = document.RootElement.EnumerateObject()
+                .Where(property => property.Name.Equals("version", StringComparison.OrdinalIgnoreCase))
+                .Select(property => property.Value.ToString()).LastOrDefault(PluginRegistrationContract.LegacyVersion);
+            return version is PluginRegistrationContract.LegacyVersion or PluginRegistrationContract.ReconciliationVersion ? version : null;
+        }
+        catch (JsonException)
+        {
+            return null;
+        }
+    }
+
+    /// <summary>
     /// Merges deployment settings from existing config into fresh extracted config.
-    /// Preserves: solution, runAsUser, description, deployment, asyncAutoDelete, and any unknown fields.
+    /// Preserves: solution, runAsUser, description, deployment, asyncAutoDelete, enabled, and any unknown fields.
     /// </summary>
     private static void MergeAssemblyConfig(PluginAssemblyConfig fresh, PluginRegistrationConfig existing) =>
         PluginExtractionMergeService.MergeAssemblyConfig(fresh, existing);

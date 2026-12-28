@@ -1,25 +1,26 @@
 Description:
-  Update an existing Dataverse relationship
+  Update an existing one-to-many relationship. Only the cascade settings given change; the others keep their current values. The relationship is read and then written back whole: a change someone else makes in between is overwritten (last writer wins).
 
 Usage:
   ppds metadata relationship update [options]
 
 Options:
-  -s, --solution <solution>                                                    [Required] Solution unique name containing the relationship
-  --name <name>                                                                [Required] Schema name of the relationship to update
-  --cascade-delete <Active|Cascade|NoCascade|RemoveLink|Restrict|UserOwned>    Updated cascade behavior for delete
-  --cascade-assign <Active|Cascade|NoCascade|RemoveLink|Restrict|UserOwned>    Updated cascade behavior for assign
-  --cascade-merge <Active|Cascade|NoCascade|RemoveLink|Restrict|UserOwned>     Updated cascade behavior for merge
-  --cascade-reparent <Active|Cascade|NoCascade|RemoveLink|Restrict|UserOwned>  Updated cascade behavior for reparent
-  --cascade-share <Active|Cascade|NoCascade|RemoveLink|Restrict|UserOwned>     Updated cascade behavior for share
-  --cascade-unshare <Active|Cascade|NoCascade|RemoveLink|Restrict|UserOwned>   Updated cascade behavior for unshare
-  --dry-run                                                                    Validate only, do not persist changes
-  -p, --profile <profile>                                                      Authentication profile name
-  -env, --environment <environment>                                            Override the environment URL. Takes precedence over profile's bound environment.
-  -q, --quiet                                                                  Show only warnings and errors
-  -v, --verbose                                                                Show detailed output including debug messages
-  --debug                                                                      Show trace-level diagnostic output
-  --correlation-id <correlation-id>                                            Correlation ID for distributed tracing
-  -f, --output-format <Text|Json>                                              Output format [default: Text]
-  -?, -h, --help                                                               Show help and usage information
+  -s, --solution <solution>              [Required] Solution unique name containing the relationship
+  --name <name>                          [Required] Schema name of the relationship to update
+  --cascade-delete <cascade-delete>      New cascade behavior for delete: Cascade, RemoveLink or Restrict. Not given: kept as it is
+  --cascade-assign <cascade-assign>      New cascade behavior for assign: Active, Cascade, NoCascade or UserOwned. Not given: kept as it is
+  --cascade-merge <cascade-merge>        New cascade behavior for merge: Cascade or NoCascade. Not given: kept as it is
+  --cascade-reparent <cascade-reparent>  New cascade behavior for reparent: Active, Cascade, NoCascade or UserOwned. Not given: kept as it is
+  --cascade-share <cascade-share>        New cascade behavior for share: Active, Cascade, NoCascade or UserOwned. Not given: kept as it is
+  --cascade-unshare <cascade-unshare>    New cascade behavior for unshare: Active, Cascade, NoCascade or UserOwned. Not given: kept as it is
+  --dry-run                              Read the relationship's current cascade settings and show each setting before and after. Dependencies and server feasibility are not checked. No changes persisted.
+  -p, --profile <profile>                Authentication profile name
+  --confirm-env <confirm-env>            Confirm writing to this environment, by its full URL. Not needed for a sandbox, developer or trial environment, unless it is saved as Production
+  -e, -env, --environment <environment>  Override the environment URL. Takes precedence over profile's bound environment.
+  -q, --quiet                            Show only warnings and errors
+  -v, --verbose                          Show detailed output including debug messages
+  --debug                                Show trace-level diagnostic output
+  --correlation-id <correlation-id>      Correlation ID for distributed tracing
+  -f, --output-format <Text|Json>        Output format [default: Text]
+  -?, -h, --help                         Show help and usage information
 

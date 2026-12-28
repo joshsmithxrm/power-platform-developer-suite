@@ -10,7 +10,7 @@ namespace PPDS.Dataverse.Pooling.Strategies
     /// Avoids throttled connections and falls back to round-robin among available connections.
     /// If all connections are throttled, returns the connection with shortest remaining throttle time.
     /// </summary>
-    public sealed class ThrottleAwareStrategy : IConnectionSelectionStrategy
+    internal sealed class ThrottleAwareStrategy : IConnectionSelectionStrategy
     {
         private int _counter;
 

@@ -37,10 +37,6 @@ public sealed partial class MetadataLeaseLifetimeTests
 
     [Theory]
     [MemberData(nameof(Workflows))]
-    [Trait("AC", "AC-82")]
-    [Trait("AC", "AC-83")]
-    [Trait("AC", "AC-84")]
-    [Trait("AC", "AC-89")]
     public async Task SingleSlot_WorkflowsReturnEachLeaseBeforeNextOperation(string route, bool color, bool publish)
     {
         using var h = new Harness(route, color, publish);
@@ -59,7 +55,6 @@ public sealed partial class MetadataLeaseLifetimeTests
     }
 
     [Fact]
-    [Trait("AC", "AC-91")]
     public async Task PrefixLookup_UsesSeparateLeasesAndCachesAcrossDryRuns()
     {
         using var h = new Harness("table-create", false, true);
@@ -75,7 +70,6 @@ public sealed partial class MetadataLeaseLifetimeTests
     [InlineData("global-add")]
     [InlineData("column-add")]
     [InlineData("status-update")]
-    [Trait("AC", "AC-84")]
     public async Task ColorRead_MissingTarget_ReportsWriteNotConfirmed_AndSkipsPublication(string route)
     {
         // The write that carried the colour is committed; the read-back cannot find the option.
@@ -105,10 +99,6 @@ public sealed partial class MetadataLeaseLifetimeTests
 
     [Theory]
     [MemberData(nameof(FailureCases))]
-    [Trait("AC", "AC-83")]
-    [Trait("AC", "AC-84")]
-    [Trait("AC", "AC-87")]
-    [Trait("AC", "AC-91")]
     public async Task FailureAtEachStep_ReturnsLeasesAndStopsLaterWork(string route, bool color, bool publish, string stage, string fault)
     {
         // Capacity permits old nesting so the controls test failure semantics, not incidental saturation.
@@ -166,13 +156,11 @@ public sealed partial class MetadataLeaseLifetimeTests
 
     /// <summary>
     /// AC-146: once the insert/update that carried the colour is committed, every read-back failure (SDK fault,
-    /// cancellation, coded error, checkout failure) is WRITE_NOT_CONFIRMED, says what was written and, when requested,
+    /// cancellation, coded error, checkout failure) is MetadataAuthoring.WriteNotConfirmed, says what was written and, when requested,
     /// that publication was not attempted; the cause is the inner exception; the cache was invalidated after the write.
     /// </summary>
     [Theory]
     [MemberData(nameof(ReadBackFailures))]
-    [Trait("AC", "AC-87")]
-    [Trait("AC", "AC-146")]
     public async Task ColorReadBackFailure_AfterTheWrite_IsWriteNotConfirmed(string route, string stage, bool publish, string fault)
     {
         using var h = new Harness(route, true, publish, stage, fault, capacity: 8);
@@ -186,19 +174,18 @@ public sealed partial class MetadataLeaseLifetimeTests
         Assert.DoesNotContain("Synthetic SDK fault", error.Message); // a raw (non-PPDS) cause's text is never quoted
         Assert.NotEmpty(h.CacheEvents);
         Assert.DoesNotContain(h.AttemptedStages, s => s == "publish");
-        AssertCliEnvelope(error, MetadataErrorCodes.WriteNotConfirmed, 2);
+        AssertCliEnvelope(error, MetadataErrorCodes.WriteNotConfirmed, 12);
         h.AssertReturned();
     }
 
     /// <summary>
-    /// A read-back that fails because the sign-in expired is WRITE_NOT_CONFIRMED (exit 2) but keeps the
+    /// A read-back that fails because the sign-in expired is MetadataAuthoring.WriteNotConfirmed (exit 2) but keeps the
     /// re-authentication signal: Context["requiresReauthentication"] is true and the inner chain holds the auth failure.
     /// </summary>
     [Theory]
     [InlineData("global-add", "global-color-read")]
     [InlineData("status-update", "local-color-read")]
     [InlineData("column-add", "local-color-read")]
-    [Trait("AC", "AC-146")]
     public async Task ColorReadBackAuthFailure_KeepsTheReauthenticationSignal(string route, string stage)
     {
         using var h = new Harness(route, true, route != "global-add", stage, "auth", capacity: 8);
@@ -208,7 +195,7 @@ public sealed partial class MetadataLeaseLifetimeTests
         var cause = error.InnerException;
         while (cause != null && cause is not PPDS.Dataverse.Resilience.DataverseAuthenticationException) cause = cause.InnerException;
         Assert.Same(h.Injected, cause);
-        AssertCliEnvelope(error, MetadataErrorCodes.WriteNotConfirmed, 2);
+        AssertCliEnvelope(error, MetadataErrorCodes.WriteNotConfirmed, 12);
         h.AssertReturned();
     }
 
@@ -216,7 +203,6 @@ public sealed partial class MetadataLeaseLifetimeTests
     [Theory]
     [InlineData("status-update")]
     [InlineData("column-add")]
-    [Trait("AC", "AC-146")]
     public async Task PublishAuthFailure_AfterTheWrite_KeepsItsCodeExitAndSignal(string route)
     {
         using var h = new Harness(route, true, true, "publish", "auth", capacity: 8);
@@ -237,7 +223,6 @@ public sealed partial class MetadataLeaseLifetimeTests
     [InlineData("column-add")]
     [InlineData("column-update")]
     [InlineData("generic-local-add")]
-    [Trait("AC", "AC-146")]
     public async Task ColorNotStored_AfterTheWrite_IsWriteNotConfirmed_OnEveryPath(string route)
     {
         using var h = new Harness(route, true, route.StartsWith("status", StringComparison.Ordinal) || route.StartsWith("column", StringComparison.Ordinal), capacity: 8, ignoreColor: true);
@@ -255,7 +240,6 @@ public sealed partial class MetadataLeaseLifetimeTests
     [InlineData("table-create", "publisher")]
     [InlineData("table-create", "table-create")]
     [InlineData("table-create", "publish")]
-    [Trait("AC", "AC-87")]
     public async Task CheckoutFailures_PreserveCodedCauseAndCliClassification(string route, string stage)
     {
         using var h = new Harness(route, route != "table-create", true, stage, "checkout", capacity: 8);
@@ -269,7 +253,6 @@ public sealed partial class MetadataLeaseLifetimeTests
     [InlineData("global-update")]
     [InlineData("column-update")]
     [InlineData("status-update")]
-    [Trait("AC", "AC-88")]
     public async Task Payloads_ReadModesAndResultsRemainStable(string route)
     {
         using var h = new Harness(route, true, route != "global-update");
@@ -376,22 +359,18 @@ public sealed partial class MetadataLeaseLifetimeTests
         {
             if (stage.Contains("color", StringComparison.Ordinal) || stage.EndsWith("confirm", StringComparison.Ordinal))
                 return MetadataErrorCodes.WriteNotConfirmed; // After the committed write (AC-146, AC-148).
-            // #1761: a cancelled publish after the committed write is PUBLISH_NOT_COMPLETED, never a plain cancellation.
-            // (A status-reason remove writes no label and is outside #1761: its cancelled publish still propagates.)
-            if (stage == "publish" && fault is "cancel" or "checkout-cancel" && route != "status-remove") return MetadataErrorCodes.PublishNotCompleted;
-            if (stage == "publish" && IsOptionWriteRoute(route)) return PublishAfterWrite;
-            if (route == "column-add" && stage == "insert")
-                return fault == "coded" ? null : MetadataErrorCodes.SdkOperationFailed; // Existing try also owns checkout.
-            if (fault == "checkout" && CodedAcquisitionBoundaries().Any(row => (string)row[0] == route && (string)row[1] == stage))
+            // #1761: a cancelled publish after the committed write is MetadataAuthoring.PublishNotCompleted, never a plain cancellation.
+            if (stage == "publish" && fault is "cancel" or "checkout-cancel") return MetadataErrorCodes.PublishNotCompleted;
+            if (stage == "publish") return PublishAfterWrite;
+            var isWrite = stage is "insert" or "option-update" or "option-remove" or "status-insert" or "table-create";
+            if (fault == "cancel" && isWrite) return MetadataErrorCodes.WriteNotConfirmed; // Sent, so the outcome is unknown (#2047).
+            if (fault == "checkout" && (isWrite || CodedAcquisitionBoundaries().Any(row => (string)row[0] == route && (string)row[1] == stage)))
                 return ErrorCodes.Connection.Timeout;
             if (fault.StartsWith("checkout", StringComparison.Ordinal)) return null;
             if (stage is "status-target" or "local-target")
                 return fault == "cancel" ? null : MetadataErrorCodes.EntityNotFound; // Existing list readers wrap coded errors too.
             if (fault == "coded") return null;
-            // Status/local update and remove writes let cancellation propagate (CONSTITUTION R2) rather than
-            // reporting it as SDK_OPERATION_FAILED.
-            if (fault == "cancel" && stage is "option-update" or "option-remove") return null;
-            return stage is "option-update" or "option-remove" or "status-insert"
+            return stage is "option-update" or "option-remove" or "status-insert" || (route == "column-add" && stage == "insert")
                 ? MetadataErrorCodes.SdkOperationFailed : null;
         }
 
@@ -595,8 +574,6 @@ public sealed partial class MetadataLeaseLifetimeTests
 
         /// <summary>Marker: a publish failure after a committed option write (message names what was written).</summary>
         internal const string PublishAfterWrite = "publish-after-write";
-
-        internal static bool IsOptionWriteRoute(string route) => route is "status-add" or "status-update" or "column-add" or "column-update";
 
         private void AssertColorParameter(OrganizationRequest request)
         {

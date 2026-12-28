@@ -2,7 +2,10 @@ import * as vscode from 'vscode';
 import { CancellationTokenSource } from 'vscode-jsonrpc/node';
 
 import type { DaemonClient } from '../daemonClient.js';
+import { describeWriteError, sendWrite } from '../utils/confirmedWrite.js';
+import type { SyncStatisticsDto } from '../types.js';
 import { handleAuthError } from '../utils/errorUtils.js';
+import { showErrorWithReport } from '../utils/errorNotify.js';
 import { buildMakerUrl } from '../commands/browserCommands.js';
 
 import { WebviewPanelBase } from './WebviewPanelBase.js';
@@ -168,9 +171,13 @@ export class ConnectionReferencesPanel extends WebviewPanelBase<ConnectionRefere
         await this.loadConnectionReferences();
     }
 
-    protected override async onEnvironmentChanged(): Promise<void> {
-        // Reset solution filter to default on environment change (CR-09)
+    protected override showLoading(): void {
+        // The chosen solution belongs to the previous environment. The default one has the same id everywhere (CR-09).
         this.solutionFilter = DEFAULT_SOLUTION_ID;
+        super.showLoading();
+    }
+
+    protected override async onEnvironmentChanged(): Promise<void> {
         void this.loadSolutionList();
         await this.loadConnectionReferences();
     }
@@ -210,6 +217,7 @@ export class ConnectionReferencesPanel extends WebviewPanelBase<ConnectionRefere
                 })),
                 totalCount: result.totalCount ?? result.references.length,
                 filtersApplied: result.filtersApplied ?? [],
+                connectionStatusError: result.connectionStatusError,
             });
         } catch (error) {
             if (signal.aborted || !isCurrent()) return;
@@ -225,7 +233,7 @@ export class ConnectionReferencesPanel extends WebviewPanelBase<ConnectionRefere
     }
 
     private async loadConnectionReferenceDetail(logicalName: string): Promise<void> {
-        const isCurrent = this.beginRequest('detail');
+        const isCurrent = this.beginRequest(`detail:${logicalName}`); // Several rows can be open.
         try {
             const result = await this.daemon.connectionReferencesGet(logicalName, this.environmentUrl, this.profileName);
             if (!isCurrent()) return;
@@ -253,6 +261,7 @@ export class ConnectionReferencesPanel extends WebviewPanelBase<ConnectionRefere
                     })),
                     connectionOwner: ref.connectionOwner,
                     connectionIsShared: ref.connectionIsShared,
+                    connectionStatusError: result.connectionStatusError,
                     // Propagate flow count to the detail DTO for status colum update
                     flowCount: ref.flows.length,
                     hasHealthWarning: !ref.isBound || ref.connectionStatus?.toLowerCase() === 'error',
@@ -266,7 +275,7 @@ export class ConnectionReferencesPanel extends WebviewPanelBase<ConnectionRefere
     }
 
     private async runAnalysis(): Promise<void> {
-        const isCurrent = this.beginRequest('analysis');
+        const isCurrent = this.beginRequest('list'); // The analysis takes the place of the list.
         try {
             this.postMessage({ command: 'loading' });
             const result = await this.daemon.connectionReferencesAnalyze(this.environmentUrl, this.profileName);
@@ -317,7 +326,11 @@ export class ConnectionReferencesPanel extends WebviewPanelBase<ConnectionRefere
     }
 
     private async syncDeploymentSettings(): Promise<void> {
-        if (!this.solutionFilter) {
+        const counts = (c: SyncStatisticsDto): string => `+${c.added} -${c.removed} =${c.preserved}`;
+        // The user can pick another environment before the file is chosen. The sync is for the one it was started on.
+        const { solutionFilter, environmentUrl, profileName } = this;
+        const environment = this.environmentDisplayName ?? environmentUrl;
+        if (!solutionFilter) {
             vscode.window.showWarningMessage('Please select a solution before syncing deployment settings.');
             return;
         }
@@ -338,17 +351,17 @@ export class ConnectionReferencesPanel extends WebviewPanelBase<ConnectionRefere
             const result = await vscode.window.withProgress(
                 {
                     location: vscode.ProgressLocation.Notification,
-                    title: 'Syncing deployment settings\u2026',
+                    title: `Syncing deployment settings of ${environment}…`,
                     cancellable: true,
                 },
                 async (_progress, progressToken) => {
                     const tokenDisposable = progressToken.onCancellationRequested(() => cts.cancel());
                     try {
                         return await this.daemon.environmentVariablesSyncDeploymentSettings(
-                            this.solutionFilter!,
+                            solutionFilter,
                             uri.fsPath,
-                            this.environmentUrl,
-                            this.profileName,
+                            environmentUrl,
+                            profileName,
                             cts.token,
                         );
                     } finally {
@@ -358,18 +371,16 @@ export class ConnectionReferencesPanel extends WebviewPanelBase<ConnectionRefere
             );
 
             this.postMessage({
-                command: 'deploymentSettingsSynced',
-                filePath: result.filePath,
-                envVars: result.environmentVariables,
-                connectionRefs: result.connectionReferences,
+                command: 'syncEnded',
+                text: `Sync of ${environment} complete.  Env vars: ${counts(result.environmentVariables)}  Connection refs: ${counts(result.connectionReferences)}`,
             });
         } catch (error) {
             if (cts.token.isCancellationRequested) {
-                this.postMessage({ command: 'error', message: 'Sync cancelled \u2014 the operation timed out or was cancelled by the user.' });
+                this.postMessage({ command: 'syncEnded', text: `Sync of ${environment} cancelled: it timed out or you cancelled it.` });
                 return;
             }
             const msg = error instanceof Error ? error.message : String(error);
-            this.postMessage({ command: 'error', message: `Sync failed: ${msg}` });
+            this.postMessage({ command: 'syncEnded', text: `Sync of ${environment} failed: ${msg}` });
         } finally {
             clearTimeout(timeout);
             cts.dispose();
@@ -407,14 +418,26 @@ export class ConnectionReferencesPanel extends WebviewPanelBase<ConnectionRefere
     }
 
     private async bindConnection(logicalName: string, connectionId: string | null): Promise<void> {
+        const sameEnvironment = this.captureEnvironment();
+        const target = this.writeTarget();
+        const environment = target.environmentName;
         try {
-            const result = await this.daemon.connectionReferencesBind(
-                logicalName,
-                connectionId,
-                this.environmentUrl,
-                this.profileName,
+            const result = await sendWrite(
+                target,
+                connectionId ? `Bind a connection to ${logicalName}?` : `Clear the connection of ${logicalName}?`,
+                connectionId ? 'Bind' : 'Clear',
+                confirm => this.daemon.connectionReferencesBind(logicalName, connectionId, target.environmentUrl, target.profileName, confirm),
             );
+            if (result === 'cancelled') {
+                if (sameEnvironment()) this.postMessage({ command: 'bindCancelled' });
+                return;
+            }
             const ref = result.reference;
+            if (!sameEnvironment()) {
+                // The page shows another environment, which may have a reference with this name too.
+                void vscode.window.showInformationMessage(`Connection ${ref.isBound ? 'bound to' : 'cleared on'} ${ref.logicalName} in ${environment}.`);
+                return;
+            }
             this.postMessage({
                 command: 'connectionBound',
                 environmentId: this.environmentId,
@@ -443,7 +466,11 @@ export class ConnectionReferencesPanel extends WebviewPanelBase<ConnectionRefere
                 },
             });
         } catch (error) {
-            const msg = error instanceof Error ? error.message : String(error);
+            const msg = describeWriteError(error);
+            if (!sameEnvironment()) {
+                void showErrorWithReport(`Failed to bind a connection to ${logicalName} in ${environment}: ${msg}`);
+                return;
+            }
             this.postMessage({ command: 'error', message: `Failed to bind connection: ${msg}` });
         }
     }
@@ -499,6 +526,8 @@ export class ConnectionReferencesPanel extends WebviewPanelBase<ConnectionRefere
     </div>
     ${getEnvironmentPickerHtml()}
 </div>
+
+<div id="connection-status-error" role="status" style="display:none; background: var(--vscode-inputValidation-warningBackground, #352a05); border-bottom: 1px solid var(--vscode-inputValidation-warningBorder, #b89500); color: var(--vscode-foreground); padding: 6px 12px; font-size: 12px;"></div>
 
 <div class="content" id="content">
     <div class="empty-state" id="empty-state">Loading connection references...</div>

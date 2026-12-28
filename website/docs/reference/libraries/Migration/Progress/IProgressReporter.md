@@ -63,4 +63,3 @@ Gets or sets the operation name for completion messages (e.g., "Export", "Import
 
 A no-op reporter that silently discards all progress reports.
 Use as a null object: `reporter ?? IProgressReporter.Silent`.
-

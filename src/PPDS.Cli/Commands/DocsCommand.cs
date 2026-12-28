@@ -11,7 +11,7 @@ public static class DocsCommand
     /// <summary>
     /// URL to the CLI documentation.
     /// </summary>
-    public const string DocsUrl = "https://joshsmithxrm.github.io/ppds-docs/";
+    public const string DocsUrl = "https://joshsmithxrm.github.io/power-platform-developer-suite/";
 
     /// <summary>
     /// Creates the 'docs' command.

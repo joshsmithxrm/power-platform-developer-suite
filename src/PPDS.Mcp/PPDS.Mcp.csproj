@@ -13,10 +13,6 @@
          no framework-specific APIs, so cross-framework reference is safe. -->
     <NoWarn>$(NoWarn);NU1702</NoWarn>
 
-    <!-- MinVer Configuration -->
-    <MinVerTagPrefix>Mcp-v</MinVerTagPrefix>
-    <MinVerDefaultPreReleaseIdentifiers>alpha.0</MinVerDefaultPreReleaseIdentifiers>
-
     <!-- .NET Tool Configuration -->
     <PackAsTool>true</PackAsTool>
     <ToolCommandName>ppds-mcp-server</ToolCommandName>
@@ -31,7 +27,14 @@
     <PackageProjectUrl>https://github.com/joshsmithxrm/power-platform-developer-suite</PackageProjectUrl>
     <RepositoryUrl>https://github.com/joshsmithxrm/power-platform-developer-suite</RepositoryUrl>
     <RepositoryType>git</RepositoryType>
+    <PackageReadmeFile>README.md</PackageReadmeFile>
+    <PackageIcon>icon.png</PackageIcon>
   </PropertyGroup>
+
+  <ItemGroup>
+    <None Include="README.md" Pack="true" PackagePath="\" />
+    <None Include="..\PPDS.Extension\images\icon.png" Pack="true" PackagePath="\" Visible="false" />
+  </ItemGroup>
 
   <ItemGroup>
     <InternalsVisibleTo Include="PPDS.Mcp.Tests" />
@@ -44,7 +47,6 @@
     <ProjectReference Include="..\PPDS.Auth\PPDS.Auth.csproj" />
     <ProjectReference Include="..\PPDS.Cli\PPDS.Cli.csproj" />
     <ProjectReference Include="..\PPDS.Dataverse\PPDS.Dataverse.csproj" />
-    <ProjectReference Include="..\PPDS.Query\PPDS.Query.csproj" />
     <ProjectReference Include="..\PPDS.Migration\PPDS.Migration.csproj" />
     <!-- PPDS architectural enforcement analyzers -->
     <ProjectReference Include="..\PPDS.Analyzers\PPDS.Analyzers.csproj"

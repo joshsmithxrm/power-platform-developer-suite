@@ -8,7 +8,7 @@ using System.Xml.Linq;
 using Microsoft.Extensions.Logging;
 using Microsoft.Xrm.Sdk;
 using Microsoft.Xrm.Sdk.Query;
-using PPDS.Dataverse.Generated;
+using PPDS.Migration.Constants;
 using PPDS.Dataverse.Pooling;
 using PPDS.Migration.Models;
 
@@ -18,7 +18,7 @@ namespace PPDS.Migration.UserMapping
     /// Generates user mapping files for cross-environment migration.
     /// Matches users by Azure AD Object ID or domain name.
     /// </summary>
-    public class UserMappingGenerator : IUserMappingGenerator
+    internal class UserMappingGenerator : IUserMappingGenerator
     {
         private readonly ILogger<UserMappingGenerator>? _logger;
 
@@ -202,7 +202,7 @@ namespace PPDS.Migration.UserMapping
                     result.IdentityConflicts.Count > 0
                         ? new XComment($" Not mapped: {result.NotMappedCount} source users, including {result.IdentityConflicts.Count} identity conflicts ({result.AmbiguousIdentityConflictCount} also ambiguous). Map these conflicts explicitly or acknowledge fallback to the importing user. ")
                         : result.NotMappedCount > 0
-                            ? new XComment($" Not mapped: {result.NotMappedCount} source users; with useCurrentUserAsDefault=\"true\" their records are assigned to the user who runs the import ")
+                            ? new XComment($" Not mapped: {result.NotMappedCount} source users; with useCurrentUserAsDefault=\"true\" their new records belong to the user who runs the import, and existing records keep their owner ")
                             : null,
                     result.IdentityConflicts.Count > 0
                         ? new XComment(" Keep every identityConflict entry. Add a mapping for its sourceId or set useCurrentUser=\"true\" on the entry. Older importers ignore these entries. Use this version or later. Regenerate older mapping files. ")
@@ -268,6 +268,8 @@ namespace PPDS.Migration.UserMapping
                         SystemUser.Fields.AccessMode,
                         SystemUser.Fields.BusinessUnitId
                     ),
+                    // Dataverse promises no order for a query that names none, so pages could overlap and miss a user.
+                    Orders = { new OrderExpression(SystemUser.Fields.SystemUserId, OrderType.Ascending) },
                     PageInfo = new PagingInfo
                     {
                         Count = pageSize,
@@ -325,7 +327,7 @@ namespace PPDS.Migration.UserMapping
     /// <summary>
     /// Interface for generating user mappings.
     /// </summary>
-    public interface IUserMappingGenerator
+    internal interface IUserMappingGenerator
     {
         /// <summary>
         /// Generates user mappings between source and target environments. Every source user is read, disabled ones
@@ -353,7 +355,7 @@ namespace PPDS.Migration.UserMapping
     /// <summary>
     /// Options for user mapping generation.
     /// </summary>
-    public class UserMappingOptions
+    internal class UserMappingOptions
     {
         /// <summary>
         /// Not used by <see cref="UserMappingGenerator"/>: disabled source users are always read and reported, and
@@ -365,7 +367,7 @@ namespace PPDS.Migration.UserMapping
     /// <summary>
     /// Result of user mapping generation.
     /// </summary>
-    public class UserMappingResult
+    internal class UserMappingResult
     {
         /// <summary>
         /// Gets or sets the number of users in the source environment, disabled users included.
@@ -433,7 +435,7 @@ namespace PPDS.Migration.UserMapping
     /// <summary>
     /// A source user whose domain name matches one or more enabled targets with different Entra object IDs.
     /// </summary>
-    public class UserMappingIdentityConflict
+    internal class UserMappingIdentityConflict
     {
         /// <summary>Gets or sets the source user whose mapping was withheld.</summary>
         public UserInfo Source { get; set; } = null!;
@@ -445,7 +447,7 @@ namespace PPDS.Migration.UserMapping
     /// <summary>
     /// A matched user mapping.
     /// </summary>
-    public class UserMappingMatch
+    internal class UserMappingMatch
     {
         /// <summary>
         /// Gets or sets the source user.
@@ -466,7 +468,7 @@ namespace PPDS.Migration.UserMapping
     /// <summary>
     /// A source user that matches more than one enabled target user and is therefore left unmapped.
     /// </summary>
-    public class UserMappingAmbiguity
+    internal class UserMappingAmbiguity
     {
         /// <summary>
         /// Gets or sets the source user.
@@ -487,7 +489,7 @@ namespace PPDS.Migration.UserMapping
     /// <summary>
     /// Information about a system user.
     /// </summary>
-    public class UserInfo
+    internal class UserInfo
     {
         /// <summary>
         /// Gets or sets the system user ID.

@@ -7,7 +7,7 @@ Get Power Automate maker URL for a flow
 ## Usage
 
 ```
-ppds flows url [options]
+ppds flows url <name> [options]
 ```
 
 ## Arguments

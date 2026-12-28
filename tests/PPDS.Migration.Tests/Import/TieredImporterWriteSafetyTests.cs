@@ -12,6 +12,7 @@ using PPDS.Migration.Import;
 using PPDS.Migration.Import.Handlers;
 using PPDS.Migration.Models;
 using PPDS.Migration.Progress;
+using PPDS.Tests.Shared;
 using Xunit;
 
 namespace PPDS.Migration.Tests.Import;
@@ -35,6 +36,7 @@ public class TieredImporterWriteSafetyTests
     public TieredImporterWriteSafetyTests()
     {
         _pool.Setup(p => p.Statistics).Returns(new PoolStatistics());
+        _pool.AnswerTableTypes();
         _pool.Setup(p => p.GetClientAsync(It.IsAny<DataverseClientOptions?>(), It.IsAny<string?>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(_client.Object);
 
@@ -185,12 +187,12 @@ public class TieredImporterWriteSafetyTests
     }
 
     [Theory]
-    [InlineData(ImportMode.Create, BulkOperationType.Create)]
-    [InlineData(ImportMode.Update, BulkOperationType.Update)]
-    [InlineData(ImportMode.Upsert, BulkOperationType.Upsert)]
-    public void ToBulkOperationType_MapsEachWritingMode(ImportMode mode, BulkOperationType expected)
+    [InlineData(ImportMode.Create, nameof(BulkOperationType.Create))]
+    [InlineData(ImportMode.Update, nameof(BulkOperationType.Update))]
+    [InlineData(ImportMode.Upsert, nameof(BulkOperationType.Upsert))]
+    public void ToBulkOperationType_MapsEachWritingMode(ImportMode mode, string expected)
     {
-        TieredImporter.ToBulkOperationType(mode).Should().Be(expected);
+        TieredImporter.ToBulkOperationType(mode).ToString().Should().Be(expected);
     }
 
     [Theory]

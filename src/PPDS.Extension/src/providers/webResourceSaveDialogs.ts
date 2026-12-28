@@ -1,6 +1,7 @@
 import * as vscode from 'vscode';
 
 import type { DaemonClient } from '../daemonClient.js';
+import { describeWriteError } from '../utils/confirmedWrite.js';
 
 import { createWebResourceUri, type ParsedWebResourceUri } from './webResourceUri.js';
 
@@ -47,11 +48,10 @@ export async function askConflictResolution(parsed: ParsedWebResourceUri): Promi
         { modal: true },
         'Save My Version',
         'Use Server Version',
-        'Cancel',
     );
     if (resolution === 'Save My Version') return 'overwrite';
     if (resolution === 'Use Server Version') return 'use-server';
-    return 'cancel';
+    return 'cancel'; // VS Code adds a Cancel button to every modal message
 }
 
 /**
@@ -63,7 +63,8 @@ export async function announceSave(
     parsed: ParsedWebResourceUri,
     envUrl: string,
     outcome: VerificationOutcome,
-    profileName?: string,
+    profileName: string | undefined,
+    onPublished: () => void,
 ): Promise<void> {
     try {
         if (outcome === 'unverified') {
@@ -81,17 +82,18 @@ export async function announceSave(
             return;
         }
 
-        const action = await vscode.window.showInformationMessage(`Saved: ${parsed.filename}`, 'Publish');
+        const action = await vscode.window.showInformationMessage(`Saved: ${parsed.filename} in ${new URL(envUrl).host}`, 'Publish');
         if (action !== 'Publish') return;
 
         try {
-            await daemon.webResourcesPublish([parsed.webResourceId], envUrl, profileName);
+            await daemon.webResourcesPublish([parsed.webResourceId], envUrl, profileName, envUrl);
         } catch (error) {
             void vscode.window.showErrorMessage(
-                `Saved "${parsed.filename}", but publishing failed: ${describeError(error)}`,
+                `Saved "${parsed.filename}", but publishing failed: ${describeWriteError(error)}`,
             );
             return;
         }
+        onPublished();
         void vscode.window.showInformationMessage(`Published: ${parsed.filename}`);
     } catch {
         // A notification failure must not surface as an unhandled rejection.
@@ -122,6 +124,13 @@ export function unknownModifiedOnError(filename: string): Error {
     return vscode.FileSystemError.Unavailable(
         `Cannot save "${filename}": the server did not report when it was last modified, ` +
         'so a conflicting change cannot be ruled out. Your changes were not saved.',
+    );
+}
+
+export function unknownVersionError(filename: string): Error {
+    return vscode.FileSystemError.Unavailable(
+        `Cannot save "${filename}": the server did not report its version, ` +
+        'so a change made during the save could be overwritten. Your changes were not saved.',
     );
 }
 

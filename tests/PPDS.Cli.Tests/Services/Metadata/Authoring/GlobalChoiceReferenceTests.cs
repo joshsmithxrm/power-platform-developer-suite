@@ -1,3 +1,4 @@
+using PPDS.Cli.Tests.TestHelpers;
 using System.CommandLine.Invocation;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Crm.Sdk.Messages;
@@ -8,7 +9,6 @@ using Microsoft.Xrm.Sdk.Query;
 using Moq;
 using PPDS.Auth.Credentials;
 using PPDS.Cli.Commands.Metadata.Attribute;
-using PPDS.Cli.Commands.Metadata.Column;
 using PPDS.Cli.Infrastructure.Errors;
 using PPDS.Cli.Services.Metadata.Authoring;
 using PPDS.Cli.Tests.Services.Shared;
@@ -101,7 +101,7 @@ public sealed class GlobalChoiceReferenceTests : IDisposable
         return client.Object;
     }
 
-    [Theory, Trait("AC", "AC-78"), Trait("AC", "AC-81")]
+    [Theory]
     [InlineData(SchemaColumnType.Choice, "NEW_SERVICETYPE", Stored, true)]
     [InlineData(SchemaColumnType.Choices, "new_servicetype", Stored, false)]
     [InlineData(SchemaColumnType.Choice, "new_ServiceType", "new_servicetype", false)]
@@ -114,7 +114,7 @@ public sealed class GlobalChoiceReferenceTests : IDisposable
         _catalog = [definition];
         var dto = Request(type, input);
         dto.Publish = publish;
-        dto.DefaultValue = 1;
+        if (type == SchemaColumnType.Choice) dto.DefaultValue = 1; // a multi-select choice keeps no default, and one is refused
         var result = await CreateAsync(dto);
         Assert.False(result.WasDryRun);
         Assert.Equal(input, dto.OptionSetName);
@@ -128,7 +128,7 @@ public sealed class GlobalChoiceReferenceTests : IDisposable
         EnumAttributeMetadata column;
         if (type == SchemaColumnType.Choice) column = Assert.IsType<PicklistAttributeMetadata>(create.Attribute);
         else column = Assert.IsType<MultiSelectPicklistAttributeMetadata>(create.Attribute);
-        Assert.Equal(1, column.DefaultFormValue);
+        Assert.Equal(type == SchemaColumnType.Choice ? 1 : null, column.DefaultFormValue);
         Assert.True(column.OptionSet.IsGlobal);
         Assert.Equal(canonical, column.OptionSet.Name);
         Assert.NotSame(definition, column.OptionSet);
@@ -139,7 +139,7 @@ public sealed class GlobalChoiceReferenceTests : IDisposable
         _cache.Verify(c => c.InvalidateEntity("account"), Times.Once);
     }
 
-    [Fact, Trait("AC", "AC-78")]
+    [Fact]
     public async Task ExactName_WinsOverCaseVariant()
     {
         // Include an unrelated Boolean, and an earlier case variant, ahead of the exact name.
@@ -150,7 +150,7 @@ public sealed class GlobalChoiceReferenceTests : IDisposable
         Assert.Equal(Stored, Assert.IsType<PicklistAttributeMetadata>(create.Attribute).OptionSet.Name);
     }
 
-    [Theory, Trait("AC", "AC-79")]
+    [Theory]
     [InlineData("absent", MetadataErrorCodes.OptionNotFound)]
     [InlineData("ambiguous", MetadataErrorCodes.InvalidConstraint)]
     [InlineData("duplicate-exact", MetadataErrorCodes.InvalidConstraint)]
@@ -172,7 +172,7 @@ public sealed class GlobalChoiceReferenceTests : IDisposable
         AssertLookupOnly();
     }
 
-    [Theory, Trait("AC", "AC-79")]
+    [Theory]
     [InlineData("boolean")]
     [InlineData("state")]
     [InlineData("status")]
@@ -195,7 +195,7 @@ public sealed class GlobalChoiceReferenceTests : IDisposable
         AssertLookupOnly();
     }
 
-    [Fact, Trait("AC", "AC-80")]
+    [Fact]
     public async Task ConsecutiveCreates_ReadCurrentCatalog()
     {
         var dto = Request(SchemaColumnType.Choices, "NEW_SERVICETYPE");
@@ -208,7 +208,7 @@ public sealed class GlobalChoiceReferenceTests : IDisposable
         Assert.Equal(2, _requests.OfType<RetrieveAllOptionSetsRequest>().Count());
     }
 
-    [Fact, Trait("AC", "AC-80")]
+    [Fact]
     public async Task CatalogLease_IsReturnedBeforeCreateCheckout()
     {
         await CreateAsync(Request(SchemaColumnType.Choice, Stored));
@@ -222,7 +222,7 @@ public sealed class GlobalChoiceReferenceTests : IDisposable
         }, _leaseEvents);
     }
 
-    [Fact, Trait("AC", "AC-81")]
+    [Fact]
     public async Task Publish_ObtainsLeaseAfterCreateLeaseIsReturned()
     {
         _cache.Setup(c => c.InvalidateEntity("account")).Callback(() => _leaseEvents.Add("invalidate"));
@@ -238,7 +238,7 @@ public sealed class GlobalChoiceReferenceTests : IDisposable
         }, _leaseEvents);
     }
 
-    [Theory, Trait("AC", "AC-80")]
+    [Theory]
     [InlineData("timeout", ErrorCodes.Connection.Timeout)]
     [InlineData("configuration", ErrorCodes.Validation.InvalidValue)]
     [InlineData("missing-argument", ErrorCodes.Validation.RequiredField)]
@@ -260,7 +260,7 @@ public sealed class GlobalChoiceReferenceTests : IDisposable
         _cache.VerifyNoOtherCalls();
     }
 
-    [Theory, Trait("AC", "AC-80")]
+    [Theory]
     [InlineData("sdk")]
     [InlineData("auth")]
     [InlineData("custom-auth-code")]
@@ -306,7 +306,7 @@ public sealed class GlobalChoiceReferenceTests : IDisposable
         AssertLookupOnly();
     }
 
-    [Theory, Trait("AC", "AC-80")]
+    [Theory]
     [InlineData("wrong-type")]
     [InlineData("no-definitions")]
     [InlineData("null-response")]
@@ -324,7 +324,7 @@ public sealed class GlobalChoiceReferenceTests : IDisposable
         AssertLookupOnly();
     }
 
-    [Theory, Trait("AC", "AC-81")]
+    [Theory]
     [InlineData(SchemaColumnType.Choice)]
     [InlineData(SchemaColumnType.Choices)]
     [InlineData(SchemaColumnType.Boolean)]
@@ -346,7 +346,7 @@ public sealed class GlobalChoiceReferenceTests : IDisposable
         else Assert.IsType<StringAttributeMetadata>(create.Attribute);
     }
 
-    [Fact, Trait("AC", "AC-81")]
+    [Fact]
     public async Task DryRunAndInputErrors_SkipCatalog()
     {
         var dto = Request(SchemaColumnType.Choice, Stored);
@@ -361,7 +361,7 @@ public sealed class GlobalChoiceReferenceTests : IDisposable
         _cache.VerifyNoOtherCalls();
     }
 
-    [Fact, Trait("AC", "AC-81")]
+    [Fact]
     public async Task Guard_PrecedesAllLookups()
     {
         var blocked = new DataverseMetadataAuthoringService(_pool.Object, new SchemaValidator(), new ActiveFakeShakedownGuard(), baseLanguage: new FixedOrganizationBaseLanguage(1033));
@@ -370,11 +370,8 @@ public sealed class GlobalChoiceReferenceTests : IDisposable
         _pool.VerifyNoOtherCalls();
     }
 
-    [Theory, Trait("AC", "AC-78")]
-    [InlineData(false, "--choice")]
-    [InlineData(false, "--option-set-name")]
-    [InlineData(true, "--option-set-name")]
-    public async Task CliActions_PreserveSpellingAndAttachStoredName(bool deprecatedColumn, string flag)
+    [Fact]
+    public async Task CliActions_PreserveSpellingAndAttachStoredName()
     {
         const string input = "New_sErViCeType";
         var adapter = new Mock<IMetadataAuthoringService>(MockBehavior.Strict);
@@ -387,12 +384,10 @@ public sealed class GlobalChoiceReferenceTests : IDisposable
             });
 
         Task<ServiceProvider> Provider(CancellationToken _) =>
-            Task.FromResult(new ServiceCollection().AddSingleton(adapter.Object).BuildServiceProvider());
-        var command = deprecatedColumn
-            ? ColumnCommandGroup.CreateCreateCommand(Provider)
-            : AttributeCommandGroup.CreateCreateCommand(Provider);
+            Task.FromResult(new ServiceCollection().AddEnvironmentConfirmation().AddSingleton(adapter.Object).BuildServiceProvider());
+        var command = AttributeCommandGroup.CreateCreateCommand(Provider);
         var parsed = command.Parse(["--solution", "TestSolution", "--entity", "account", "--name", "new_TestField",
-            "--display-name", "Test", "--type", "Choice", flag, input, "--output-format", "Json"]);
+            "--display-name", "Test", "--type", "Choice", "--choice", input, "--output-format", "Json"]);
         Assert.Empty(parsed.Errors);
         var action = Assert.IsAssignableFrom<AsynchronousCommandLineAction>(parsed.Action);
         Assert.Equal(ExitCodes.Success, await action.InvokeAsync(parsed, _cancellation.Token));

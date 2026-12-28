@@ -22,7 +22,6 @@ public sealed class FormPlacementNoticeCommandTests
             .SetAttributeValue("datafieldname", "Name");
 
     [Fact]
-    [Trait("AC", "AC-70")]
     public async Task AddField_Json_HasOtherPlacementsAndEmptyNonCanonicalBindings()
     {
         var (exit, stdout, stderr) = await Run(AddFieldCommand.Create(Provider(null)),
@@ -38,7 +37,6 @@ public sealed class FormPlacementNoticeCommandTests
     }
 
     [Fact]
-    [Trait("AC", "AC-72")]
     public async Task AddField_Json_ReportsAssignedControlIdsAdditively()
     {
         var (exit, stdout, stderr) = await Run(AddFieldCommand.Create(Provider(null)),
@@ -65,7 +63,6 @@ public sealed class FormPlacementNoticeCommandTests
     }
 
     [Fact]
-    [Trait("AC", "AC-71")]
     public async Task AddField_Json_HasNonCanonicalBindingShape()
     {
         var (exit, stdout, stderr) = await Run(AddFieldCommand.Create(Provider(CaseVariantName)),
@@ -80,8 +77,6 @@ public sealed class FormPlacementNoticeCommandTests
     }
 
     [Fact]
-    [Trait("AC", "AC-70")]
-    [Trait("AC", "AC-71")]
     public async Task AddField_Text_NoticesGoToStderrOnly()
     {
         var (exit, stdout, stderr) = await Run(AddFieldCommand.Create(Provider(CaseVariantName)),

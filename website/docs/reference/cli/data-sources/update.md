@@ -7,7 +7,7 @@ Update a data source (no mutable attributes; see help)
 ## Usage
 
 ```
-ppds data-sources update [options]
+ppds data-sources update <name-or-id> [options]
 ```
 
 ## Arguments
@@ -22,7 +22,7 @@ ppds data-sources update [options]
 | --- | --- | --- | --- | --- |
 | `--correlation-id` |  | `string` |  | Correlation ID for distributed tracing |
 | `--debug` |  | `bool` |  | Show trace-level diagnostic output |
-| `--environment` | `-env` | `string` |  | Override the environment URL. Takes precedence over profile's bound environment. |
+| `--environment` | `-e` | `string` |  | Override the environment URL. Takes precedence over profile's bound environment. |
 | `--output-format` | `-f` | `OutputFormat` |  | Output format |
 | `--profile` | `-p` | `string` |  | Authentication profile name |
 | `--quiet` | `-q` | `bool` |  | Show only warnings and errors |

@@ -70,7 +70,7 @@ public static class ValidateCommand
                 writer.WriteError(new StructuredError(
                     ErrorCodes.Validation.FileNotFound,
                     $"File not found: {fullPath}"));
-                return ExitCodes.InvalidArguments;
+                return ExitCodes.NotFoundError;
             }
 
             await using var serviceProvider = await ProfileServiceFactory.CreateFromProfilesAsync(
@@ -92,7 +92,7 @@ public static class ValidateCommand
             }
 
             // Load settings file
-            var json = await File.ReadAllTextAsync(fullPath, cancellationToken);
+            var json = await TextFile.ReadAsync(fullPath, cancellationToken);
             var settings = JsonSerializer.Deserialize<DeploymentSettingsFile>(json, JsonReadOptions);
 
             if (settings == null)
@@ -169,7 +169,7 @@ public static class ValidateCommand
 
             // Return error exit code if there are errors (not just warnings)
             var hasErrors = result.Issues.Any(i => i.Severity == ValidationSeverity.Error);
-            return hasErrors ? ExitCodes.Failure : ExitCodes.Success;
+            return hasErrors ? ExitCodes.ValidationError : ExitCodes.Success;
         }
         catch (JsonException ex)
         {

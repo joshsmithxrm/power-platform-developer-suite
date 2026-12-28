@@ -7,7 +7,7 @@ namespace PPDS.Dataverse.Pooling.Strategies
     /// <summary>
     /// Selects the connection with the fewest active clients.
     /// </summary>
-    public sealed class LeastConnectionsStrategy : IConnectionSelectionStrategy
+    internal sealed class LeastConnectionsStrategy : IConnectionSelectionStrategy
     {
         /// <inheritdoc />
         public string SelectConnection(

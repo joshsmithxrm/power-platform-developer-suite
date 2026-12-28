@@ -100,7 +100,7 @@ public sealed class PrimaryIdLabelUpdateTests : IDisposable
         return client.Object;
     }
 
-    [Theory, Trait("AC", "AC-74"), Trait("AC", "AC-77")]
+    [Theory]
     [InlineData(true, false)]
     [InlineData(true, true)]
     [InlineData(false, true)]
@@ -119,7 +119,7 @@ public sealed class PrimaryIdLabelUpdateTests : IDisposable
         AssertSingleSlotOrder(expected);
     }
 
-    [Theory, Trait("AC", "AC-77")]
+    [Theory]
     [InlineData(true)]
     [InlineData(false)]
     public async Task SingleSlot_FailedOperationReturnsClient(bool cancelLookup)
@@ -138,7 +138,7 @@ public sealed class PrimaryIdLabelUpdateTests : IDisposable
         _cache.VerifyNoOtherCalls();
     }
 
-    [Theory, Trait("AC", "AC-77")]
+    [Theory]
     [InlineData(2)] // Authoritative table read.
     [InlineData(3)] // Update.
     public async Task SingleSlot_CheckoutFailureLeavesSlotFree(int checkout)
@@ -146,7 +146,8 @@ public sealed class PrimaryIdLabelUpdateTests : IDisposable
         _failedCheckout = checkout;
         _checkoutFault = new TimeoutException("Synthetic checkout timeout.");
         var failure = await Record.ExceptionAsync(() => UpdateAsync(NewRequest("New label", publish: true)));
-        Assert.Same(_checkoutFault, failure);
+        // The update connects like every other metadata write: a coded connection failure, with nothing sent.
+        Assert.Same(_checkoutFault, checkout == 3 ? Assert.IsAssignableFrom<PpdsException>(failure).InnerException : failure);
         var expected = new List<string> { "RetrieveAttribute" };
         if (checkout == 3) expected.Add("RetrieveEntity");
         expected.Add("checkout failed");
@@ -357,13 +358,11 @@ public sealed class PrimaryIdLabelUpdateTests : IDisposable
         _cache.VerifyNoOtherCalls();
     }
 
-    [Theory]
-    [InlineData("attribute")]
-    [InlineData("column")]
-    public void CliUpdate_AcceptsBothLabelFlags(string noun)
+    [Fact]
+    public void CliUpdate_AcceptsBothLabelFlags()
     {
         var root = MetadataCommandGroup.Create();
-        var parsed = root.Parse([noun, "update", "--solution", "TestSolution", "--entity", Table,
+        var parsed = root.Parse(["attribute", "update", "--solution", "TestSolution", "--entity", Table,
             "--column", Key, "--display-name", "New label", "--description", "New description"]);
         Assert.Empty(parsed.Errors);
         var update = parsed.CommandResult.Command;

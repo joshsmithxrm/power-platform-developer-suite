@@ -1,6 +1,6 @@
 # PPDS documentation site
 
-Edit the [Power Platform Developer Suite documentation](https://joshsmithxrm.github.io/ppds-docs/)
+Edit the [Power Platform Developer Suite documentation](https://joshsmithxrm.github.io/power-platform-developer-suite/)
 in [`website/` in the product repository](https://github.com/joshsmithxrm/power-platform-developer-suite/tree/main/website).
 The product's top-level `docs/` directory holds engineering and maintainer guides.
 
@@ -16,7 +16,7 @@ npm run check
 The check runs TypeScript, verifies the generated reference pages against
 [their provenance](validation/candidate-provenance.json), checks the screenshot
 manifest without taking screenshots, and builds the static site in `build/`.
-For local preview, run `npm start` and open <http://localhost:3000/ppds-docs/>.
+For local preview, run `npm start` and open <http://localhost:3000/power-platform-developer-suite/>.
 Use `npm run serve` to inspect a production build locally.
 
 ## Authoring
@@ -32,8 +32,10 @@ Use the [PPDS brand guide](../docs/BRAND.md) for product names, artwork, color t
 - For optional visual checks, see [audit capture](specs/audit-capture.md).
 
 Prepare future site builds and [distribution](https://github.com/joshsmithxrm/power-platform-developer-suite/blob/main/docs/CROSS-REPO.md)
-from this product directory. The standalone `ppds-docs` repository is frozen for retirement.
-Building or merging a product change does not publish the site.
+from this product directory. The former `ppds-docs` repository only forwards old addresses.
+[`website-deploy.yml`](https://github.com/joshsmithxrm/power-platform-developer-suite/blob/main/.github/workflows/website-deploy.yml)
+publishes the site when a change of `website/` reaches `main`. Hold a text about something that is not released yet
+until its release.
 
 ## Source and license
 

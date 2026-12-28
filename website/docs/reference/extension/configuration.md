@@ -5,4 +5,5 @@
 | Setting | Type | Default | Description |
 |---|---|---|---|
 | `ppds.autoStartDaemon` | `boolean` | `true` | Automatically start the ppds serve daemon when the extension activates |
-| `ppds.queryDefaultTop` | `number` | `100` | Default TOP value for SQL queries when none specified |
+| `ppds.daemon.allowPathFallback` | `boolean` | `false` | When the bundled ppds daemon is missing (and there is no development build), start a ppds found on PATH instead. Off by default. User settings only: a workspace cannot turn it on. The extension still refuses a daemon whose protocol version differs from its own; the log names the binary it started. |
+| `ppds.queryDefaultTop` | `number` | `100` | Rows that the Data Explorer loads when a query sets no limit of its own. The status line says when there are more. |

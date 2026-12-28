@@ -12,7 +12,7 @@ namespace PPDS.Dataverse.Configuration
     /// Environment variable binding is handled by the .NET configuration system.
     /// Set environment variable using the config path (e.g., Dataverse__Connections__0__ClientSecret).
     /// </remarks>
-    public static class SecretResolver
+    internal static class SecretResolver
     {
         /// <summary>
         /// Resolves a secret value from the configured sources.

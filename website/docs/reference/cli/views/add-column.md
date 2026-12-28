@@ -15,6 +15,7 @@ ppds views add-column [options]
 | Long | Short | Type | Default | Description |
 | --- | --- | --- | --- | --- |
 | `--column` | `-c` | `String[]` |  | [Required] Column to add. Format: 'attributename' or 'attributename:width' (default width 150). Repeatable. |
+| `--confirm-env` |  | `string` |  | Confirm writing to this environment, by its full URL. Not needed for a sandbox, developer or trial environment, unless it is saved as Production |
 | `--correlation-id` |  | `string` |  | Correlation ID for distributed tracing |
 | `--debug` |  | `bool` |  | Show trace-level diagnostic output |
 | `--entity` |  | `string` |  | [Required] Entity logical name (e.g., account) |
@@ -23,8 +24,9 @@ ppds views add-column [options]
 | `--profile` | `-p` | `string` |  | Authentication profile name |
 | `--publish` |  | `bool` |  | Publish the entity after the operation |
 | `--quiet` | `-q` | `bool` |  | Show only warnings and errors |
+| `--related-entity` |  | `string` |  | Table that has the columns, when the --via-relationship lookup can point to several |
 | `--solution` |  | `string` |  | Add the view to this solution after the operation |
 | `--verbose` | `-v` | `bool` |  | Show detailed output including debug messages |
 | `--via-relationship` |  | `string` |  | Lookup/relationship attribute to use for related-entity columns |
-| `--view` | `-v` | `string` |  | [Required] View name or ID |
+| `--view` |  | `string` |  | [Required] View name or ID |
 

@@ -263,6 +263,22 @@ public class UpdateCheckServiceTests : IDisposable
         result.Should().BeNull();
     }
 
+    [Fact]
+    public void GetLastKnownResult_ExpiredCache_IsStillReturned()
+    {
+        File.WriteAllText(_cacheFile, JsonSerializer.Serialize(new
+        {
+            currentVersion = "7.1.0", latestStableVersion = "7.2.0", stableUpdateAvailable = true,
+            checkedAt = DateTimeOffset.UtcNow.AddDays(-30)
+        }));
+        var svc = new UpdateCheckService(cachePath: _cacheFile) { RunningVersion = "7.1.0" };
+
+        svc.GetCachedResult().Should().BeNull();
+        svc.GetLastKnownResult()!.LatestStableVersion.Should().Be("7.2.0");
+        PPDS.Cli.Infrastructure.StartupUpdateNotifier.FormatNotification(svc.GetLastKnownResult())
+            .Should().StartWith("Update available: 7.2.0");
+    }
+
     // ─── New GetCachedResult tests (Task 5) ───────────────────────────────────
 
     [Fact]
@@ -386,7 +402,8 @@ public class UpdateCheckServiceTests : IDisposable
         var jsonOpts = new JsonSerializerOptions { PropertyNamingPolicy = JsonNamingPolicy.CamelCase };
         File.WriteAllText(_cacheFile, JsonSerializer.Serialize(oldResult, jsonOpts));
 
-        var handler = BuildHandler(MakeVersionsJson("1.0.0", "2.0.0"));
+        // The cache compares with the version of this build, so the newest version must stay out of its reach.
+        var handler = BuildHandler(MakeVersionsJson("1.0.0", "999.0.0"));
         var svc = new UpdateCheckService(handler: handler, cachePath: _cacheFile) { Clock = clock };
 
         svc.RefreshCacheInBackgroundIfStale("1.0.0");
@@ -566,7 +583,6 @@ public class UpdateCheckServiceTests : IDisposable
     [InlineData("not-a-version", "1.4.0,2.0.0-rc.1", false, "1.4.0")]
     // Up to date.
     [InlineData("1.4.0", "1.4.0", null, null)]
-    [Trait("AC", "AC-28")]
     public async Task SelectUpdateTargetAsync_CurrentChannel_FollowsSemVerLabel(
         string installed, string feed, bool? expectedPreRelease, string? expectedVersion)
     {
@@ -597,8 +613,6 @@ public class UpdateCheckServiceTests : IDisposable
     // Explicit --stable from a pre-release install still switches to the latest stable.
     [InlineData("2.0.0-rc.1", "1.4.0,2.0.0-rc.1,2.0.0-rc.2", UpdateChannel.Stable, false, "1.4.0")]
     [InlineData("1.5.0-rc.1", "1.4.0,1.5.0-rc.1,1.6.0", UpdateChannel.Stable, false, "1.6.0")]
-    [Trait("AC", "AC-29")]
-    [Trait("AC", "AC-30")]
     public async Task SelectUpdateTargetAsync_ExplicitChannel_Unchanged(
         string installed, string feed, UpdateChannel channel, bool expectedPreRelease, string expectedVersion)
     {
@@ -658,7 +672,6 @@ public class UpdateCheckServiceTests : IDisposable
     [InlineData("2.0.0-beta", true)]
     [InlineData("not-a-version", false)]
     [InlineData(null, false)]
-    [Trait("AC", "AC-28")]
     public void IsPreReleaseTrack_UsesSemVerLabelNotMinorParity(string? installed, bool expected)
     {
         UpdateTrack.IsPreReleaseTrack(installed).Should().Be(expected);

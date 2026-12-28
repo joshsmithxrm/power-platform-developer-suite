@@ -5,19 +5,20 @@ Usage:
   ppds data truncate [options]
 
 Options:
-  -e, --entity <entity>              [Required] Entity logical name to truncate (delete ALL records)
-  --dry-run                          Preview record count without deleting
-  --force                            Skip confirmation prompt (required for non-interactive execution)
-  --batch-size <batch-size>          Records per delete batch (default: 1000) [default: 1000]
-  --bypass-plugins <all|async|sync>  Bypass custom plugin execution: sync, async, or all (requires prvBypassCustomBusinessLogic privilege)
-  --bypass-flows                     Bypass Power Automate flow triggers
-  --continue-on-error                Continue deleting on individual record failures
-  -p, --profile <profile>            Profile name(s). For high-throughput pooling, specify multiple Application User profiles comma-separated (e.g., app1,app2,app3) - each profile multiplies API quota.
-  -env, --environment <environment>  Override the environment URL. Takes precedence over profile's bound environment.
-  -q, --quiet                        Show only warnings and errors
-  -v, --verbose                      Show detailed output including debug messages
-  --debug                            Show trace-level diagnostic output
-  --correlation-id <correlation-id>  Correlation ID for distributed tracing
-  -f, --output-format <Text|Json>    Output format [default: Text]
-  -?, -h, --help                     Show help and usage information
+  --entity <entity>                      [Required] Entity logical name to truncate (delete ALL records)
+  --dry-run                              Preview record count without deleting
+  --force                                Skip confirmation prompt (required for non-interactive execution)
+  --batch-size <batch-size>              Records per delete batch (default: 1000) [default: 1000]
+  --bypass-plugins <all|async|sync>      Bypass custom plugin execution: sync, async, or all (requires prvBypassCustomBusinessLogic privilege)
+  --bypass-flows                         Bypass Power Automate flow triggers
+  --continue-on-error                    Go on with the other records when a record fails. By default the command stops at the first error
+  -p, --profile <profile>                Profile name(s). For high-throughput pooling, specify multiple Application User profiles comma-separated (e.g., app1,app2,app3) - each profile multiplies API quota.
+  -e, -env, --environment <environment>  Override the environment URL. Takes precedence over profile's bound environment.
+  --confirm-env <confirm-env>            Confirm writing to this environment, by its full URL. Not needed for a sandbox, developer or trial environment, unless it is saved as Production
+  -q, --quiet                            Show only warnings and errors
+  -v, --verbose                          Show detailed output including debug messages
+  --debug                                Show trace-level diagnostic output
+  --correlation-id <correlation-id>      Correlation ID for distributed tracing
+  -f, --output-format <Text|Json>        Output format [default: Text]
+  -?, -h, --help                         Show help and usage information
 

@@ -15,6 +15,7 @@ ppds views remove-column [options]
 | Long | Short | Type | Default | Description |
 | --- | --- | --- | --- | --- |
 | `--column` | `-c` | `string` |  | [Required] Attribute name of the column to remove |
+| `--confirm-env` |  | `string` |  | Confirm writing to this environment, by its full URL. Not needed for a sandbox, developer or trial environment, unless it is saved as Production |
 | `--correlation-id` |  | `string` |  | Correlation ID for distributed tracing |
 | `--debug` |  | `bool` |  | Show trace-level diagnostic output |
 | `--entity` |  | `string` |  | [Required] Entity logical name (e.g., account) |
@@ -25,5 +26,5 @@ ppds views remove-column [options]
 | `--quiet` | `-q` | `bool` |  | Show only warnings and errors |
 | `--solution` |  | `string` |  | Add the view to this solution after the operation |
 | `--verbose` | `-v` | `bool` |  | Show detailed output including debug messages |
-| `--view` | `-v` | `string` |  | [Required] View name or ID |
+| `--view` |  | `string` |  | [Required] View name or ID |
 

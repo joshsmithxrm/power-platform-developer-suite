@@ -35,7 +35,6 @@ jobs:
             code:
               - '**'
               - '!docs/**'
-              - '!specs/**'
               - '!website/**'
               - '!skills/**'
               - '!.claude/**'
@@ -43,7 +42,7 @@ jobs:
               - '!src/PPDS.Extension/**'
               - '!tests/**/*.py'
             test_inputs:
-              - '{.claude/hooks/shakedown-safety.py,src/PPDS.Extension/src/daemonProtocol.ts,src/PPDS.Dataverse/CHANGELOG.md,tests/**/[Ff]ixtures/**}'
+              - '{src/PPDS.Extension/src/daemonProtocol.ts,CHANGELOG.md,tests/**/[Ff]ixtures/**}'
             extension:
               - '{src/PPDS.Extension/**,.nvmrc,package*.json,.github/workflows/build.yml}'
 

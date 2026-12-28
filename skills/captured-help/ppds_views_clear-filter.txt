@@ -5,16 +5,17 @@ Usage:
   ppds views clear-filter [options]
 
 Options:
-  -p, --profile <profile>            Authentication profile name
-  -e, --environment <environment>    Override the environment URL.
-  --entity <entity>                  [Required] Entity logical name (e.g., account)
-  -v, --view <view>                  [Required] View name or ID
-  --solution <solution>              Add the view to this solution after the operation
-  --publish                          Publish the entity after the operation
-  -q, --quiet                        Show only warnings and errors
-  -v, --verbose                      Show detailed output including debug messages
-  --debug                            Show trace-level diagnostic output
-  --correlation-id <correlation-id>  Correlation ID for distributed tracing
-  -f, --output-format <Text|Json>    Output format [default: Text]
-  -?, -h, --help                     Show help and usage information
+  -p, --profile <profile>                Authentication profile name
+  -e, -env, --environment <environment>  Override the environment URL.
+  --confirm-env <confirm-env>            Confirm writing to this environment, by its full URL. Not needed for a sandbox, developer or trial environment, unless it is saved as Production
+  --entity <entity>                      [Required] Entity logical name (e.g., account)
+  --view <view>                          [Required] View name or ID
+  --solution <solution>                  Add the view to this solution after the operation
+  --publish                              Publish the entity after the operation
+  -q, --quiet                            Show only warnings and errors
+  -v, --verbose                          Show detailed output including debug messages
+  --debug                                Show trace-level diagnostic output
+  --correlation-id <correlation-id>      Correlation ID for distributed tracing
+  -f, --output-format <Text|Json>        Output format [default: Text]
+  -?, -h, --help                         Show help and usage information
 

@@ -1,6 +1,7 @@
 using System.Net;
 using System.Net.Sockets;
 using System.Security.Authentication;
+using Microsoft.Identity.Client;
 using System.ServiceModel;
 using System.ServiceModel.Security;
 using System.Text;
@@ -65,9 +66,13 @@ public class WriteTransportTests
     {
         Exception[] evidence =
         [
+            new MsalServiceException("request_timeout", "Failed", new HttpRequestException("Failed")), // no token, so nothing was sent
             new EndpointNotFoundException("Failed"), new AuthenticationException(), new MessageSecurityException("Failed"),
             new ServerTooBusyException("Failed"), new FaultException("Rejected"),
-            new HttpRequestException(HttpRequestError.SecureConnectionError),
+            new HttpRequestException(HttpRequestError.SecureConnectionError), new HttpRequestException(HttpRequestError.ProxyTunnelError),
+            // The connection could not be opened, for whatever reason.
+            new HttpRequestException(HttpRequestError.ConnectionError, "Failed", new SocketException((int)SocketError.TimedOut)),
+            new HttpRequestException(HttpRequestError.ConnectionError, "Failed", new SocketException((int)SocketError.HostUnreachable)),
             new SocketException((int)SocketError.HostNotFound)
         ];
         foreach (var cause in evidence)

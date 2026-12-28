@@ -174,7 +174,7 @@ public sealed class ProfileStoreSharedFileSurfaceTests : IDisposable
             "auth/who" => () => handler.AuthWhoAsync(ct),
             "auth/select" => () => handler.AuthSelectAsync(name: "one", cancellationToken: ct),
             "env/list" => () => handler.EnvListAsync(cancellationToken: ct),
-            "env/select" => () => handler.EnvSelectAsync("dev", ct),
+            "env/select" => () => handler.EnvSelectAsync("dev", cancellationToken: ct),
             "env/who" => () => handler.EnvWhoAsync(ct),
             "profiles/create" => () => handler.ProfilesCreateAsync("DeviceCode", name: "new", cancellationToken: ct),
             "profiles/delete" => () => handler.ProfilesDeleteAsync(name: "one", cancellationToken: ct),
@@ -229,7 +229,7 @@ public sealed class ProfileStoreSharedFileSurfaceTests : IDisposable
 
         var (error, exitCode) = ExceptionMapper.MapWithExitCode(conflict);
         error.Code.Should().Be(ErrorCodes.Profile.ChangedElsewhere).And.Be("Profile.ChangedElsewhere");
-        exitCode.Should().Be(ExitCodes.Failure);
+        exitCode.Should().Be(ExitCodes.PreconditionFailed);
         error.Message.Should().Contain("Run the command again");
 
         using var services = new ServiceCollection().AddSingleton(stale).BuildServiceProvider();
@@ -262,7 +262,7 @@ public sealed class ProfileStoreSharedFileSurfaceTests : IDisposable
 
         var (error, exitCode) = ExceptionMapper.MapWithExitCode(locked);
         error.Code.Should().Be(ErrorCodes.Profile.Locked).And.Be("Profile.Locked");
-        exitCode.Should().Be(ExitCodes.Failure);
+        exitCode.Should().Be(ExitCodes.PreconditionFailed);
         error.Message.Should().Contain("another PPDS command");
 
         using var services = new ServiceCollection().AddSingleton(store).BuildServiceProvider();
@@ -602,6 +602,25 @@ public sealed class ProfileStoreSharedFileSurfaceTests : IDisposable
         (await configs.GetConfigAsync(DevUrl)).Should().NotBeNull();
     }
 
+    /// <summary>
+    /// Without its saved type, Dataverse decides how the environment is protected. Deleting a profile must not undo that
+    /// the user protected the environment.
+    /// </summary>
+    [Fact]
+    public async Task Delete_KeepsTheEnvironmentConfig_WhenItsSavedTypeProtectsTheEnvironment()
+    {
+        await SeedDevAsync();
+        using var store = new ProfileStore(_path);
+        using var configs = new EnvironmentConfigStore(ConfigPath);
+        await configs.SaveConfigAsync(DevUrl, type: EnvironmentType.Production);
+        var service = ServiceWithFakes(store, new Mock<ISecureCredentialStore>(), configs);
+
+        await service.DeleteProfileAsync("dev");
+
+        FileState().All.Select(p => p.Name).Should().Equal("keeper");
+        (await configs.GetConfigAsync(DevUrl))!.Type.Should().Be(EnvironmentType.Production);
+    }
+
     /// <summary>The profiles the deleting process had read still show another use of the environment, but the saved ones do not.</summary>
     [Fact]
     public async Task Delete_RemovesTheEnvironmentConfig_WhenNoSavedProfileUsesItAnyMore()
@@ -677,6 +696,6 @@ public sealed class ProfileStoreSharedFileSurfaceTests : IDisposable
         (await File.ReadAllBytesAsync(_path)).Should().Equal(content);
         (await File.ReadAllTextAsync(tokenCache)).Should().Be("placeholder");
         credentials.VerifyNoOtherCalls();
-        Directory.GetFiles(_dir).Should().BeEquivalentTo(new[] { _path, _path + ".lock", tokenCache });
+        Directory.GetFiles(_dir).Should().BeEquivalentTo(new[] { _path, tokenCache });
     }
 }

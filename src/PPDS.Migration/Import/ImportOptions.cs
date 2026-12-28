@@ -42,7 +42,10 @@ namespace PPDS.Migration.Import
         public bool BypassPowerAutomateFlows { get; set; } = false;
 
         /// <summary>
-        /// Gets or sets whether to continue on individual record failures.
+        /// Gets or sets whether to continue on individual record failures. When false, no further rows are sent to
+        /// any table after a row was rejected or left unconfirmed. Requests already sent finish. Tables that were written
+        /// completely still get their later steps (deferred lookups, files, state changes and links), unless a warning in
+        /// <see cref="ImportResult.Warnings"/> says that these were skipped.
         /// Default: true
         /// </summary>
         public bool ContinueOnError { get; set; } = true;
@@ -78,7 +81,7 @@ namespace PPDS.Migration.Import
 
         /// <summary>
         /// Gets or sets the user mappings for remapping user references.
-        /// Mappings and configured fallbacks apply to owners and other user references.
+        /// Mappings and the default user apply to owners and other user references.
         /// </summary>
         public UserMappingCollection? UserMappings { get; set; }
 
@@ -114,16 +117,18 @@ namespace PPDS.Migration.Import
         public bool SkipMissingColumns { get; set; } = false;
 
         /// <summary>
-        /// Gets or sets the current user's ID for fallback when user mappings can't resolve a reference.
+        /// Gets or sets the ID of the importing user. Set it so that an import leaves out users who are not in the mapping.
         /// </summary>
         /// <remarks>
         /// <para>
         /// When <see cref="UserMappings"/> has <see cref="UserMappingCollection.UseCurrentUserAsDefault"/> set to true,
-        /// and a user reference cannot be resolved through explicit mappings, this ID is used as the fallback.
+        /// and this ID is set, a user column other than the owner whose user is not in the mapping is left out of the
+        /// write, unless this import wrote that user. The ID itself is not written there. An owner is left out with or without it: see
+        /// <see cref="UserMappingCollection.UseCurrentUserAsDefault"/>.
         /// </para>
         /// <para>
         /// This should be set to the WhoAmI user ID of the importing service principal or user.
-        /// If not set and UseCurrentUserAsDefault is true, unmapped user references will be left unchanged.
+        /// If not set and UseCurrentUserAsDefault is true, unmapped user references other than the owner will be left unchanged.
         /// A per-source identity conflict acknowledgement requires verification against the target.
         /// Any supplied ID must agree with the verified caller for that operation.
         /// </para>
@@ -167,19 +172,6 @@ namespace PPDS.Migration.Import
         public ImportOutputManager? OutputManager { get; set; }
 
         /// <summary>
-        /// Gets or sets whether to resolve lookups to records outside the imported data by querying the
-        /// target environment. This setting is accepted but currently has no effect.
-        /// Default: false
-        /// </summary>
-        /// <remarks>
-        /// When true, the import adds one <see cref="Progress.ImportWarningCodes.ResolveExternalLookupsNotSupported"/>
-        /// warning to <see cref="ImportResult.Warnings"/> and reports it once as progress. Lookups to records
-        /// outside the imported data are not resolved by name and are handled by the other import rules
-        /// (such as filtering, mapping and deferral) exactly as when this is false.
-        /// </remarks>
-        public bool ResolveExternalLookups { get; set; } = false;
-
-        /// <summary>
         /// Gets or sets whether an optional lookup the importer cannot resolve is left unset and reported
         /// instead of failing the record.
         /// </summary>
@@ -220,7 +212,9 @@ namespace PPDS.Migration.Import
 
         /// <summary>
         /// Gets or sets whether to impersonate record owners during import.
-        /// When true, records are created/updated as the original owner using caller-object-id impersonation.
+        /// When true, each record is written as its mapped owner in the target, by setting <c>CallerId</c>
+        /// (the owner's <c>systemuserid</c>) on the pooled client. Records without a mapped owner are written
+        /// as the signed-in user.
         /// Default: false
         /// </summary>
         public bool ImpersonateOwners { get; set; } = false;

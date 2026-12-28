@@ -43,6 +43,7 @@ public static class SetPluginCommand
             assemblyOption,
             noneOption,
             CustomApisCommandGroup.ProfileOption,
+            EnvironmentConfirmation.Option,
             CustomApisCommandGroup.EnvironmentOption
         };
 
@@ -108,6 +109,7 @@ public static class SetPluginCommand
                 globalOptions.Debug,
                 ProfileServiceFactory.DefaultDeviceCodeCallback,
                 cancellationToken);
+            await EnvironmentConfirmation.EnsureAsync(serviceProvider, "custom-apis.set-plugin", globalOptions, cancellationToken);
 
             var customApiService = serviceProvider.GetRequiredService<ICustomApiService>();
 

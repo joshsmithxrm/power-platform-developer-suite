@@ -1,5 +1,6 @@
 using System;
 using FluentAssertions;
+using Microsoft.PowerPlatform.Dataverse.Client;
 using PPDS.Dataverse.Configuration;
 using PPDS.Dataverse.Pooling;
 using Xunit;
@@ -11,6 +12,30 @@ namespace PPDS.Dataverse.Tests.Configuration;
 /// </summary>
 public class ConnectionStringBuilderTests
 {
+    [Theory]
+    [InlineData(DataverseAuthType.ClientSecret, "http://contoso.crm.dynamics.com", "https://contoso.crm.dynamics.com")]
+    [InlineData(DataverseAuthType.Certificate, "http://contoso.crm.dynamics.com/", "https://contoso.crm.dynamics.com/")]
+    [InlineData(DataverseAuthType.OAuth, "HTTP://contoso.crm.dynamics.com:80", "https://contoso.crm.dynamics.com")]
+    [InlineData(DataverseAuthType.ClientSecret, "http://localhost:5555", "http://localhost:5555")]
+    [InlineData(DataverseAuthType.ClientSecret, "https://Contoso.crm.dynamics.com", "https://Contoso.crm.dynamics.com")]
+    public void Build_UsesHttps_ExceptForLoopback(DataverseAuthType authType, string configured, string used)
+    {
+        var connection = new DataverseConnection
+        {
+            Name = "Test",
+            AuthType = authType,
+            Url = configured,
+            ClientId = "12345678-1234-1234-1234-123456789012",
+            CertificateThumbprint = "ABC123",
+            RedirectUri = "http://localhost:8080"
+        };
+
+        var result = ConnectionStringBuilder.Build(connection, resolvedSecret: "my-secret");
+
+        result.Split(';').Should().Contain($"Url={used}");
+        connection.Url.Should().Be(configured);
+    }
+
     #region ClientSecret Authentication Tests
 
     [Fact]
@@ -243,6 +268,48 @@ public class ConnectionStringBuilderTests
         var act = () => ConnectionStringBuilder.Build(connection);
         act.Should().Throw<ConfigurationException>()
             .Where(ex => ex.Message.Contains("RedirectUri"));
+    }
+
+    #endregion
+
+    #region Authentication Type Tests
+
+    /// <summary>
+    /// The Dataverse client refuses a connection string whose AuthType it does not know, before it connects (#2500).
+    /// </summary>
+    [Fact]
+    public void Build_WritesOnlyAuthTypesThatTheDataverseClientKnows()
+    {
+        foreach (var authType in Enum.GetValues<DataverseAuthType>())
+        {
+            var connection = new DataverseConnection
+            {
+                Name = "Test",
+                AuthType = authType,
+                Url = "https://contoso.crm.dynamics.com",
+                ClientId = "12345678-1234-1234-1234-123456789012",
+                CertificateThumbprint = "ABC123",
+                RedirectUri = "http://localhost:8080"
+            };
+
+            var written = ConnectionStringBuilder.Build(connection, "secret").Split(';')[0];
+
+            Enum.GetNames<AuthenticationType>().Should().Contain(written.Replace("AuthType=", string.Empty));
+        }
+    }
+
+    [Fact]
+    public void Build_ThrowsOnUnknownAuthType()
+    {
+        var connection = new DataverseConnection
+        {
+            Name = "Test",
+            AuthType = (DataverseAuthType)3, // was ManagedIdentity in 1.x
+            Url = "https://contoso.crm.dynamics.com"
+        };
+
+        var act = () => ConnectionStringBuilder.Build(connection);
+        act.Should().Throw<ConfigurationException>().WithMessage("*Unknown authentication type: 3*");
     }
 
     #endregion

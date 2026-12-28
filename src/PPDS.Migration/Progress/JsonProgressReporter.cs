@@ -14,7 +14,7 @@ namespace PPDS.Migration.Progress
     /// Progress is written to the provided TextWriter (typically stderr) to keep
     /// stdout clean for command results, enabling piping without interference.
     /// </remarks>
-    public class JsonProgressReporter : IProgressReporter
+    internal class JsonProgressReporter : IProgressReporter
     {
         private readonly TextWriter _writer;
         private readonly JsonSerializerOptions _jsonOptions;
@@ -93,6 +93,10 @@ namespace PPDS.Migration.Progress
                 relationshipsSkipped = result.RelationshipsSkipped,
                 successCount = result.SuccessCount,
                 failureCount = result.FailureCount,
+                recordsFailed = result.EntityFailureCount,
+                recordsIncomplete = result.RecordsIncomplete,
+                emptyTables = result.EmptyTables.Count > 0 ? result.EmptyTables : null,
+                skippedTables = result.SkippedTables.Count > 0 ? result.SkippedTables : null,
                 unconfirmedCount = unconfirmed > 0 ? (int?)unconfirmed : null,
                 guidance = unconfirmed > 0 ? "Verify unconfirmed writes in the target before retrying." : null,
                 recordsUnconfirmed = result.RecordsUnconfirmed,

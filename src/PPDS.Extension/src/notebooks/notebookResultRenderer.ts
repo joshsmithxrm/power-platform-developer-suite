@@ -1,4 +1,5 @@
 import type { QueryResultResponse } from '../types.js';
+import { columnKey, columnLabel } from '../panels/webview/shared/query-columns.js';
 
 import { generateVirtualScrollScript } from './virtualScrollScript.js';
 
@@ -34,8 +35,7 @@ export function renderResultsHtml(result: QueryResultResponse, environmentUrl: s
     const headerCells = result.columns
         .map((col, idx) => {
             const isLast = idx === result.columns.length - 1;
-            const label = col.alias ?? col.displayName ?? col.logicalName;
-            return `<th class="header-cell${isLast ? ' last' : ''}">${escapeHtml(label)}</th>`;
+            return `<th class="header-cell${isLast ? ' last' : ''}">${escapeHtml(columnLabel(col))}</th>`;
         })
         .join('');
 
@@ -70,8 +70,7 @@ function prepareRowData(result: QueryResultResponse, environmentUrl: string | un
 
     return result.records.map(record => {
         return result.columns.map(col => {
-            const key = col.alias ?? col.logicalName;
-            const rawValue = record[key];
+            const rawValue = record[columnKey(col)];
 
             if (rawValue === null || rawValue === undefined) {
                 return { text: '' };

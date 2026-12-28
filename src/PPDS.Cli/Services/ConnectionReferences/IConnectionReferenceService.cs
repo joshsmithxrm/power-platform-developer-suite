@@ -83,7 +83,7 @@ public interface IConnectionReferenceService
     /// <returns>The updated connection reference info.</returns>
     /// <exception cref="PPDS.Cli.Infrastructure.Errors.PpdsException">
     /// Thrown when the connection reference does not exist (ErrorCode = Operation.NotFound)
-    /// or the update fails (ErrorCode = External.ServiceUnavailable).
+    /// or Dataverse refuses the update (ErrorCode = External.ServiceUnavailable). Any other failure is thrown as it is.
     /// </exception>
     Task<ConnectionReferenceInfo> BindAsync(
         string logicalName,
@@ -137,6 +137,12 @@ public sealed record FlowConnectionAnalysis
 {
     /// <summary>Gets all relationship entries.</summary>
     public required List<FlowConnectionRelationship> Relationships { get; init; }
+
+    /// <summary>Gets how many connection references were examined, however many flows use each.</summary>
+    public required int ConnectionReferenceCount { get; init; }
+
+    /// <summary>Gets how many flows were examined, including those that use no connection reference.</summary>
+    public required int FlowCount { get; init; }
 
     /// <summary>Gets the count of valid flow-to-CR relationships.</summary>
     public int ValidCount => Relationships.Count(r => r.Type == RelationshipType.FlowToConnectionReference);

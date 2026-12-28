@@ -93,16 +93,16 @@ public class DataDeleteCommandE2ETests : CliE2ETestBase
     }
 
     [CliE2EFact]
-    public async Task Delete_InvalidLimit_FailsWithError()
+    public async Task Delete_InvalidMaxAffected_FailsWithError()
     {
         var result = await RunCliAsync(
             "data", "delete",
             "--entity", "account",
             "--filter", "name like '%test%'",
-            "--limit", "0");
+            "--max-affected", "0");
 
         result.ExitCode.Should().NotBe(0);
-        (result.StdOut + result.StdErr).Should().Contain("limit");
+        (result.StdOut + result.StdErr).Should().Contain("--max-affected must be at least 1");
     }
 
     #endregion
@@ -429,8 +429,7 @@ public class DataDeleteCommandE2ETests : CliE2ETestBase
             "--profile", _profileName!);
 
         // Should handle the error (record not found during delete)
-        // With --continue-on-error (default true), it may still return 0
-        // but should show the error in output
+        // The error must show in the output, whatever the exit code
         (deleteResult.StdOut + deleteResult.StdErr).Should().ContainAny("Failed", "0", "not found", "Error", "does not exist");
     }
 
@@ -450,7 +449,7 @@ public class DataDeleteCommandE2ETests : CliE2ETestBase
 
         // Should fail with "record not found"
         deleteResult.ExitCode.Should().NotBe(0);
-        (deleteResult.StdOut + deleteResult.StdErr).Should().ContainAny("not found", "No record", "RECORD_NOT_FOUND");
+        (deleteResult.StdOut + deleteResult.StdErr).Should().ContainAny("not found", "No record", "Operation.NotFound");
     }
 
     #endregion

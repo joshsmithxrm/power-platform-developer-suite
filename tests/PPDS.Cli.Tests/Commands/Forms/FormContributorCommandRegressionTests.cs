@@ -13,7 +13,6 @@ namespace PPDS.Cli.Tests.Commands.Forms;
 // Same exact source runs against old B3 and the fixed command/real service.
 [Collection(nameof(ConsoleCaptureCollection))]
 [Trait("Category", "Unit")]
-[Trait("AC", "AC-59")]
 public sealed class FormContributorCommandRegressionTests(ITestOutputHelper output)
 {
     [Theory]

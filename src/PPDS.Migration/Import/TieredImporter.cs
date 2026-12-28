@@ -3,6 +3,7 @@ using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Linq;
+using System.Runtime.ExceptionServices;
 using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.Extensions.Logging;
@@ -28,7 +29,7 @@ namespace PPDS.Migration.Import
     /// Tiered importer that respects dependency order.
     /// Orchestrates the import pipeline: entity import, deferred fields, and relationships.
     /// </summary>
-    public class TieredImporter : IImporter
+    internal class TieredImporter : IImporter
     {
         private readonly IDataverseConnectionPool _connectionPool;
         private readonly IBulkOperationExecutor _bulkExecutor;
@@ -173,7 +174,9 @@ namespace PPDS.Migration.Import
                     throw new ImportRefusedException("DuplicateTable", $"Duplicate table '{table.LogicalName}' in import schema.");
                 if (table.ImportMode != ImportMode.Skip && !data.EntityData.ContainsKey(table.LogicalName))
                     throw new ImportRefusedException("MissingTable",
-                        $"Missing data for '{table.LogicalName}'. Supply an explicit empty table or mark it skip.");
+                        $"The archive's schema lists table '{table.LogicalName}', but its data does not include the table. Nothing " +
+                        "was imported. Export the archive again. If the table is meant to be left out, remove it from the " +
+                        "schema, mark it importMode=\"skip\", or supply it with an empty records element.");
             }
 
             foreach (var name in scheduled)
@@ -182,23 +185,26 @@ namespace PPDS.Migration.Import
                     throw new ImportRefusedException("MissingSchema", $"No schema for planned table '{name}'.");
             }
 
+            var dateShift = DateShiftPlan.Resolve(data, DateTime.UtcNow);
+
             if (options.ImpersonateOwners && options.UserMappings == null)
             {
                 throw new InvalidOperationException(
                     "ImpersonateOwners requires UserMappings to be configured. " +
-                    "Provide a user mapping file with source-to-target user ID mappings.");
+                    "Provide a user mapping file with source-to-target user ID mappings.") { Data = { [ErrorCodeData.Key] = "Validation.InvalidArguments" } };
             }
+
+            await ImportPlanGuard.EnsureNoElasticTablesAsync(data.Schema, _connectionPool, cancellationToken: cancellationToken).ConfigureAwait(false);
 
             var stopwatch = Stopwatch.StartNew();
             var idMappings = new IdMappingCollection();
             var entityResults = new ConcurrentBag<EntityImportResult>();
-            var errors = new ConcurrentBag<MigrationError>();
+            // In the order they were reported, so that the first one is the same in the log and in the result (#2127).
+            var errors = new ConcurrentQueue<MigrationError>();
             var warnings = new WarningCollector();
 
             _logger?.LogInformation("Starting tiered import: {Tiers} tiers, {Records} records",
                 plan.TierCount, data.TotalRecordCount);
-
-            ReportResolveExternalLookupsNotSupported(options, progress, warnings);
 
             // Load and validate schema
             var targetFieldMetadata = await ValidateSchemaAndHandleMissingColumnsAsync(
@@ -228,6 +234,7 @@ namespace PPDS.Migration.Import
                 OutputManager = options.OutputManager,
                 Warnings = warnings,
                 WrittenRecords = new WrittenRecordSet(),
+                DateShift = dateShift,
                 ObserverFailures = observers,
                 RelationshipOutcomes = relationshipOutcomes,
                 DeferredOutcomes = deferredOutcomes
@@ -242,6 +249,8 @@ namespace PPDS.Migration.Import
 
             // Only the lookup schedule knows whether a record's currency is in the write that carries its amounts.
             await DecimalPlacesGuard.EnsureKeptAsync(context, _schemaValidator, _connectionPool, cancellationToken).ConfigureAwait(false);
+
+            WarnSkipUpdateIgnored(data.Schema, options, warnings, progress);
 
             // Opening the report set can fail. Do it after validation and before changing the target.
             options.OutputManager?.BeginImport();
@@ -262,6 +271,11 @@ namespace PPDS.Migration.Import
             PhaseResult? relationshipResult = null;
             var fileErrors = new List<MigrationError>();
             var fileWarningAdded = false;
+            var fileErrorsRecorded = false;
+            var statusReasonsReturned = false;
+            var stateChangesReturned = false;
+            Queue<(IPostImportHandler Handler, string Table)>? handlerWork = null;
+            var step = LaterStep.None;
 
             // One warning per import, without file names, ids or messages. It is recorded when the
             // file phase ends so a later summary, cancellation or cleanup failure still carries it.
@@ -277,55 +291,119 @@ namespace PPDS.Migration.Import
                 });
             }
 
+            // A file that was not uploaded leaves its record incomplete, so its error counts like any other (#1945).
+            void RecordFileErrors()
+            {
+                if (fileErrorsRecorded)
+                    return;
+                fileErrorsRecorded = true;
+                foreach (var error in fileErrors)
+                    errors.Enqueue(error);
+                AddFileUploadWarning();
+            }
+
             // Keep every error of the phase before a callback can fail.
             void ReportPhaseErrors(PhaseResult phase)
             {
                 foreach (var error in phase.Errors)
-                    errors.Add(error);
+                    errors.Enqueue(error);
                 if (options.ErrorCallback is not { } callback)
                     return;
                 foreach (var error in phase.Errors)
                     observers.Observe(() => callback(error), ObserverSource.ErrorCallback);
             }
 
+            // A handler that cannot say which tables it handles must not replace the failure that stopped the import.
+            Queue<(IPostImportHandler Handler, string Table)> HandlerWorkLeft()
+            {
+                if (handlerWork == null)
+                {
+                    handlerWork = new();
+                    TryNotify(() => AddHandlerWork(handlerWork, data));
+                }
+                return handlerWork;
+            }
+
+            // Once, after the last write that can carry a user. An interrupted import reports what it wrote until then.
+            var userFallbacksReported = false;
+            void ReportUserFallbacks(bool unwinding = false)
+            {
+                if (userFallbacksReported)
+                    return;
+                userFallbacksReported = true;
+                var found = context.UserFallbacks.Warnings(context.WrittenRecords!, entityResults)
+                    .Concat(StateNotSetWarnings(context))
+                    .Concat(context.CreateDefaults.Warnings(entityResults)).ToArray();
+                foreach (var warning in found)
+                    warnings.AddWarning(warning);
+                foreach (var warning in found)
+                {
+                    var notice = new ProgressEventArgs
+                    {
+                        Phase = MigrationPhase.Importing,
+                        Message = $"Warning: {warning.Entity}: {warning.Message}"
+                    };
+                    if (unwinding)
+                        TryNotify(() => progress.Report(notice));
+                    else
+                        progress.Report(notice);
+                }
+            }
+
             ImportResult InterruptedResult(Exception exception, bool streamFailed, bool observerFailed = false)
             {
-                // Recover the file errors when cancellation, a broken stream or an observer failure after
-                // a file rejection prevents the phase result from reaching the caller.
-                if (fileErrors.Count > 0 &&
-                    (streamFailed || observerFailed || exception is OperationCanceledException))
+                ReportUserFallbacks(unwinding: true);
+
+                // The errors that name what a phase was refused when it stopped (#1945). They replace the row for the
+                // exception, which would not name the table and record. File errors were passed to the callback already.
+                var stoppedByRejection = ReferenceEquals(context.RejectionStop, exception);
+                IReadOnlyList<MigrationError>? rejections = null;
+
+                // Recover the file errors when the file phase did not return.
+                RecordFileErrors();
+                if (stoppedByRejection && step == LaterStep.Files)
+                    rejections = Array.Empty<MigrationError>();
+
+                // State changes refused before the phase stopped keep their errors. Once it returned, they are in errors.
+                if (step == LaterStep.StatusReasons && !statusReasonsReturned)
                 {
-                    foreach (var error in fileErrors)
-                        errors.Add(error);
-                    AddFileUploadWarning();
+                    foreach (var error in context.StatusReasons.Errors)
+                        errors.Enqueue(error);
+                }
+                if (step == LaterStep.StateChanges && !stateChangesReturned)
+                {
+                    foreach (var error in context.StateChanges.Errors)
+                        errors.Enqueue(error);
                 }
 
                 // Associations settled before a report write failure, an observer failure or a
                 // cancellation stopped the relationship phase keep their counts, in the phase's units.
-                // Any other failure keeps the phase's own outcome (#1945): nothing is inferred for it.
+                // A rejected link that stopped the phase keeps them too, and is listed by name (#1945).
                 var relationships = relationshipResult;
-                if (relationships == null &&
-                    (streamFailed || exception is OperationCanceledException || observers.SourceOf(exception) != null))
+                if (relationships == null && step == LaterStep.Associations)
                 {
                     relationships = relationshipOutcomes.Snapshot();
+                    foreach (var error in relationships.Errors)
+                        errors.Enqueue(error);
+                    if (stoppedByRejection)
+                        rejections = relationships.Errors;
                 }
 
-                // Deferred updates confirmed before this import's own report write failure or a cancellation
-                // stopped the deferred phase keep their count, and the unresolved lookups it had already found
-                // (with ContinueOnError) keep their errors, once. The phase never returned, so ErrorCallback was
-                // not called for them and is not called now. Once the phase has returned, its own result and
-                // the rows already added are used instead. The same snapshot is taken for the two strict stops the
-                // phase marked by reference (#2218): an ordinary client release failure after a confirmed update,
-                // whose error row is then a diagnostic rather than a failed record, and an ordinary rejection whose
-                // release was interrupted. Any other failure keeps the phase's own outcome (#1945).
+                // Deferred updates confirmed before the deferred phase stopped keep their count, whatever stopped it,
+                // and the unresolved lookups it had already found (with ContinueOnError) keep their errors, once.
+                // The phase never returned, so ErrorCallback was not called for them and is not called now. Once the
+                // phase has returned, its own result and the rows already added are used instead. The phase marks two
+                // strict stops by reference: an ordinary client release failure after a confirmed update, whose error
+                // row is then a diagnostic rather than a failed record (#2218), and an ordinary rejection (#1945).
                 var deferred = deferredResult;
                 var markedDeferredStop = deferred == null && deferredOutcomes.IsMarkedStop(exception);
-                if (deferred == null &&
-                    (streamFailed || exception is OperationCanceledException || markedDeferredStop))
+                if (deferred == null && step == LaterStep.DeferredLookups)
                 {
                     deferred = deferredOutcomes.Snapshot();
                     foreach (var error in deferred.Errors)
-                        errors.Add(error);
+                        errors.Enqueue(error);
+                    if (markedDeferredStop && !deferredOutcomes.IsCleanupStop(exception))
+                        rejections = deferred.Errors;
                 }
 
                 return BuildFailureResult(
@@ -333,7 +411,9 @@ namespace PPDS.Migration.Import
                     data.TotalRecordCount, stopwatch.Elapsed,
                     deferred, relationships, exception, streamFailed, options, progress,
                     observerFailed,
-                    cleanupDiagnostic: markedDeferredStop && deferredOutcomes.IsCleanupStop(exception));
+                    cleanupDiagnostic: markedDeferredStop && deferredOutcomes.IsCleanupStop(exception),
+                    rejections, rejection: step == LaterStep.Files && stoppedByRejection ? fileErrors[^1]
+                        : rejections?.LastOrDefault(e => e.IsRecordFailure || e.Phase == MigrationPhase.ProcessingRelationships));
             }
 
             try
@@ -347,15 +427,19 @@ namespace PPDS.Migration.Import
                         context, entityResults, errors, warnings, teamReferences,
                         () => completedTiers++, account => accountForTheRest = account, cancellationToken).ConfigureAwait(false);
                 }
-                catch (Exception ex) when (ex is not OperationCanceledException)
+                catch (Exception ex)
                 {
-                    stoppedDuringWrites = true;
-                    // The failure result carries the warning too. A progress observer failing
-                    // while this exception unwinds must not replace it.
-                    ReportUnwrittenTeamReferences(teamReferences, context, warnings, unwinding: true);
+                    var cancelled = ex is OperationCanceledException;
+                    if (!cancelled)
+                    {
+                        stoppedDuringWrites = true;
+                        // The failure result carries the warning too. A progress observer failing
+                        // while this exception unwinds must not replace it.
+                        ReportUnwrittenTeamReferences(teamReferences, context, warnings, unwinding: true);
+                    }
                     var notReached = Array.Empty<string>();
                     TryNotify(() => notReached = accountForTheRest?.Invoke() ?? notReached);
-                    ReportStopDuringWrites(notReached, entityResults, context, warnings);
+                    ReportStopDuringWrites(notReached, entityResults, context, warnings, cancelled);
                     throw;
                 }
                 var totalImported = entityResults.Sum(r => r.SuccessCount);
@@ -364,6 +448,7 @@ namespace PPDS.Migration.Import
                 ReportUnwrittenTeamReferences(teamReferences, context, warnings);
 
                 // Phase 2: Process deferred fields
+                step = LaterStep.DeferredLookups;
                 context.OutputManager?.LogProgress("Starting deferred fields phase");
                 deferredResult = await _deferredFieldProcessor.ProcessAsync(context, cancellationToken)
                     .ConfigureAwait(false);
@@ -372,7 +457,9 @@ namespace PPDS.Migration.Import
                 // Records that failed because a deferred lookup could not be resolved
                 // Capture the phase outcome before any progress or error sink can fail.
                 foreach (var error in deferredResult.Errors)
-                    errors.Add(error);
+                    errors.Enqueue(error);
+
+                ReportUserFallbacks();
 
                 if (options.ErrorCallback is { } reportError)
                 {
@@ -382,13 +469,14 @@ namespace PPDS.Migration.Import
 
                 // Phase 2.5: Upload file column data (before state transitions —
                 // records must still be mutable; closed/inactive records reject file uploads)
+                step = LaterStep.Files;
                 PhaseResult fileColumnResult;
                 if (_fileColumnProcessor != null && data.FileData.Count > 0)
                 {
                     context.OutputManager?.LogProgress("Starting file column upload phase");
                     fileColumnResult = await _fileColumnProcessor.ProcessAsync(context, fileErrors, cancellationToken)
                         .ConfigureAwait(false);
-                    AddFileUploadWarning();
+                    RecordFileErrors();
                     if (fileErrors.Count > 0)
                         observers.MarkFileRejectionSettled();
                 }
@@ -397,7 +485,18 @@ namespace PPDS.Migration.Import
                     fileColumnResult = PhaseResult.Skipped();
                 }
 
-                // Phase 3: Process state transitions
+                // Phase 3a: Set the status reasons of active records, before a state change makes another record read-only
+                step = LaterStep.StatusReasons;
+                if (!context.ActiveStatusReasons.IsEmpty)
+                    observers.Observe(() => context.OutputManager?.LogProgress("Starting status reasons phase"),
+                        ObserverSource.Progress);
+                var statusReasonResult = await new StatusReasonProcessor(_connectionPool, _prober, _logger)
+                    .ProcessAsync(context, cancellationToken).ConfigureAwait(false);
+                statusReasonsReturned = true;
+                ReportPhaseErrors(statusReasonResult);
+
+                // Phase 3b: Process state transitions
+                step = LaterStep.StateChanges;
                 PhaseResult stateTransitionResult;
                 if (_stateTransitionProcessor != null)
                 {
@@ -411,35 +510,61 @@ namespace PPDS.Migration.Import
                     stateTransitionResult = PhaseResult.Skipped();
                 }
 
+                stateChangesReturned = true;
                 ReportPhaseErrors(stateTransitionResult);
 
                 // Run post-import handlers after state transitions
-                foreach (var handler in _postImportHandlers)
+                step = LaterStep.PostImportHandlers;
+                var handlerErrors = new List<MigrationError>();
+                handlerWork = new();
+                AddHandlerWork(handlerWork, data);
+                // A table stays in the queue until its handler is done, so an interrupted import knows what is left.
+                while (handlerWork.TryPeek(out var work))
                 {
-                    foreach (var entitySchema in data.Schema.Entities)
+                    var (handler, table) = work;
+                    if (context.IdMappings.GetMappingsForEntity(table)?.Count > 0)
                     {
-                        if (handler.CanHandle(entitySchema.LogicalName) &&
-                            context.IdMappings.GetMappingsForEntity(entitySchema.LogicalName)?.Count > 0)
+                        try
                         {
-                            try
+                            await handler.ExecuteAsync(table, context, cancellationToken)
+                                .ConfigureAwait(false);
+                        }
+                        // This import's own report-write failure is not a handler failure. It stops
+                        // the import with the report handling, with or without a file rejection.
+                        catch (Exception ex) when (ex is not OperationCanceledException &&
+                                                   options.OutputManager?.IdentifyWriteFailure(ex) == null)
+                        {
+                            _logger?.LogWarning(ex,
+                                "Post-import handler {Handler} failed for entity {Entity}",
+                                handler.GetType().Name, table);
+                            context.HandlerErrors.Enqueue(new MigrationError
                             {
-                                await handler.ExecuteAsync(entitySchema.LogicalName, context, cancellationToken)
-                                    .ConfigureAwait(false);
-                            }
-                            // This import's own report-write failure is not a handler failure. It stops
-                            // the import with the report handling, with or without a file rejection.
-                            catch (Exception ex) when (ex is not OperationCanceledException &&
-                                                       options.OutputManager?.IdentifyWriteFailure(ex) == null)
+                                Phase = MigrationPhase.ProcessingStateTransitions,
+                                EntityLogicalName = table,
+                                Message = $"{handler.GetType().Name} failed after the records were written: " +
+                                    ConnectionStringRedactor.RedactExceptionMessage(ex.Message)
+                            });
+                        }
+                        finally
+                        {
+                            while (context.HandlerErrors.TryDequeue(out var error))
                             {
-                                _logger?.LogWarning(ex,
-                                    "Post-import handler {Handler} failed for entity {Entity}",
-                                    handler.GetType().Name, entitySchema.LogicalName);
+                                handlerErrors.Add(error);
+                                errors.Enqueue(error);
                             }
                         }
                     }
+                    handlerWork.Dequeue();
+                    context.Publications = new StepTally();
+                }
+                if (options.ErrorCallback is { } reportHandlerError)
+                {
+                    foreach (var error in handlerErrors)
+                        observers.Observe(() => reportHandlerError(error), ObserverSource.ErrorCallback);
                 }
 
                 // Phase 4: Process M2M relationships
+                step = LaterStep.Associations;
                 observers.Observe(() => context.OutputManager?.LogProgress("Starting M2M relationships phase"),
                     ObserverSource.Progress);
                 relationshipResult = await _relationshipProcessor.ProcessAsync(context, cancellationToken)
@@ -471,6 +596,7 @@ namespace PPDS.Migration.Import
                 return BuildImportResult(
                     completedTiers, entityResults, errors, warnings,
                     totalImported, data.TotalRecordCount, CountSkipTableRecords(data), deferredResult, stateTransitionResult, relationshipResult,
+                    fileColumnResult.FailureCount + statusReasonResult.FailureCount + handlerErrors.Count, data,
                     stopwatch.Elapsed, phase1Duration, phase2Duration, phase4Duration,
                     options, context.TrackedProgress);
             }
@@ -478,6 +604,8 @@ namespace PPDS.Migration.Import
             {
                 stopwatch.Stop();
                 NotifyInterrupted();
+                if (step != LaterStep.None && !finalNoticeSent)
+                    ReportStepsNotDone(step, context, warnings, HandlerWorkLeft(), cancelled: true);
                 // Do not write an error row for cancellation or replace the original exception.
                 if (progress is IProgress<ImportResult> receiver)
                     TryNotify(() => receiver.Report(InterruptedResult(cancellation, streamFailed: false)));
@@ -488,11 +616,14 @@ namespace PPDS.Migration.Import
                 stopwatch.Stop();
                 NotifyInterrupted();
                 _logger?.LogError(ex, "Import failed");
+                // An unresolved lookup says this in its own message, and a stop while tables were written already did.
+                if (step != LaterStep.None && !finalNoticeSent && ex is not UnresolvedLookupException)
+                    ReportStepsNotDone(step, context, warnings, HandlerWorkLeft());
 
                 if (ex is UnresolvedLookupException unresolved)
                 {
                     foreach (var error in unresolved.Errors)
-                        errors.Add(error);
+                        errors.Enqueue(error);
                 }
 
                 // ProcessTiersAsync can fail after completed entities have reported success.
@@ -516,39 +647,6 @@ namespace PPDS.Migration.Import
                 }
                 return result;
             }
-        }
-
-        /// <summary>
-        /// <see cref="ImportOptions.ResolveExternalLookups"/> is accepted but has no effect. When it is set, say so
-        /// once per import instead of ignoring it silently. Filtering, mapping and deferral do not read it (#2060).
-        /// </summary>
-        private static void ReportResolveExternalLookupsNotSupported(
-            ImportOptions options,
-            IProgressReporter progress,
-            IWarningCollector warnings)
-        {
-            if (!options.ResolveExternalLookups)
-            {
-                return;
-            }
-
-            const string message =
-                "--resolve-lookups currently has no effect. Lookups to records outside the imported data are " +
-                "not resolved by name and are handled by the other import rules exactly as if this option " +
-                "were not set.";
-
-            warnings.AddWarning(new ImportWarning
-            {
-                Code = ImportWarningCodes.ResolveExternalLookupsNotSupported,
-                Message = message,
-                Impact = "Option ignored"
-            });
-
-            progress.Report(new ProgressEventArgs
-            {
-                Phase = MigrationPhase.Analyzing,
-                Message = $"Warning: {message}"
-            });
         }
 
         /// <summary>
@@ -615,9 +713,48 @@ namespace PPDS.Migration.Import
         }
 
         /// <summary>
+        /// Warns before the first write that existing records are updated in the tables the package marks with the
+        /// Configuration Migration Tool's "Do not update existing records".
+        /// </summary>
+        private static void WarnSkipUpdateIgnored(
+            MigrationSchema schema, ImportOptions options, IWarningCollector warnings, IProgressReporter progress)
+        {
+            var tables = schema.Entities
+                .Where(table => table.SkipUpdate && (table.ImportMode ?? options.Mode) is ImportMode.Upsert or ImportMode.Update)
+                .Select(table => table.LogicalName).ToArray();
+            if (tables.Length == 0)
+                return;
+
+            var message = $"The import does not apply the package's setting \"Do not update existing records\" (skipupdate). Records " +
+                $"that already exist in the target will be updated in: {string.Join(", ", tables)}.";
+            warnings.AddWarning(new ImportWarning
+            {
+                Code = ImportWarningCodes.SkipUpdateIgnored,
+                Message = message,
+                Impact = $"Existing records of {tables.Length} table(s) are updated"
+            });
+            progress.Report(new ProgressEventArgs { Phase = MigrationPhase.Analyzing, Message = $"Warning: {message}" });
+        }
+
+        private static IEnumerable<ImportWarning> StateNotSetWarnings(ImportContext context) =>
+            from table in context.StatesNotSet
+            where table.Value.NotSet > 0
+            orderby table.Key
+            select new ImportWarning
+            {
+                Code = ImportWarningCodes.StateNotSet,
+                Entity = table.Key,
+                Message = $"{table.Value.NotSet:N0} of {table.Value.Written:N0} written record(s) have a state in the source that the import " +
+                    $"does not set ({table.Value.States}). " +
+                    "New records have the state Dataverse gives a new record, and existing records kept theirs.",
+                Impact = $"{table.Value.NotSet:N0} of {table.Value.Written:N0} record(s) may have another state than in the source"
+            };
+
+        /// <summary>
         /// Processes all tiers sequentially, importing entities within each tier in parallel. Without
         /// <see cref="ImportOptions.ContinueOnError"/>, no table is started once a table has a row that was rejected,
-        /// never ran or has an unknown outcome. Tables of the same tier that are already being written finish.
+        /// never ran or has an unknown outcome. Tables of the same tier that are being written send no further batch;
+        /// requests already sent finish.
         /// </summary>
         /// <remarks>
         /// <paramref name="setAccountForTheRest"/> receives a function to call if this method throws. It counts the rows of
@@ -626,7 +763,7 @@ namespace PPDS.Migration.Import
         private async Task ProcessTiersAsync(
             ImportContext context,
             ConcurrentBag<EntityImportResult> entityResults,
-            ConcurrentBag<MigrationError> errors,
+            ConcurrentQueue<MigrationError> errors,
             IWarningCollector warnings,
             ConcurrentBag<TeamReferenceTally> teamReferences,
             Action tierCompleted,
@@ -636,7 +773,6 @@ namespace PPDS.Migration.Import
             var totalEntities = context.Data.EntityData.Count;
             var overallTotal = context.Data.TotalRecordCount;
             long overallProcessed = 0;
-            var stopped = 0; // 1 once a table failed and ContinueOnError is off
             var notStarted = new ConcurrentBag<string>();
             var reached = new ConcurrentDictionary<string, byte>(StringComparer.OrdinalIgnoreCase);
 
@@ -682,7 +818,7 @@ namespace PPDS.Migration.Import
                 entityResults.Add(result);
                 // Retain every outcome before a failing stream or callback can stop delivery.
                 foreach (var error in result.Errors)
-                    errors.Add(error);
+                    errors.Enqueue(error);
                 if (context.Options.ErrorCallback is { } reportError)
                 {
                     foreach (var error in result.Errors)
@@ -733,7 +869,7 @@ namespace PPDS.Migration.Import
 
             foreach (var tier in context.Plan.Tiers)
             {
-                if (Volatile.Read(ref stopped) != 0)
+                if (context.WritesStopped)
                 {
                     foreach (var entityName in tier.Entities)
                     {
@@ -762,6 +898,7 @@ namespace PPDS.Migration.Import
                     Message = $"Processing tier {tier.TierNumber}: {string.Join(", ", tier.Entities)}"
                 });
 
+                ExceptionDispatchInfo? stop = null;
                 await Parallel.ForEachAsync(
                     tier.Entities,
                     new ParallelOptions
@@ -775,7 +912,7 @@ namespace PPDS.Migration.Import
                         if (PublishNothingToWrite(entityName, tier.TierNumber, out var records))
                             return;
 
-                        if (Volatile.Read(ref stopped) != 0)
+                        if (context.WritesStopped)
                         {
                             Interlocked.Add(ref tierRecordsNotAttempted, PublishNotStarted(entityName, tier.TierNumber, records));
                             return;
@@ -799,6 +936,28 @@ namespace PPDS.Migration.Import
                         try
                         {
                             var groups = context.Lookups!.OrderedGroups(entityName, records);
+                            // New records with empty columns are sent as creates, after the others of their level.
+                            IReadOnlySet<Entity> newRecords = new HashSet<Entity>();
+                            if (effectiveMode == ImportMode.Upsert)
+                            {
+                                try
+                                {
+                                    newRecords = await EmptyOnCreate.FindNewAsync(entityName, records, entityFieldMetadata, context,
+                                        _connectionPool, _logger, ct).ConfigureAwait(false);
+                                }
+                                catch (OperationCanceledException)
+                                {
+                                    // Nothing was sent: the table is reported with those that were never started.
+                                    reached.TryRemove(entityName, out _);
+                                    throw;
+                                }
+                            }
+                            if (newRecords.Count > 0)
+                            {
+                                groups = (groups ?? [records])
+                                    .SelectMany(level => level.GroupBy(newRecords.Contains).OrderBy(part => part.Key))
+                                    .Select(part => (IReadOnlyList<Entity>)part.ToArray()).ToArray();
+                            }
                             if (groups == null)
                             {
                                 await ImportEntityAsync(result, records, deferredFields, entityFieldMetadata, context,
@@ -809,8 +968,9 @@ namespace PPDS.Migration.Import
                                 // Each level is confirmed before the records that need it are prepared.
                                 // Keep a single table result and report errors against the original input order.
                                 var rowsAfter = records.Count;
-                                var positions = records.Select((row, index) => (row.Id, index))
-                                    .ToDictionary(pair => pair.Id, pair => pair.index);
+                                var positions = new Dictionary<Guid, int>();
+                                for (var index = 0; index < records.Count; index++)
+                                    positions.TryAdd(records[index].Id, index);
                                 void RestorePosition(MigrationError error)
                                 {
                                     if (error.RecordId is Guid id && positions.TryGetValue(id, out var index))
@@ -824,7 +984,8 @@ namespace PPDS.Migration.Import
                                     try
                                     {
                                         await ImportEntityAsync(part, groups[level], deferredFields, entityFieldMetadata, context,
-                                            effectiveMode, warnings, teamReferences, ct, level > 0, rowsAfter).ConfigureAwait(false);
+                                            effectiveMode, warnings, teamReferences, ct, level > 0, rowsAfter,
+                                            allNew: newRecords.Contains(groups[level][0])).ConfigureAwait(false);
                                         returned = true;
                                     }
                                     catch (ImportFailureException failure)
@@ -845,7 +1006,8 @@ namespace PPDS.Migration.Import
                                     }
 
                                     // One table is one write: without ContinueOnError its first failure ends it.
-                                    if (!context.Options.ContinueOnError && rowsAfter > 0 &&
+                                    // Nor is a further level prepared once another table has stopped the import.
+                                    if ((!context.Options.ContinueOnError || context.WritesStopped) && rowsAfter > 0 &&
                                         part.FailureCount + part.UnconfirmedCount + part.NotAttemptedCount > 0)
                                     {
                                         result.PlannedWrites += rowsAfter;
@@ -860,6 +1022,10 @@ namespace PPDS.Migration.Import
                         catch (Exception ex)
                         {
                             result.Success = false;
+                            // Without a sign-in no table can be written, whatever ContinueOnError says.
+                            var signInLost = SingleWrite.IsStop((ex as DataverseConnectionException)?.InnerException ?? ex);
+                            var held = signInLost || (!context.Options.ContinueOnError && ex is ImportFailureException);
+                            if (held) context.StopWrites();
                             if (ex is ImportFailureException failure)
                             {
                                 if (failure.Error.IsRecordFailure) result.FailureCount++;
@@ -867,21 +1033,42 @@ namespace PPDS.Migration.Import
                                 result.Errors = result.Errors.Where(e => !e.CleanupDiagnostic)
                                     .Append(failure.Error).Concat(result.Errors.Where(e => e.CleanupDiagnostic)).ToArray();
                             }
-                            if (result.RecordCount > 0 || result.Errors.Count > 0 || result.RejectedBeforeWrite.Count > 0)
+                            // The rows left were not sent or were turned away. The others are counted.
+                            else if (signInLost)
+                            {
+                                result.NotAttemptedCount = Math.Max(0, result.PlannedWrites - result.RecordCount);
+                            }
+                            if (result.RecordCount > 0 || result.NotAttemptedCount > 0 || result.Errors.Count > 0 || result.RejectedBeforeWrite.Count > 0)
                             {
                                 result.Duration = entityStopwatch.Elapsed;
                                 PublishResult(result);
                             }
+                            // Thrown once the tables beside this one have finished the requests they have sent and counted the rest.
+                            if (held)
+                            {
+                                Interlocked.CompareExchange(ref stop, ExceptionDispatchInfo.Capture(ex), null);
+                                return;
+                            }
                             throw;
+                        }
+
+                        // The stop came before the first row of this table was sent.
+                        if (context.WritesStopped && result.NotAttemptedCount > 0 && result.RecordCount == 0 && result.RejectedBeforeWrite.Count == 0)
+                        {
+                            notStarted.Add(entityName);
+                            foreach (var row in records.Where(row => !context.WrittenRecords!.IsFiltered(entityName, row.Id)))
+                                context.WrittenRecords!.MarkNotStarted(entityName, row.Id);
+                        }
+
+                        // Before the result is published: a slow error callback must not leave the other tables writing.
+                        if (!context.Options.ContinueOnError &&
+                            (!result.Success || result.FailureCount + result.UnconfirmedCount + result.NotAttemptedCount > 0))
+                        {
+                            context.StopWrites();
                         }
 
                         result.Duration = entityStopwatch.Elapsed;
                         PublishResult(result);
-                        if (!context.Options.ContinueOnError &&
-                            (!result.Success || result.FailureCount + result.UnconfirmedCount + result.NotAttemptedCount > 0))
-                        {
-                            Interlocked.Exchange(ref stopped, 1);
-                        }
 
                         Interlocked.Add(ref tierRecordsSuccess, result.SuccessCount);
                         Interlocked.Add(ref tierRecordsFailed, result.FailureCount);
@@ -908,10 +1095,11 @@ namespace PPDS.Migration.Import
 
                         if (result.FailureCount > 0)
                         {
-                            var errorSummary = result.Errors.FirstOrDefault()?.Message ?? "Multiple errors";
+                            var errorSummary = result.Errors.FirstOrDefault()?.Message ?? "no error text was returned";
                             context.OutputManager?.LogEntityError(entityName, result.FailureCount, errorSummary);
                         }
                     }).ConfigureAwait(false);
+                stop?.Throw();
 
                 // All workers finished. A failure writing the tier summary cannot undo this tier.
                 tierCompleted();
@@ -961,7 +1149,7 @@ namespace PPDS.Migration.Import
         {
             if (tables.Length == 0) return;
 
-            var causes = entityResults.Where(r => r.FailureCount + r.UnconfirmedCount > 0 || r.LaterPhasesSkipped)
+            var causes = entityResults.Where(r => r.FailureCount + r.UnconfirmedCount > 0 || r.OutcomeUncertain)
                 .Select(r => r.EntityLogicalName).Distinct().OrderBy(name => name, StringComparer.Ordinal);
             var message = $"Stopped at the first table with a rejected or unconfirmed row ({string.Join(", ", causes)}). " +
                 $"These tables were not written: {string.Join(", ", tables)}.";
@@ -975,8 +1163,10 @@ namespace PPDS.Migration.Import
         /// tables it did not reach. The failure itself is reported next, and nothing here may replace it.
         /// </summary>
         private static void ReportStopDuringWrites(
-            string[] tables, ConcurrentBag<EntityImportResult> entityResults, ImportContext context, IWarningCollector warnings)
+            string[] tables, ConcurrentBag<EntityImportResult> entityResults, ImportContext context, IWarningCollector warnings,
+            bool cancelled)
         {
+            var next = cancelled ? "To finish, " : "Correct the error, then ";
             var written = entityResults.Sum(r => (long)r.SuccessCount);
             var unconfirmed = entityResults.Sum(r => (long)r.UnconfirmedCount);
             var notWritten = tables.Length == 0 ? "" : $" These tables were not written: {string.Join(", ", tables)}.";
@@ -984,7 +1174,7 @@ namespace PPDS.Migration.Import
                 warnings.AddWarning(new ImportWarning
                 {
                     Code = ImportWarningCodes.TablesNotStarted,
-                    Message = "The import failed before it reached every table." + notWritten
+                    Message = $"The import {(cancelled ? "was cancelled" : "failed")} before it reached every table." + notWritten
                 });
 
             string message;
@@ -996,18 +1186,92 @@ namespace PPDS.Migration.Import
                 var mode = context.Options.Mode == ImportMode.Create ? " in Upsert mode" : "";
                 message = "The import stopped before any deferred lookup, file upload, state or status change, duplicate rule " +
                     $"publication or many-to-many association was applied to the {rows}.{notWritten} " +
-                    $"Correct the error, then import all of the data again{mode}.";
+                    $"{next}import all of the data again{mode}.";
                 warnings.AddWarning(new ImportWarning { Code = ImportWarningCodes.LaterPhasesSkipped, Message = message });
             }
             else if (tables.Length > 0)
             {
-                message = $"The import failed before it reached every table.{notWritten} Correct the error, then import again.";
+                message = $"The import {(cancelled ? "was cancelled" : "failed")} before it reached every table.{notWritten} {next}import again.";
             }
             else
             {
                 return;
             }
 
+            TryNotify(() => context.OutputManager?.LogProgress(message));
+            TryNotify(() => context.TrackedProgress.Report(
+                new ProgressEventArgs { Phase = MigrationPhase.Importing, Message = $"Warning: {message}" }));
+        }
+
+        private void AddHandlerWork(Queue<(IPostImportHandler Handler, string Table)> work, MigrationData data)
+        {
+            foreach (var handler in _postImportHandlers)
+            {
+                foreach (var table in data.Schema.Entities)
+                {
+                    if (handler.CanHandle(table.LogicalName))
+                        work.Enqueue((handler, table.LogicalName));
+                }
+            }
+        }
+
+        // The steps that run after all records are written, in order.
+        private enum LaterStep { None, DeferredLookups, Files, StatusReasons, StateChanges, PostImportHandlers, Associations }
+
+        /// <summary>
+        /// Says what an import that stopped after writing its records left undone, in the step it stopped in and in the
+        /// later ones. The failure itself is reported next, and nothing here may replace it.
+        /// </summary>
+        private static void ReportStepsNotDone(
+            LaterStep stoppedAt, ImportContext context, IWarningCollector warnings,
+            IEnumerable<(IPostImportHandler Handler, string Table)> handlerWork, bool cancelled = false)
+        {
+            var left = new List<string>();
+            var unanswered = new List<string>();
+            void Add(int count, string what, int notConfirmed = 0)
+            {
+                if (count > 0)
+                    left.Add($"{count:N0} {what}");
+                if (notConfirmed > 0)
+                    unanswered.Add($"{notConfirmed:N0} {what}");
+            }
+
+            // The work of the records that were written, less what the step has already started.
+            void AddStep(int items, StepTally tally, string what) => Add(items - tally.Started, what, tally.NotConfirmed);
+
+            var data = context.Data;
+            if (stoppedAt == LaterStep.DeferredLookups)
+            {
+                if (context.DeferredOutcomes is { Planned: not null } deferred)
+                    Add(deferred.Snapshot().NotAttemptedCount, "deferred lookup update(s)", deferred.Snapshot().UnconfirmedCount);
+                else if (context.Plan.DeferredFieldCount > 0)
+                    left.Add("all deferred lookup updates"); // the phase stopped before it counted them
+            }
+            if (stoppedAt <= LaterStep.Files)
+                AddStep(data.FileData.Sum(table => table.Value.Count(file => context.TryGetWrittenId(table.Key, file.RecordId, out _))),
+                    context.FileUploads, "file upload(s)");
+            if (stoppedAt <= LaterStep.StatusReasons)
+                AddStep(context.ActiveStatusReasons.Sum(table => table.Value.Keys.Count(id => context.TryGetWrittenId(table.Key, id, out _))),
+                    context.StatusReasons, "status reason(s) of active records");
+            if (stoppedAt <= LaterStep.StateChanges)
+                AddStep(context.StateTransitions.GetEntityNames().Sum(table => context.StateTransitions.GetTransitions(table)
+                    .Count(change => context.TryGetWrittenId(table, change.RecordId, out _))), context.StateChanges, "state or status change(s)");
+            AddStep(handlerWork.Select(work => work.Table).Distinct().Sum(table => context.IdMappings.GetMappingsForEntity(table)?.Keys
+                .Except(DuplicateRuleHandler.UnpublishedInFile(table, context))
+                .Count(id => context.TryGetWrittenId(table, id, out _)) ?? 0), context.Publications, "duplicate rule publication(s)");
+            AddStep(data.RelationshipData.Sum(table => table.Value
+                .Where(link => context.TryGetWrittenId(table.Key, link.SourceId, out _))
+                .Sum(link => link.TargetIds.Count)), context.Links, "many-to-many association(s)");
+            if (left.Count + unanswered.Count == 0)
+                return;
+
+            // A second Create of a row that exists is rejected, so the rows already written need Upsert.
+            var mode = context.Options.Mode == ImportMode.Create ? " in Upsert mode" : "";
+            var message = "The import stopped after the records were written. " +
+                (left.Count > 0 ? $"Not attempted: {string.Join(", ", left)}. " : "") +
+                (unanswered.Count > 0 ? $"Sent, but not confirmed: {string.Join(", ", unanswered)}. " : "") +
+                $"{(cancelled ? "To finish, " : "Correct the error, then ")}import all of the data again{mode}.";
+            warnings.AddWarning(new ImportWarning { Code = ImportWarningCodes.LaterPhasesSkipped, Message = message });
             TryNotify(() => context.OutputManager?.LogProgress(message));
             TryNotify(() => context.TrackedProgress.Report(
                 new ProgressEventArgs { Phase = MigrationPhase.Importing, Message = $"Warning: {message}" }));
@@ -1053,7 +1317,7 @@ namespace PPDS.Migration.Import
         private ImportResult BuildImportResult(
             int tiersProcessed,
             ConcurrentBag<EntityImportResult> entityResults,
-            ConcurrentBag<MigrationError> errors,
+            ConcurrentQueue<MigrationError> errors,
             IWarningCollector warnings,
             int totalImported,
             int sourceRecordCount,
@@ -1061,6 +1325,8 @@ namespace PPDS.Migration.Import
             PhaseResult deferredResult,
             PhaseResult stateTransitionResult,
             PhaseResult relationshipResult,
+            int otherFailures,
+            MigrationData data,
             TimeSpan duration,
             TimeSpan phase1Duration,
             TimeSpan phase2Duration,
@@ -1085,8 +1351,10 @@ namespace PPDS.Migration.Import
                 });
             }
 
+            var recordsIncomplete = FailedRecordCount.Of(errors).Incomplete;
             var result = new ImportResult
             {
+                RecordsIncomplete = recordsIncomplete,
                 Success = errors.IsEmpty && !reportIncomplete && unexpectedSkips == 0 && relationshipResult.FailureCount == 0
                     && deferredResult.FailureCount == 0 && entityResults.All(r => r.Success)
                     && recordsNotAttempted == 0 && deferredNotAttempted == 0 && deferredResult.UnconfirmedCount == 0,
@@ -1140,7 +1408,9 @@ namespace PPDS.Migration.Import
                 (r.CreatedCount == null || r.UpdatedCount == null));
             var totalCreated = hasCreated && !incompleteSplit ? (int?)createdAgg : null;
             var totalUpdated = hasUpdated && !incompleteSplit ? (int?)updatedAgg : null;
-            var totalFailureCount = recordFailureCount + deferredResult.FailureCount + stateTransitionResult.FailureCount;
+            var totalFailureCount = recordFailureCount + deferredResult.FailureCount + stateTransitionResult.FailureCount + otherFailures;
+            string[] TableNames(Func<EntitySchema, bool> include) =>
+                data.Schema.Entities.Where(include).Select(table => table.LogicalName).ToArray();
 
             progress.Complete(new MigrationResult
             {
@@ -1158,6 +1428,10 @@ namespace PPDS.Migration.Import
                 RelationshipsSkipped = skippedLinks > 0 ? skippedLinks : null,
                 FilteredRecordCount = entityResults.Sum(r => r.TableSkipped ? 0 : r.SkippedCount),
                 EntityFailureCount = recordFailureCount,
+                RecordsIncomplete = recordsIncomplete > 0 ? recordsIncomplete : null,
+                SkippedTables = TableNames(table => table.ImportMode == ImportMode.Skip),
+                EmptyTables = TableNames(table => table.ImportMode != ImportMode.Skip &&
+                    data.EntityData.TryGetValue(table.LogicalName, out var rows) && rows.Count == 0),
                 M2MCount = relationshipResult.SuccessCount > 0 ? relationshipResult.SuccessCount : null,
                 RelationshipsFailed = relationshipResult.FailureCount > 0 ? relationshipResult.FailureCount : null,
                 UnresolvedLookupFailures = result.UnresolvedLookupFailures > 0 ? result.UnresolvedLookupFailures : null,
@@ -1211,7 +1485,7 @@ namespace PPDS.Migration.Import
             int completedTiers,
             bool stoppedDuringWrites,
             ConcurrentBag<EntityImportResult> entityResults,
-            ConcurrentBag<MigrationError> errors,
+            ConcurrentQueue<MigrationError> errors,
             IWarningCollector warnings,
             int sourceRecordCount,
             TimeSpan duration,
@@ -1222,8 +1496,12 @@ namespace PPDS.Migration.Import
             ImportOptions options,
             IProgressReporter progress,
             bool observerFailed = false,
-            bool cleanupDiagnostic = false)
+            bool cleanupDiagnostic = false,
+            IReadOnlyList<MigrationError>? rejections = null,
+            MigrationError? rejection = null)
         {
+            // rejections: errors already in errors that say what stopped the import and that the callback has not seen.
+            // rejection: the one to show as the failure.
             var safeMessage = ConnectionStringRedactor.RedactExceptionMessage(ex.Message);
 
             var exceptionError = (ex as ImportFailureException)?.Error ?? new MigrationError
@@ -1240,6 +1518,7 @@ namespace PPDS.Migration.Import
 
             var result = new ImportResult
             {
+                RecordsIncomplete = FailedRecordCount.Of(errors).Incomplete,
                 Success = false,
                 TiersProcessed = completedTiers,
                 SourceRecordCount = sourceRecordCount,
@@ -1260,7 +1539,7 @@ namespace PPDS.Migration.Import
                 EntityResults = entityResults.ToArray(),
                 // An observer or error callback failing after a file rejection is not a record failure:
                 // the file errors are already in errors and were already reported.
-                Errors = streamFailed || observerFailed || ex is OperationCanceledException or ImportFailureException
+                Errors = streamFailed || observerFailed || rejections != null || ex is OperationCanceledException or ImportFailureException
                     ? errors.ToArray() : errors.Append(exceptionError).ToArray(),
                 PoolStatistics = TryGetPoolStatistics(),
                 Warnings = warnings.GetWarnings()
@@ -1278,8 +1557,12 @@ namespace PPDS.Migration.Import
             var immediateStop = ex is ImportFailureException && exceptionError.Pattern == UnresolvedLookupException.ErrorPattern;
             var reported = ex is ImportFailureException || (stoppedDuringWrites && result.RecordsUnconfirmed > 0)
                 ? new ImportFailureException(exceptionError, result.Errors.Count(e => e.IsUnconfirmed),
-                    immediateStop ? result.StoppedWriteFailureCount : null, immediateStop ? result.RecordsNotAttempted : null)
-                : ex;
+                    immediateStop ? result.StoppedWriteFailureCount : null, immediateStop ? result.RecordsNotAttempted : null,
+                    cause: ex is ImportFailureException ? ex.InnerException : ex)
+                : rejection != null
+                    ? new ImportFailureException(rejection, result.Errors.Count(e => e.IsUnconfirmed),
+                        message: $"{rejection.EntityLogicalName} {rejection.RecordId}: {rejection.Message}", cause: ex)
+                    : ex;
             TryNotify(() => progress.Error(reported, "Import failed"));
             // The reporter can break a report stream while being told of the failure.
             MarkReportIncomplete(result, warnings, options);
@@ -1295,7 +1578,11 @@ namespace PPDS.Migration.Import
                         foreach (var error in stop.Errors)
                             reportError(error);
                     }
-                    reportError(exceptionError);
+                    if (rejections == null)
+                        reportError(exceptionError);
+                    else
+                        foreach (var error in rejections)
+                            reportError(error);
                 }
             }
             catch
@@ -1348,7 +1635,8 @@ namespace PPDS.Migration.Import
             ConcurrentBag<TeamReferenceTally> teamReferences,
             CancellationToken cancellationToken,
             bool earlierRowsSent = false,
-            int rowsAfter = 0)
+            int rowsAfter = 0,
+            bool allNew = false)
         {
             var entityName = result.EntityLogicalName;
             var tierNumber = result.TierNumber;
@@ -1361,11 +1649,6 @@ namespace PPDS.Migration.Import
             var progress = context.Progress;
 
             _logger?.LogDebug("Importing {Count} records for {Entity}", records.Count, entityName);
-
-            // Compute elapsed time for date shifting
-            var elapsed = context.Data.ExportedAt != default
-                ? DateTime.UtcNow - context.Data.ExportedAt
-                : TimeSpan.Zero;
 
             // Look up field schemas for date mode
             var entitySchema = context.Data.Schema.Entities
@@ -1387,6 +1670,8 @@ namespace PPDS.Migration.Import
             List<Guid?>? ownerMappingList = options.ImpersonateOwners ? new List<Guid?>() : null;
             var teamsNotImported = new TeamReferenceTally(entityName, tierNumber);
             var pendingStates = new List<(Guid Id, StateTransitionData Transition)>();
+            var activeReasons = new List<(Guid Id, int Reason)>();
+            var statesNotSet = new HashSet<Guid>();
             foreach (var source in records)
             {
                 // Keep the caller's payload intact for verification and resume.
@@ -1411,6 +1696,7 @@ namespace PPDS.Migration.Import
 
                 // Step 2: Collect state transitions (before stripping statecode/statuscode)
                 // Use first matching handler only — each entity has at most one handler by design.
+                var statesBefore = pendingStates.Count;
                 var stateHandler = _stateTransitionHandlers.FirstOrDefault(h => h.CanHandle(entityName));
                 if (stateHandler != null)
                 {
@@ -1418,6 +1704,10 @@ namespace PPDS.Migration.Import
                     if (transition != null)
                     {
                         pendingStates.Add((record.Id, transition));
+                    }
+                    else if (stateHandler is IUnsetStateHandler unset && unset.IsStateNotSet(record))
+                    {
+                        statesNotSet.Add(record.Id);
                     }
                 }
 
@@ -1438,6 +1728,17 @@ namespace PPDS.Migration.Import
                     }
                 }
 
+                // Step 2c: The status reason of an active record is set after the write, when the target's state is known.
+                // A duplicate detection rule is left out: its state 0 is "unpublished", and publishing sets its reason.
+                if (pendingStates.Count == statesBefore
+                    && record.GetAttributeValue<OptionSetValue>("statecode")?.Value == 0
+                    && record.GetAttributeValue<OptionSetValue>("statuscode") is { } reason
+                    && !entityName.Equals("duplicaterule", StringComparison.OrdinalIgnoreCase)
+                    && TargetHas(fieldMetadata, "statecode") && TargetHas(fieldMetadata, "statuscode"))
+                {
+                    activeReasons.Add((record.Id, reason.Value));
+                }
+
                 // Step 3: Strip statecode and statuscode from ALL records (AC-05)
                 record.Attributes.Remove("statecode");
                 record.Attributes.Remove("statuscode");
@@ -1453,13 +1754,13 @@ namespace PPDS.Migration.Import
                 }
 
                 // Step 5: Apply date shifting for non-absolute DateMode fields
-                if (elapsed != TimeSpan.Zero && dateFieldModes.Count > 0)
+                if (context.DateShift != TimeSpan.Zero && dateFieldModes.Count > 0)
                 {
                     foreach (var (fieldName, mode) in dateFieldModes)
                     {
                         if (transformed.Contains(fieldName) && transformed[fieldName] is DateTime dtValue)
                         {
-                            var shifted = DateShifter.Shift(dtValue, mode, elapsed);
+                            var shifted = DateShifter.Shift(dtValue, mode, context.DateShift);
                             if (shifted.HasValue)
                             {
                                 transformed[fieldName] = shifted.Value;
@@ -1490,8 +1791,26 @@ namespace PPDS.Migration.Import
                 try
                 {
                     var teams = new List<(string Field, EntityReference Team)>();
+                    var usersLeftOut = new List<string>();
                     var prepared = PrepareRecordForImport(
-                        source, transformed, deferredSet, fieldMetadata, context, options, effectiveMode, teams);
+                        source, transformed, deferredSet, fieldMetadata, context, options, effectiveMode, teams,
+                        usersLeftOut, out var ownerLeftOut);
+                    if (ownerLeftOut)
+                        context.UserFallbacks.AddOwner(entityName, prepared.Id);
+                    if (usersLeftOut.Count > 0)
+                    {
+                        context.UserFallbacks.AddOther(entityName, prepared.Id, usersLeftOut);
+                        var required = usersLeftOut.Where(field => context.Lookups!.IsRequired(entityName, field)).ToArray();
+                        if (required.Length > 0 && prepared.Id != Guid.Empty)
+                            result.RequiredUsersLeftOut[prepared.Id] = required;
+                    }
+                    if (allNew || effectiveMode == ImportMode.Create)
+                    {
+                        foreach (var column in EmptyOnCreate.Columns(context, source, fieldMetadata))
+                        {
+                            if (!prepared.Contains(column)) prepared[column] = null;
+                        }
+                    }
                     // A row refused above is not sent, so its team references are not counted.
                     foreach (var (field, team) in teams)
                         teamsNotImported.Add(preparedRecords.Count, field, team);
@@ -1525,27 +1844,37 @@ namespace PPDS.Migration.Import
                 return;
             }
 
+            // The records were prepared by the rules of the table's mode. The write must not change one that exists.
+            if (allNew) effectiveMode = ImportMode.Create;
+
             // Convert to array for ExecuteWithOwnerGroupingAsync
             var ownerMapping = ownerMappingList?.ToArray();
 
             // Create progress adapter that bridges BulkOperationExecutor progress to IProgressReporter
-            var progressAdapter = ProgressAdapterFactory.Create(progress, snapshot => new ProgressEventArgs
+            var progressAdapter = ProgressAdapterFactory.Create(progress, snapshot =>
             {
-                Phase = MigrationPhase.Importing,
-                Entity = entityName,
-                TierNumber = tierNumber,
-                Current = (int)snapshot.Processed,
-                Total = (int)snapshot.Total,
-                SuccessCount = (int)snapshot.Succeeded,
-                FailureCount = (int)snapshot.Failed,
-                RecordsPerSecond = snapshot.RatePerSecond,
-                EstimatedRemaining = snapshot.EstimatedRemaining
+                // Reported after each batch. The tables beside this one must not wait for its other batches to finish.
+                if (!options.ContinueOnError && snapshot.Failed > 0)
+                    context.StopWrites();
+                return new ProgressEventArgs
+                {
+                    Phase = MigrationPhase.Importing,
+                    Entity = entityName,
+                    TierNumber = tierNumber,
+                    Current = (int)snapshot.Processed,
+                    Total = (int)snapshot.Total,
+                    SuccessCount = (int)snapshot.Succeeded,
+                    FailureCount = (int)snapshot.Failed,
+                    RecordsPerSecond = snapshot.RatePerSecond,
+                    EstimatedRemaining = snapshot.EstimatedRemaining
+                };
             });
 
             // Pass ALL records to BulkOperationExecutor - it handles batching dynamically
             var bulkOptions = new BulkOperationOptions
             {
                 ContinueOnError = options.ContinueOnError,
+                StopRequested = () => context.WritesStopped,
                 BypassCustomLogic = options.BypassCustomPlugins,
                 BypassPowerAutomateFlows = options.BypassPowerAutomateFlows
             };
@@ -1574,7 +1903,7 @@ namespace PPDS.Migration.Import
                         operationType,
                         bulkOptions,
                         null,
-                        async (_, recs) => await ExecuteIndividualOperationsAsync(entityName, recs.ToList(), effectiveMode, options, result, null, cancellationToken).ConfigureAwait(false),
+                        async (_, recs) => await ExecuteIndividualOperationsAsync(entityName, recs.ToList(), effectiveMode, options, result, bulkOptions.StopRequested, null, cancellationToken).ConfigureAwait(false),
                         progressAdapter,
                         cancellationToken,
                         partial => PreservePartial(result, effectiveMode, partial)).ConfigureAwait(false);
@@ -1606,7 +1935,7 @@ namespace PPDS.Migration.Import
                 else
                 {
                     // UseBulkApis is false - use individual operations directly
-                    bulkResult = await ExecuteIndividualOperationsAsync(entityName, preparedRecords, effectiveMode, options, result, null, cancellationToken).ConfigureAwait(false);
+                    bulkResult = await ExecuteIndividualOperationsAsync(entityName, preparedRecords, effectiveMode, options, result, bulkOptions.StopRequested, null, cancellationToken).ConfigureAwait(false);
                 }
             }
 
@@ -1627,6 +1956,27 @@ namespace PPDS.Migration.Import
             {
                 if (written.Contains(entityName, id))
                     context.StateTransitions.Add(entityName, id, transition);
+            }
+            if (_stateTransitionHandlers.FirstOrDefault(h => h.CanHandle(entityName)) is IUnsetStateHandler { UnsetStates: var states })
+            {
+                var ids = preparedRecords.Select(row => row.Id).Distinct().Where(id => written.Contains(entityName, id)).ToList();
+                var notSet = ids.Count(statesNotSet.Contains);
+                // The rows of a table in a cycle can come in several parts.
+                context.StatesNotSet.AddOrUpdate(entityName, (states, notSet, ids.Count),
+                    (_, sum) => (states, sum.NotSet + notSet, sum.Written + ids.Count));
+            }
+            if (effectiveMode is ImportMode.Create or ImportMode.Upsert && entitySchema != null)
+            {
+                var filled = entitySchema.Fields.Select(field => field.LogicalName)
+                    .Where(field => fieldMetadata.TryGetValue(field, out var info) && info.IsValidForCreate && info.HasCreateDefault);
+                context.CreateDefaults.Add(entityName, filled, preparedRecords.Where(row => written.Contains(entityName, row.Id)));
+            }
+            // A record that the file lists twice, and that has a state change too, gets only the state change.
+            var changesState = pendingStates.Select(pending => pending.Id).ToHashSet();
+            foreach (var (id, reason) in activeReasons)
+            {
+                if (written.Contains(entityName, id) && !changesState.Contains(id))
+                    context.ActiveStatusReasons.GetOrAdd(entityName, _ => new Dictionary<Guid, int>())[id] = reason;
             }
             if (result.LaterPhasesSkipped)
                 warnings.AddWarning(new ImportWarning
@@ -1649,10 +1999,14 @@ namespace PPDS.Migration.Import
                 : effectiveMode == ImportMode.Update ? result.SuccessCount : 0;
             if (result.Errors.Count == 0 && bulkResult.Errors.Count > 0)
             {
-                result.Errors = WriteErrors(entityName, effectiveMode, bulkResult.Errors);
+                result.Errors = WriteErrors(result, effectiveMode, bulkResult.Errors);
             }
             result.Success = !result.LaterPhasesSkipped && bulkResult.FailureCount == 0 && bulkResult.SuccessCount == preparedRecords.Count;
         }
+
+        // A column that the target lacks was reported before the first write. Without metadata, Dataverse decides.
+        private static bool TargetHas(IReadOnlyDictionary<string, FieldValidity> fields, string column) =>
+            fields.Count == 0 || fields.ContainsKey(column);
 
         // The shared SDK counts all unsuccessful operations. Only migration separates
         // confirmed row failures from writes that still require target verification.
@@ -1671,7 +2025,7 @@ namespace PPDS.Migration.Import
 
             if (completed.Errors.Count > 0)
             {
-                var errors = WriteErrors(result.EntityLogicalName, mode, completed.Errors);
+                var errors = WriteErrors(result, mode, completed.Errors);
                 if (indices != null)
                 {
                     foreach (var error in errors)
@@ -1687,8 +2041,10 @@ namespace PPDS.Migration.Import
         }
 
         private static List<MigrationError> WriteErrors(
-            string entityName, ImportMode effectiveMode, IReadOnlyList<BulkOperationError> errors)
+            EntityImportResult result, ImportMode effectiveMode, IReadOnlyList<BulkOperationError> errors)
         {
+            var entityName = result.EntityLogicalName;
+
             // Only the failed request can establish that the named target was in its batch.
             // The prepared input also contains other probes, batches and impersonated groups.
             // Project the shared batch evidence once, before discarding unsupported advice.
@@ -1709,20 +2065,33 @@ namespace PPDS.Migration.Import
                         .ToHashSet();
                 }
 
-                allErrors.Add(WriteError(entityName, effectiveMode, error, confirmedSiblingIds, evidence));
+                allErrors.Add(WriteError(result, effectiveMode, error, confirmedSiblingIds, evidence));
             }
 
             return allErrors;
         }
 
         private static MigrationError WriteError(
-            string entityName,
+            EntityImportResult result,
             ImportMode mode,
             BulkOperationError error,
             ISet<Guid>? confirmedSiblingIds = null,
             IReadOnlyList<BatchFailureDiagnostic>? diagnostics = null,
             int? inputIndex = null)
         {
+            var entityName = result.EntityLogicalName;
+            var message = error.Message;
+            // Only Dataverse knows whether it needs the value: the record can exist already, and
+            // Dataverse can fill a required column itself. It cannot say that the import left the value out.
+            if (!error.IsUnconfirmed && error.RecordId is Guid id &&
+                result.RequiredUsersLeftOut.TryGetValue(id, out var leftOut))
+            {
+                message = message.TrimEnd();
+                message += (message.Length == 0 || message[^1] is '.' or '!' or '?' ? "" : ".") +
+                    $" The import sent no value for {string.Join(", ", leftOut)}, because the user there is not in the " +
+                    "user mapping. This can be the reason, because the target marks it as required. If it is, map the user or set a default user.";
+            }
+
             return new MigrationError
             {
                 Phase = MigrationPhase.Importing,
@@ -1732,8 +2101,9 @@ namespace PPDS.Migration.Import
                 RecordId = error.RecordId,
                 ErrorCode = error.ErrorCode,
                 Operation = mode.ToString(),
-                Message = error.Message,
+                Message = message,
                 Diagnostics = diagnostics,
+                RefusedBatch = error.RefusedBatch,
                 Pattern = mode switch
                 {
                     _ when error.IsUnconfirmed => ImportErrorClassifier.UnconfirmedWrite,
@@ -1751,6 +2121,7 @@ namespace PPDS.Migration.Import
             ImportMode effectiveMode,
             ImportOptions options,
             EntityImportResult result,
+            Func<bool>? stopRequested,
             DataverseClientOptions? clientOptions,
             CancellationToken cancellationToken,
             IReadOnlyList<int>? inputIndices = null)
@@ -1761,6 +2132,7 @@ namespace PPDS.Migration.Import
             var errors = new List<BulkOperationError>();
             var successCount = 0;
             var failureCount = 0;
+            var notAttempted = 0;
 
             var client = await _connectionPool.GetClientAsync(clientOptions, cancellationToken: cancellationToken).ConfigureAwait(false);
 
@@ -1771,7 +2143,7 @@ namespace PPDS.Migration.Import
                 if (errors.Count == 0) return;
                 result.FailureCount += errors.Count(error => !error.IsUnconfirmed);
                 result.Errors = result.Errors.Concat(errors.Select(error => WriteError(
-                    entityName, effectiveMode, error, inputIndex: inputIndices?[error.Index]))).ToArray();
+                    result, effectiveMode, error, inputIndex: inputIndices?[error.Index]))).ToArray();
             }
 
             Exception? primary = null;
@@ -1779,6 +2151,12 @@ namespace PPDS.Migration.Import
             {
                 for (var i = 0; i < records.Count; i++)
                 {
+                    if (stopRequested?.Invoke() == true)
+                    {
+                        notAttempted = records.Count - i;
+                        break;
+                    }
+
                     var record = records[i];
                     var dispatched = false;
                     try
@@ -1794,7 +2172,8 @@ namespace PPDS.Migration.Import
                         cancellationToken.ThrowIfCancellationRequested();
                         dispatched = true;
                         result.RecordCount++;
-                        var response = await client.ExecuteAsync(request, cancellationToken).ConfigureAwait(false);
+                        var response = await SingleWrite.SendAsync(
+                            client, () => client.ExecuteAsync(request, cancellationToken), cancellationToken).ConfigureAwait(false);
                         Guid newId;
                         if (effectiveMode == ImportMode.Upsert)
                         {
@@ -1830,6 +2209,14 @@ namespace PPDS.Migration.Import
                         PreserveRowErrors();
                         throw;
                     }
+                    // Every later record would fail the same way. A bulk write stops here too.
+                    catch (Exception ex) when (SingleWrite.IsStop(ex) && !WriteTransport.IsUnconfirmed(ex))
+                    {
+                        if (dispatched) result.RecordCount--;
+                        result.NotAttemptedCount = Math.Max(0, result.PlannedWrites - result.RecordCount);
+                        PreserveRowErrors();
+                        throw;
+                    }
                     catch (Exception ex)
                     {
                         var detail = (ex as System.ServiceModel.FaultException<OrganizationServiceFault>)?.Detail;
@@ -1852,7 +2239,7 @@ namespace PPDS.Migration.Import
                         {
                             // A stopped owner group never reaches the normal index remapping step.
                             throw new ImportFailureException(WriteError(
-                                entityName, effectiveMode, error, inputIndex: inputIndices?[i]));
+                                result, effectiveMode, error, inputIndex: inputIndices?[i]));
                         }
 
                         failureCount++;
@@ -1885,7 +2272,7 @@ namespace PPDS.Migration.Import
                     {
                         PreserveRowErrors();
                         if (release is OperationCanceledException && cancellationToken.IsCancellationRequested) throw;
-                        throw new ImportFailureException(diagnostic);
+                        throw new ImportFailureException(diagnostic, cause: release);
                     }
 
                     // Retain the primary exception (including cancellation) while surfacing cleanup separately.
@@ -1897,6 +2284,7 @@ namespace PPDS.Migration.Import
             {
                 SuccessCount = successCount,
                 FailureCount = failureCount,
+                NotAttemptedCount = notAttempted,
                 CreatedIds = createdIds,
                 CreatedCount = splitKnown ? upsertCreated : null,
                 UpdatedCount = splitKnown ? successCount - upsertCreated : null,
@@ -1970,7 +2358,7 @@ namespace PPDS.Migration.Import
                         bulkOptions,
                         clientOptions,
                         async (_, recs) => await ExecuteIndividualOperationsAsync(
-                            entityName, recs.ToList(), effectiveMode, options, result, clientOptions, cancellationToken, indices).ConfigureAwait(false),
+                            entityName, recs.ToList(), effectiveMode, options, result, bulkOptions.StopRequested, clientOptions, cancellationToken, indices).ConfigureAwait(false),
                         progress,
                         cancellationToken,
                         partial => PreservePartial(result, effectiveMode, partial, indices)).ConfigureAwait(false);
@@ -1978,7 +2366,7 @@ namespace PPDS.Migration.Import
                 else
                 {
                     groupResult = await ExecuteIndividualOperationsAsync(
-                        entityName, groupRecords, effectiveMode, options, result, clientOptions, cancellationToken, indices).ConfigureAwait(false);
+                        entityName, groupRecords, effectiveMode, options, result, bulkOptions.StopRequested, clientOptions, cancellationToken, indices).ConfigureAwait(false);
                 }
 
                 totalAttempted += groupResult.TotalCount;
@@ -2000,6 +2388,7 @@ namespace PPDS.Migration.Import
                         FieldName = error.FieldName,
                         FieldValueDescription = error.FieldValueDescription,
                         SharedUpdateTargetCounts = error.SharedUpdateTargetCounts,
+                        RefusedBatch = error.RefusedBatch,
                         Diagnostics = error.Diagnostics
                     });
                 }
@@ -2026,7 +2415,7 @@ namespace PPDS.Migration.Import
                 if (groupResult.Errors.Count > 0)
                 {
                     var remapped = allErrors.GetRange(allErrors.Count - groupResult.Errors.Count, groupResult.Errors.Count);
-                    mappedErrors.AddRange(WriteErrors(entityName, effectiveMode, remapped));
+                    mappedErrors.AddRange(WriteErrors(result, effectiveMode, remapped));
                 }
                 if (groupResult.WasCancelled || (!options.ContinueOnError && !groupResult.IsSuccess))
                 {
@@ -2060,6 +2449,11 @@ namespace PPDS.Migration.Import
             };
         }
 
+        /// <summary>The key column of a table. For activities, such as a task, it is not named after the table (#2447).</summary>
+        internal static string PrimaryKeyOf(MigrationSchema schema, string table) =>
+            schema.Entities.FirstOrDefault(e => e.LogicalName.Equals(table, StringComparison.OrdinalIgnoreCase))?.PrimaryIdField
+                is { Length: > 0 } key ? key : $"{table}id";
+
         private Entity PrepareRecordForImport(
             Entity source,
             Entity record,
@@ -2068,8 +2462,11 @@ namespace PPDS.Migration.Import
             ImportContext context,
             ImportOptions options,
             ImportMode effectiveMode,
-            List<(string Field, EntityReference Team)> teamsNotImported)
+            List<(string Field, EntityReference Team)> teamsNotImported,
+            List<string> usersLeftOut,
+            out bool ownerLeftOut)
         {
+            ownerLeftOut = false;
             var prepared = new Entity(record.LogicalName);
             prepared.Id = record.Id; // Keep original ID for mapping
 
@@ -2077,8 +2474,7 @@ namespace PPDS.Migration.Import
             // Entity.Id is ignored during creation; must add as attribute for deterministic IDs
             if (record.Id != Guid.Empty)
             {
-                var primaryKeyName = $"{record.LogicalName}id";
-                prepared[primaryKeyName] = record.Id;
+                prepared[PrimaryKeyOf(context.Data.Schema, record.LogicalName)] = record.Id;
             }
 
             foreach (var attr in record.Attributes)
@@ -2107,6 +2503,19 @@ namespace PPDS.Migration.Import
                 // Remap entity references
                 if (attr.Value is EntityReference er)
                 {
+                    if (context.Lookups!.LeavesOwnerOut(attr.Key, er))
+                    {
+                        ownerLeftOut = true;
+                        continue;
+                    }
+
+                    // As in the deferred phase, a user this import wrote is sent (#2603).
+                    if (context.Lookups.LeavesUserOut(er) && !context.TryGetWrittenId(er.LogicalName, er.Id, out _))
+                    {
+                        usersLeftOut.Add(attr.Key);
+                        continue;
+                    }
+
                     var mappedRef = RemapUser(er, options);
                     if (mappedRef == null)
                     {
@@ -2192,18 +2601,12 @@ namespace PPDS.Migration.Import
                 {
                     if (!acknowledged || !options.AcknowledgedUserId.HasValue)
                     {
-                        throw new InvalidOperationException($"Unresolved identity conflict for source user {er.Id}.");
+                        throw new InvalidOperationException($"Unresolved identity conflict for source user {er.Id}.") { Data = { [ErrorCodeData.Key] = "Validation.InvalidValue" } };
                     }
 
                     return new EntityReference(EntityNames.SystemUser, options.AcknowledgedUserId.Value);
                 }
 
-                // Respect the configured current-user fallback.
-                if (options.UserMappings.UseCurrentUserAsDefault && options.CurrentUserId.HasValue)
-                {
-                    _logger?.LogDebug("User {UserId} not found in mappings, using current user fallback", er.Id);
-                    return new EntityReference(EntityNames.SystemUser, options.CurrentUserId.Value);
-                }
             }
 
             return null;
@@ -2230,7 +2633,7 @@ namespace PPDS.Migration.Import
             IWarningCollector warnings,
             bool unwinding = false)
         {
-            foreach (var tally in teamReferences
+            foreach (var tally in TeamReferenceTally.Merge(teamReferences)
                 .OrderBy(t => t.TierNumber)
                 .ThenBy(t => t.EntityName, StringComparer.Ordinal))
             {
@@ -2320,6 +2723,25 @@ namespace PPDS.Migration.Import
                 TierNumber = tierNumber;
             }
 
+            // The rows of a table can come in several parts, each with ordinals of its own.
+            public static IEnumerable<TeamReferenceTally> Merge(IEnumerable<TeamReferenceTally> parts) =>
+                parts.GroupBy(part => (part.EntityName, part.TierNumber)).Select(table =>
+                {
+                    var merged = new TeamReferenceTally(table.Key.EntityName, table.Key.TierNumber);
+                    var first = 0;
+                    foreach (var part in table)
+                    {
+                        foreach (var (id, entry) in part._teams)
+                        {
+                            foreach (var field in entry.Fields)
+                                merged.Add(null, field, new EntityReference(EntityNames.Team, id) { Name = entry.Name });
+                            merged._teams[id].Records.UnionWith(entry.Records.Select(record => first + record));
+                        }
+                        first += part._teams.Values.SelectMany(entry => entry.Records).DefaultIfEmpty(-1).Max() + 1;
+                    }
+                    return merged;
+                });
+
             public string EntityName { get; }
 
             public int TierNumber { get; }
@@ -2344,7 +2766,7 @@ namespace PPDS.Migration.Import
             // A record that references several of the teams counts once.
             public int CountRecords() => _teams.Values.SelectMany(t => t.Records).Distinct().Count();
 
-            public void Add(int recordOrdinal, string fieldName, EntityReference team)
+            public void Add(int? recordOrdinal, string fieldName, EntityReference team)
             {
                 if (!_teams.TryGetValue(team.Id, out var entry))
                 {
@@ -2358,7 +2780,7 @@ namespace PPDS.Migration.Import
                 }
 
                 entry.Fields.Add(fieldName);
-                entry.Records.Add(recordOrdinal);
+                if (recordOrdinal is int ordinal) entry.Records.Add(ordinal);
             }
 
             public sealed class TeamEntry

@@ -20,6 +20,7 @@ import {
     PROTECTION_LOWERING_CONFIRMATION_REQUIRED,
     confirmLowerProtection,
     isProtectionLoweringConfirmationRequired,
+    removeEnvironmentConfig,
     saveEnvironmentConfig,
 } from '../../commands/environmentConfigCommand.js';
 
@@ -90,6 +91,36 @@ describe('saveEnvironmentConfig', () => {
         await expect(saveEnvironmentConfig({ envConfigSet }, params, confirm)).rejects.toBe(other);
 
         expect(confirm).not.toHaveBeenCalled();
+    });
+});
+
+describe('removeEnvironmentConfig', () => {
+    it('removes at once when the daemon does not ask', async () => {
+        const envConfigRemove = vi.fn().mockResolvedValue({ removed: true });
+        const confirm = vi.fn();
+
+        await expect(removeEnvironmentConfig({ envConfigRemove }, URL, confirm)).resolves.toBe(true);
+
+        expect(envConfigRemove.mock.calls).toEqual([[URL, undefined]]);
+        expect(confirm).not.toHaveBeenCalled();
+    });
+
+    it('asks when the entry protects the environment, and then confirms the removal', async () => {
+        const envConfigRemove = vi.fn().mockRejectedValueOnce(loweringRefusal()).mockResolvedValueOnce({ removed: true });
+        const confirm = vi.fn().mockResolvedValue(true);
+
+        await expect(removeEnvironmentConfig({ envConfigRemove }, URL, confirm)).resolves.toBe(true);
+
+        expect(confirm).toHaveBeenCalledWith(SERVER_MESSAGE);
+        expect(envConfigRemove.mock.calls).toEqual([[URL, undefined], [URL, URL]]);
+    });
+
+    it('removes nothing when the user declines', async () => {
+        const envConfigRemove = vi.fn().mockRejectedValueOnce(loweringRefusal());
+
+        await expect(removeEnvironmentConfig({ envConfigRemove }, URL, vi.fn().mockResolvedValue(false))).resolves.toBe(false);
+
+        expect(envConfigRemove).toHaveBeenCalledTimes(1);
     });
 });
 

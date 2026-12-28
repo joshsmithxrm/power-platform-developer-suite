@@ -2,6 +2,7 @@ using Moq;
 using PPDS.Auth.Credentials;
 using PPDS.Cli.Infrastructure.Errors;
 using PPDS.Cli.Services.Query;
+using PPDS.Cli.Services.Query.Parsing;
 using PPDS.Dataverse.Query;
 using PPDS.Dataverse.Query.Execution;
 using Xunit;
@@ -203,8 +204,8 @@ public class NativeSqlTests
     }
 
     [Theory]
-    [InlineData("(", 30_000)]
-    [InlineData("(SELECT ", 20_000)]
+    [InlineData("(", 5_000)]
+    [InlineData("(SELECT ", 5_000)]
     [InlineData("/*", 90_000)]
     [InlineData("CASE WHEN 1=1 THEN ", 9_000)]
     public async Task DeeplyNestedText_IsRefusedAndDoesNotEndTheProcess(string piece, int times)
@@ -219,7 +220,7 @@ public class NativeSqlTests
     [Fact]
     public async Task TextOverTheLimit_IsRefusedBeforeItIsParsed()
     {
-        var sql = "SELECT 1 " + new string(' ', NativeSqlStatement.MaxLength);
+        var sql = "SELECT 1 " + new string(' ', SqlTextThread.MaxLength);
 
         var ex = await Assert.ThrowsAsync<PpdsException>(() => CreateService().ExecuteAsync(Request(sql)));
 

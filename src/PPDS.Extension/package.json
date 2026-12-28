@@ -2,7 +2,7 @@
   "name": "power-platform-developer-suite",
   "displayName": "Power Platform Developer Suite",
   "description": "Query Dataverse and inspect Power Platform plug-in traces in VS Code. Includes the PPDS CLI daemon and works with PPDS MCP for AI agents.",
-  "version": "1.8.0",
+  "version": "0.0.0",
   "publisher": "JoshSmithXRM",
   "preview": false,
   "qna": false,
@@ -415,32 +415,32 @@
         },
         {
           "command": "ppds.profileDetails",
-          "when": "view == ppds.profiles && viewItem == profile",
+          "when": "view == ppds.profiles && viewItem =~ /^(profile|activeProfile)$/",
           "group": "profile@1"
         },
         {
           "command": "ppds.renameProfile",
-          "when": "view == ppds.profiles && viewItem == profile",
+          "when": "view == ppds.profiles && viewItem =~ /^(profile|activeProfile)$/",
           "group": "profile@2"
         },
         {
           "command": "ppds.deleteProfile",
-          "when": "view == ppds.profiles && viewItem == profile",
+          "when": "view == ppds.profiles && viewItem =~ /^(profile|activeProfile)$/",
           "group": "profile@3"
         },
         {
           "command": "ppds.invalidateProfile",
-          "when": "view == ppds.profiles && viewItem == profile",
+          "when": "view == ppds.profiles && viewItem =~ /^(profile|activeProfile)$/",
           "group": "profile@4"
         },
         {
           "command": "ppds.moveProfileUp",
-          "when": "view == ppds.profiles && viewItem == profile",
+          "when": "view == ppds.profiles && viewItem =~ /^(profile|activeProfile)$/",
           "group": "profile@5"
         },
         {
           "command": "ppds.moveProfileDown",
-          "when": "view == ppds.profiles && viewItem == profile",
+          "when": "view == ppds.profiles && viewItem =~ /^(profile|activeProfile)$/",
           "group": "profile@6"
         },
         {
@@ -592,7 +592,11 @@
         { "command": "ppds.pluginTreeEnableStep", "when": "false" },
         { "command": "ppds.pluginTreeDisableStep", "when": "false" },
         { "command": "ppds.pluginTreeUnregister", "when": "false" },
-        { "command": "ppds.pluginTreeDownload", "when": "false" }
+        { "command": "ppds.pluginTreeDownload", "when": "false" },
+        { "command": "ppds.debug.daemonStatus", "when": "ppds.isDevelopment" },
+        { "command": "ppds.debug.extensionState", "when": "ppds.isDevelopment" },
+        { "command": "ppds.debug.treeViewState", "when": "ppds.isDevelopment" },
+        { "command": "ppds.debug.panelState", "when": "ppds.isDevelopment" }
       ],
       "notebook/toolbar": [
         {
@@ -662,7 +666,7 @@
           "default": 100,
           "minimum": 1,
           "maximum": 5000,
-          "description": "Default TOP value for SQL queries when none specified"
+          "description": "Rows that the Data Explorer loads when a query sets no limit of its own. The status line says when there are more."
         },
         "ppds.autoStartDaemon": {
           "type": "boolean",
@@ -704,17 +708,18 @@
     "pretest:e2e": "npm run compile",
     "test:e2e": "playwright test",
     "test:notebook-host": "node tools/run-notebook-host-tests.mjs",
-    "vsce:package": "vsce package --pre-release",
+    "vsce:package": "vsce package",
     "local:install": "node tools/install-local.mjs",
     "local:uninstall": "code --uninstall-extension JoshSmithXRM.power-platform-developer-suite",
     "local:revert": "npm run local:uninstall && code --install-extension JoshSmithXRM.power-platform-developer-suite",
     "local": "node tools/build-local.mjs",
     "release:test": "npm run package && npm run vsce:package && npm run local:install",
     "bundle:cli": "node tools/bundle-cli.mjs",
-    "package:win32-x64": "npm run bundle:cli -- --rid win-x64 && vsce package --target win32-x64 --pre-release",
-    "package:linux-x64": "npm run bundle:cli -- --rid linux-x64 && vsce package --target linux-x64 --pre-release",
-    "package:darwin-x64": "npm run bundle:cli -- --rid osx-x64 && vsce package --target darwin-x64 --pre-release",
-    "package:darwin-arm64": "npm run bundle:cli -- --rid osx-arm64 && vsce package --target darwin-arm64 --pre-release",
+    "package:win32-x64": "npm run bundle:cli -- --rid win-x64 && vsce package --target win32-x64",
+    "package:win32-arm64": "npm run bundle:cli -- --rid win-arm64 && vsce package --target win32-arm64",
+    "package:linux-x64": "npm run bundle:cli -- --rid linux-x64 && vsce package --target linux-x64",
+    "package:darwin-x64": "npm run bundle:cli -- --rid osx-x64 && vsce package --target darwin-x64",
+    "package:darwin-arm64": "npm run bundle:cli -- --rid osx-arm64 && vsce package --target darwin-arm64",
     "dev:webview": "npx vite dev/",
     "typecheck": "tsc --noEmit -p tsconfig.json",
     "typecheck:webview": "tsc --noEmit -p tsconfig.webview.json",
@@ -723,9 +728,13 @@
     "typecheck:all": "npm run typecheck && npm run typecheck:webview && npm run typecheck:e2e && npm run typecheck:test"
   },
   "overrides": {
-    "dompurify": "$dompurify"
+    "dompurify": "$dompurify",
+    "@vscode/vsce": {
+      "minimatch": "^11.0.8"
+    }
   },
   "dependencies": {
+    "@vscode/codicons": "^0.0.45",
     "@vscode/webview-ui-toolkit": "^1.4.0",
     "dompurify": "^3.5.1",
     "monaco-editor": "0.55.1",
@@ -754,7 +763,7 @@
   "bugs": {
     "url": "https://github.com/joshsmithxrm/power-platform-developer-suite/issues"
   },
-  "homepage": "https://joshsmithxrm.github.io/ppds-docs/",
+  "homepage": "https://joshsmithxrm.github.io/power-platform-developer-suite/",
   "license": "MIT",
   "icon": "images/icon.png"
 }

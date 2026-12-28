@@ -30,6 +30,9 @@ namespace PPDS.Migration.Progress
         Error,
 
         /// <summary>Final progress notification before reporting the settled outcome.</summary>
-        Finalizing
+        Finalizing,
+
+        /// <summary>Uploading file columns to imported records.</summary>
+        ProcessingFiles
     }
 }

@@ -8,11 +8,10 @@
     <Nullable>enable</Nullable>
     <ImplicitUsings>disable</ImplicitUsings>
     <GenerateDocumentationFile>true</GenerateDocumentationFile>
+    <WarningsAsErrors>$(WarningsAsErrors);RS0016;RS0017</WarningsAsErrors>
+    <!-- Advice on overloads with optional parameters. The baselines guard what callers use. -->
+    <NoWarn>$(NoWarn);RS0026;RS0027</NoWarn>
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
-
-    <!-- MinVer Configuration -->
-    <MinVerTagPrefix>Migration-v</MinVerTagPrefix>
-    <MinVerDefaultPreReleaseIdentifiers>alpha.0</MinVerDefaultPreReleaseIdentifiers>
 
     <!-- NuGet Package Metadata -->
     <PackageId>PPDS.Migration</PackageId>
@@ -27,6 +26,7 @@ dependency-aware tiered import, and CMT format compatibility for automated pipel
     <RepositoryUrl>https://github.com/joshsmithxrm/power-platform-developer-suite.git</RepositoryUrl>
     <RepositoryType>git</RepositoryType>
     <PackageReadmeFile>README.md</PackageReadmeFile>
+    <PackageIcon>icon.png</PackageIcon>
 
     <!-- Source Link for debugging -->
     <PublishRepositoryUrl>true</PublishRepositoryUrl>
@@ -36,17 +36,15 @@ dependency-aware tiered import, and CMT format compatibility for automated pipel
   </PropertyGroup>
 
   <ItemGroup>
-    <None Include="..\..\README.md" Pack="true" PackagePath="\" />
-    <None Include="..\..\icon.png" Pack="true" PackagePath="\" Condition="Exists('..\..\icon.png')" />
+    <None Include="README.md" Pack="true" PackagePath="\" />
+    <None Include="..\PPDS.Extension\images\icon.png" Pack="true" PackagePath="\" Visible="false" />
   </ItemGroup>
 
   <ItemGroup>
-    <Compile Include="..\Shared\WriteTransport.cs" Link="Shared\WriteTransport.cs" />
     <ProjectReference Include="..\PPDS.Dataverse\PPDS.Dataverse.csproj" />
   </ItemGroup>
 
   <ItemGroup>
-    <PackageReference Include="Microsoft.Data.SqlClient" />
     <PackageReference Include="Microsoft.Extensions.DependencyInjection" />
     <PackageReference Include="Microsoft.Extensions.DependencyInjection.Abstractions" />
     <PackageReference Include="Microsoft.Extensions.Logging.Abstractions" />
@@ -57,8 +55,35 @@ dependency-aware tiered import, and CMT format compatibility for automated pipel
   </ItemGroup>
 
   <ItemGroup>
+    <!-- The public API is what other people may build on, and PublicAPI.*.txt records it. What only PPDS itself
+         uses is internal. -->
+    <InternalsVisibleTo Include="ppds" />
+    <InternalsVisibleTo Include="ppds-mcp-server" />
     <InternalsVisibleTo Include="PPDS.Migration.Tests" />
     <InternalsVisibleTo Include="PPDS.Cli.Tests" />
+    <InternalsVisibleTo Include="PPDS.LiveTests" />
+    <!-- Lets Moq create mocks of internal interfaces. -->
+    <InternalsVisibleTo Include="DynamicProxyGenAssembly2" />
   </ItemGroup>
+
+  <!-- Public API baselines (docs/VERSIONING.md 8.1): a public member that is added or removed without its line in
+       PublicAPI.Unshipped.txt fails the build. -->
+  <ItemGroup>
+    <PackageReference Include="Microsoft.CodeAnalysis.PublicApiAnalyzers">
+      <PrivateAssets>all</PrivateAssets>
+      <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
+    </PackageReference>
+    <AdditionalFiles Include="PublicAPI.Shipped.txt" />
+    <AdditionalFiles Include="PublicAPI.Unshipped.txt" />
+  </ItemGroup>
+
+  <!-- This library calls internals of PPDS.Dataverse, which can change in any release, so the package asks for exactly the
+       PPDS.Dataverse it was built with. NuGet has no setting for it; this changes an item of its pack targets.
+       scripts/ci/verify_release_inputs.py refuses a release package without the exact version. -->
+  <Target Name="PinDataverse" AfterTargets="_GetProjectReferenceVersions">
+    <ItemGroup>
+      <_ProjectReferencesWithVersions Update="@(_ProjectReferencesWithVersions)" ProjectVersion="[%(ProjectVersion)]" />
+    </ItemGroup>
+  </Target>
 
 </Project>

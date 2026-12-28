@@ -125,9 +125,12 @@ public sealed class RecordIdFileService : IRecordIdFileService
         catch (Exception ex)
         {
             _logger.LogError(ex, "Failed to read the primary id column of entity {Entity}", entity);
-            throw new PpdsException(ErrorCodes.Query.ExecutionFailed,
-                $"The primary id column of '{entity}' could not be read (does the table exist?), so the ids in the file " +
-                "cannot be found. Nothing was deleted. Name the column that holds the ids with --id-column.", ex);
+            var code = ExceptionMapper.CodeOfFailedRead(ex);
+            throw new PpdsException(code,
+                code == ErrorCodes.Query.ExecutionFailed
+                    ? $"The primary id column of '{entity}' could not be read (does the table exist?), so the ids in the file " +
+                      "cannot be found. Nothing was deleted. Name the column that holds the ids with --id-column."
+                    : $"The primary id column of '{entity}' could not be read: {ex.Message.TrimEnd('.')}. Nothing was deleted.", ex);
         }
 
         if (string.IsNullOrWhiteSpace(primaryId))

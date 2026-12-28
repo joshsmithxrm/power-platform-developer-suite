@@ -1,4 +1,4 @@
-import { IMPORT_JOB, readControl, writePeerControl } from './dml-confirmation-host.js';
+import { IMPORT_JOB, readControl, writePeerControl } from './peer-host.js';
 import { expect } from './fixtures.js';
 import { frameWith, runCommand, test } from './peer-fixtures.js';
 import { resetWorkbench } from './workbench-reset.js';
@@ -13,18 +13,18 @@ const PANELS = ['Data Explorer', 'Solutions', 'Import Jobs', 'Plugin Traces', 'M
 
 test.skip(process.platform === 'win32', 'The peer shim is a POSIX shell script; CI runs this suite on Linux.');
 
-test.beforeEach(async ({ page, dmlPeer }) => {
-    writePeerControl(dmlPeer.stateDir, {});
+test.beforeEach(async ({ page, daemonPeer }) => {
+    writePeerControl(daemonPeer.stateDir, {});
     await resetWorkbench(page, (observe, message) => expect.poll(observe, { message }).toBe(true));
 });
 
 for (const panel of PANELS) {
-    test(`${panel} shows what the extension sends, and nothing another page sends`, async ({ page, dmlPeer }) => {
+    test(`${panel} shows what the extension sends, and nothing another page sends`, async ({ page, daemonPeer }) => {
         await runCommand(page, `PPDS: Open ${panel}`);
         const frame = await frameWith(page, '#env-picker-name');
         if (!frame) throw new Error(`The ${panel} panel did not open.`);
         const environment = frame.locator('#env-picker-name');
-        const name = readControl(dmlPeer.stateDir).environmentName;
+        const name = readControl(daemonPeer.stateDir).environmentName;
         await expect(environment).toContainText(name);
 
         await frame.evaluate(() => {

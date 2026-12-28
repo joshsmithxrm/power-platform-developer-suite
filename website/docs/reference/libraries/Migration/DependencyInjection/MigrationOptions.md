@@ -12,6 +12,15 @@ Options for configuring migration services.
 
 ## Members
 
+### Constructors
+
+#### MigrationOptions()
+
+`MigrationOptions()`
+
+Documentation summary unavailable. This public member is included from assembly metadata.
+
+
 ### Properties
 
 #### Export
@@ -25,4 +34,3 @@ Gets or sets the export options.
 `ImportOptions Import { get; set; }`
 
 Gets or sets the import options.
-

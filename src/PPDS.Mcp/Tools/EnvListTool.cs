@@ -36,6 +36,14 @@ public sealed class EnvListTool : McpToolBase
         {
             var profile = await Context.GetActiveProfileAsync(cancellationToken).ConfigureAwait(false);
 
+            if (!GlobalDiscoveryService.SupportsGlobalDiscovery(profile.AuthMethod))
+            {
+                throw new PpdsException(ErrorCodes.Operation.NotSupported,
+                    $"This session's profile signs in with {profile.AuthMethod}, and only a profile that signs in as a user can list environments. " +
+                    (profile.Environment is { } current ? $"The session uses {current.Url}. " : "") +
+                    Context.DescribeAllowedEnvironments());
+            }
+
             using var gds = GlobalDiscoveryService.FromProfile(profile);
             var environments = await gds.DiscoverEnvironmentsAsync(cancellationToken).ConfigureAwait(false);
 

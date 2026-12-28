@@ -11,7 +11,7 @@ Commands:
   list                   List all model-driven apps in the environment
   get                    Show app metadata and component counts
   sitemap                Display the sitemap navigation structure of an app
-  set-sitemap-xml        Replace the sitemap XML for an app (validates against XSD before writing)
+  set-sitemap-xml        Replace the sitemap XML for an app (validates against XSD before writing). Replacing the current document overwrites changes others saved since you exported your copy.
   add-table <entities>   Add one or more tables to the app's sitemap navigation
   remove-table           Remove a table from the app's sitemap navigation and clean up its components
   set-forms              Set explicit form visibility for a table in the app. Requires --all or at least one --form.

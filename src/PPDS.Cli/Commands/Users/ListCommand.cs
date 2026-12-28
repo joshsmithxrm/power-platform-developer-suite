@@ -26,7 +26,7 @@ public static class ListCommand
             DefaultValueFactory = _ => false
         };
 
-        var topOption = new Option<int>("--top", "-t")
+        var topOption = new Option<int>("--top")
         {
             Description = "Maximum number of results",
             DefaultValueFactory = _ => 100

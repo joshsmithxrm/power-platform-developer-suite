@@ -6,13 +6,14 @@ using System.Threading.Tasks;
 using System.Xml.Linq;
 using Microsoft.Extensions.Logging;
 using PPDS.Migration.Models;
+using PPDS.Internal;
 
 namespace PPDS.Migration.Formats
 {
     /// <summary>
     /// Reads user mapping files.
     /// </summary>
-    public class UserMappingReader : IUserMappingReader
+    internal class UserMappingReader : IUserMappingReader
     {
         private readonly ILogger<UserMappingReader>? _logger;
 
@@ -119,7 +120,7 @@ namespace PPDS.Migration.Formats
 
         private UserMappingCollection ParseMappings(XDocument doc)
         {
-            var root = doc.Root ?? throw new InvalidOperationException("User mapping XML has no root element");
+            var root = doc.Root ?? throw new InvalidOperationException("User mapping XML has no root element") { Data = { [ErrorCodeData.Key] = "Validation.SchemaInvalid" } };
             ValidateConflictStructure(root);
             var collection = new UserMappingCollection();
 
@@ -205,7 +206,7 @@ namespace PPDS.Migration.Formats
     /// <summary>
     /// Interface for reading user mappings.
     /// </summary>
-    public interface IUserMappingReader
+    internal interface IUserMappingReader
     {
         /// <summary>
         /// Reads user mappings from a file.

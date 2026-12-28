@@ -31,7 +31,7 @@ public sealed class ProfileServiceFactoryBindingTests : IDisposable
         foreach (var key in new[] { ProfilePaths.ConfigDirEnvVar, EnvironmentVariableAuth.ClientIdVar,
             EnvironmentVariableAuth.ClientSecretVar, EnvironmentVariableAuth.TenantIdVar,
             EnvironmentVariableAuth.EnvironmentUrlVar, EnvironmentVariableAuth.CloudVar,
-            PPDS.Auth.Credentials.CredentialProviderFactory.SpnSecretEnvVar })
+            PPDS.Auth.Credentials.CredentialProviderFactory.SpnSecretEnvVar, "PPDS_TEST_CLIENT_SECRET" })
         {
             _original.Add(key, Environment.GetEnvironmentVariable(key));
             Environment.SetEnvironmentVariable(key, null);
@@ -116,7 +116,7 @@ public sealed class ProfileServiceFactoryBindingTests : IDisposable
         await SaveProfilesAsync(A);
         SetAmbient(AppP, A);
         await AssertRefusalAsync(
-            () => ProfileServiceFactory.CreateFromProfilesAsync("p,absent", A), ErrorCodes.Auth.ProfileNotFound, ExitCodes.AuthError);
+            () => ProfileServiceFactory.CreateFromProfilesAsync("p,absent", A), ErrorCodes.Auth.ProfileNotFound, ExitCodes.NotFoundError);
     }
 
     [Theory]
@@ -129,6 +129,79 @@ public sealed class ProfileServiceFactoryBindingTests : IDisposable
             () => ProfileServiceFactory.CreateFromProfilesAsync(names, null));
         await using var provider = await ProfileServiceFactory.CreateFromProfilesAsync(names, A);
         await AssertBindingAsync(provider, A, AppP, AppQ);
+    }
+
+    /// <summary>A typed or saved http address is used as https, and the user is told on stderr.</summary>
+    [Theory]
+    [InlineData("typed")]
+    [InlineData("saved")]
+    public async Task AnHttpAddress_IsUsedAsHttps_WithANotice(string where)
+    {
+        await SaveProfilesAsync();
+        if (where == "saved")
+        {
+            var file = Path.Combine(_directory.FullName, "profiles.json");
+            await File.WriteAllTextAsync(file, (await File.ReadAllTextAsync(file)).Replace(A, "http://a.invalid"));
+        }
+        EnvironmentAddress.ResetAnnounced();
+        using var output = new StringWriter();
+        var previous = Console.Error;
+        Console.SetError(output);
+        try
+        {
+            await using var provider = await ProfileServiceFactory.CreateFromProfileAsync("p", where == "typed" ? "http://a.invalid/" : null);
+            Assert.Equal(A, provider.GetRequiredService<ResolvedConnectionInfo>().EnvironmentUrl);
+            Assert.Equal(A, provider.GetRequiredService<IEnvironmentConfirmationService>().Context.EnvironmentUrl);
+        }
+        finally
+        {
+            Console.SetError(previous);
+        }
+
+        Assert.Contains($"PPDS uses {A} instead", output.ToString());
+        Assert.Contains(where == "saved" ? "The environment of profile '[1] p' is saved" : "instead of the http address", output.ToString());
+    }
+
+    /// <summary>The connections commands need the environment ID, which the profile has for its own saved environment.</summary>
+    [Theory]
+    [InlineData(A, "env-id")]
+    [InlineData("https://A.invalid/", "env-id")]
+    [InlineData("http://a.invalid", "env-id")]
+    [InlineData(null, "env-id")]
+    [InlineData(B, null)]
+    [InlineData(A + "/other", null)]
+    public async Task TheUrlOfTheSavedEnvironment_KeepsItsEnvironmentId(string? typed, string? expected)
+    {
+        await SaveProfilesAsync(savedEnvironmentId: "env-id");
+
+        await using var provider = await ProfileServiceFactory.CreateFromProfileAsync("p", typed);
+
+        Assert.Equal(expected, provider.GetRequiredService<ResolvedConnectionInfo>().EnvironmentId);
+    }
+
+    /// <summary>A service principal cannot use Global Discovery, but a complete host needs no lookup.</summary>
+    [Theory]
+    [InlineData("dev.crm.dynamics.com", "https://dev.crm.dynamics.com")]
+    [InlineData("Dev.api.crm4.dynamics.com/", "https://dev.api.crm4.dynamics.com")]
+    [InlineData("dev.crm.microsoftdynamics.us", "https://dev.crm.microsoftdynamics.us")]
+    public async Task ServicePrincipal_TheHostWithoutAScheme_ConnectsToItsHttpsAddress(string typed, string expected)
+    {
+        await SaveProfilesAsync();
+
+        await using var provider = await ProfileServiceFactory.CreateFromProfileAsync("p", typed);
+
+        await AssertBindingAsync(provider, expected, AppP);
+    }
+
+    [Theory]
+    [InlineData("Dev")]
+    [InlineData("dev.crm.dynamics.com.example.test")]
+    [InlineData("example.test/dev.crm.dynamics.com")]
+    public async Task ServicePrincipal_AnythingElse_IsStillRefused(string typed)
+    {
+        await SaveProfilesAsync();
+
+        await Assert.ThrowsAnyAsync<NotSupportedException>(() => ProfileServiceFactory.CreateFromProfileAsync("p", typed));
     }
 
     [Fact]
@@ -149,6 +222,7 @@ public sealed class ProfileServiceFactoryBindingTests : IDisposable
     [InlineData(",p", false)]
     [InlineData("p, ,q", false)]
     [InlineData("[1] q", false)]
+    [InlineData("[1] q", true)]
     public async Task ExplicitMalformedSelector_CannotFallBack(string names, bool singleEntryPoint)
     {
         await SaveProfilesAsync(A);
@@ -156,6 +230,15 @@ public sealed class ProfileServiceFactoryBindingTests : IDisposable
         await AssertRefusalAsync(() => singleEntryPoint
             ? ProfileServiceFactory.CreateFromProfileAsync(names, A)
             : ProfileServiceFactory.CreateFromProfilesAsync(names, A));
+    }
+
+    [Fact]
+    public async Task IndexWithAnotherName_SaysThatTheyDoNotMatch()
+    {
+        await SaveProfilesAsync(A);
+        SetAmbient(AppP, A);
+        var error = await AssertRefusalAsync(() => ProfileServiceFactory.CreateFromProfileAsync("[1] q", A));
+        Assert.Equal("--profile index and display name do not match.", error.Message);
     }
 
     [Fact]
@@ -187,6 +270,20 @@ public sealed class ProfileServiceFactoryBindingTests : IDisposable
         Assert.Contains("--profile", error.Message);
         Assert.Contains(A, error.Message);
         Assert.Contains(B, error.Message);
+    }
+
+    /// <summary>A script with an unset variable must not end up in the profile's saved environment (#2062).</summary>
+    [Theory]
+    [InlineData("")]
+    [InlineData("   ")]
+    public async Task BlankEnvironment_IsRefused_AndNeverTheSavedOne(string blank)
+    {
+        await SaveProfilesAsync(A);
+        var error = await AssertRefusalAsync(() => ProfileServiceFactory.CreateFromProfileAsync("p", blank));
+        Assert.StartsWith("--environment was given without a value.", error.Message, StringComparison.Ordinal);
+
+        await using var saved = await ProfileServiceFactory.CreateFromProfileAsync("p", null);
+        Assert.Equal(A, saved.GetRequiredService<ResolvedConnectionInfo>().EnvironmentUrl);
     }
 
     [Fact]
@@ -318,7 +415,7 @@ public sealed class ProfileServiceFactoryBindingTests : IDisposable
         Assert.Equal(EnvironmentConfirmationErrorCodes.TargetMismatch, error.ErrorCode);
     }
 
-    private static async Task SaveProfilesAsync(string? secondUrl = null)
+    private static async Task SaveProfilesAsync(string? secondUrl = null, string? savedEnvironmentId = null)
     {
         var collection = new ProfileCollection();
         void Add(string name, int index, string app, string url) =>
@@ -329,6 +426,7 @@ public sealed class ProfileServiceFactoryBindingTests : IDisposable
             }, setAsActive: index == 1);
 
         Add("p", 1, AppP, A);
+        collection.All.Single().Environment!.EnvironmentId = savedEnvironmentId;
         if (secondUrl != null)
             Add("q", 2, AppQ, secondUrl);
         using var store = new ProfileStore();

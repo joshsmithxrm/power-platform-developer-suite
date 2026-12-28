@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.Linq;
 using System.Security;
+using System.ServiceModel;
 using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.Extensions.Logging;
@@ -13,6 +14,7 @@ using PPDS.Cli.Infrastructure.Progress;
 using PPDS.Dataverse.BulkOperations;
 using PPDS.Dataverse.Metadata;
 using PPDS.Dataverse.Pooling;
+using PPDS.Dataverse.Security;
 using DataverseProgressSnapshot = PPDS.Dataverse.Progress.ProgressSnapshot;
 
 namespace PPDS.Cli.Services.Data;
@@ -24,16 +26,24 @@ namespace PPDS.Cli.Services.Data;
 /// </summary>
 public interface IDataTruncateService
 {
-    /// <summary>Counts the records of <paramref name="entity"/> (aggregate count on its primary id column).</summary>
+    /// <summary>
+    /// Counts the records of <paramref name="entity"/>: an aggregate count on its primary id column or, when the table
+    /// holds more records than Dataverse aggregates (50,000), page by page.
+    /// </summary>
     /// <param name="entity">Logical name of the table.</param>
+    /// <param name="progress">Is told when the count goes page by page; may be <see langword="null"/>.</param>
     /// <param name="cancellationToken">Cancellation token.</param>
     /// <returns>The number of records.</returns>
-    /// <exception cref="PpdsException"><c>Query.ExecutionFailed</c> when the table's metadata or the count cannot be read.</exception>
-    Task<int> CountRecordsAsync(string entity, CancellationToken cancellationToken = default);
+    /// <exception cref="PpdsException">
+    /// The table's metadata or the count cannot be read: the code of a lost connection or sign-in, otherwise
+    /// <c>Query.ExecutionFailed</c>.
+    /// </exception>
+    Task<int> CountRecordsAsync(string entity, IProgressReporter? progress = null,
+        CancellationToken cancellationToken = default);
 
     /// <summary>
-    /// Deletes the records of <paramref name="entity"/>, reading pages of <see cref="DataTruncateOptions.BatchSize"/>
-    /// records after the last primary id read, until the end of the table or until
+    /// Deletes the records of <paramref name="entity"/>, reading pages of up to 5,000 ids after the last primary id read and
+    /// deleting each page in batches of <see cref="DataTruncateOptions.BatchSize"/>, several at a time, until the end of the table or until
     /// <see cref="DataTruncateResult.StopReason"/> says why it stopped earlier; then counts the records left.
     /// </summary>
     /// <param name="entity">Logical name of the table.</param>
@@ -41,7 +51,10 @@ public interface IDataTruncateService
     /// <param name="progress">Receives the number of records processed so far; may be <see langword="null"/>.</param>
     /// <param name="cancellationToken">Cancellation token.</param>
     /// <returns>The counts of deleted, failed and remaining records and why the run ended.</returns>
-    /// <exception cref="PpdsException"><c>Query.ExecutionFailed</c> when the table's metadata or a page cannot be read.</exception>
+    /// <exception cref="PpdsException">
+    /// The table's metadata or the first page cannot be read: the code of a lost connection or sign-in, otherwise
+    /// <c>Query.ExecutionFailed</c>. From the first pass on, the result says what happened.
+    /// </exception>
     Task<DataTruncateResult> TruncateAsync(
         string entity,
         DataTruncateOptions options,
@@ -52,10 +65,15 @@ public interface IDataTruncateService
 /// <summary>Options for <see cref="IDataTruncateService.TruncateAsync"/>.</summary>
 public sealed record DataTruncateOptions
 {
-    /// <summary>Records read and deleted per pass (1 to 1000).</summary>
-    public int BatchSize { get; init; } = 1000;
+    /// <summary>Records per delete request (1 to 1000).</summary>
+    public int BatchSize { get; init; } = 100;
 
-    /// <summary>When false, the run stops after the first pass with a failure.</summary>
+    /// <summary>Records read per pass. A pass has to hold several batches, or nothing is deleted in parallel (#2552).</summary>
+    internal int PageSize { get; init; } = 5000;
+
+    /// <summary>
+    /// When false, no batch is sent after a failure and the run stops after that pass. Batches already sent finish.
+    /// </summary>
     public bool ContinueOnError { get; init; } = true;
 
     /// <summary>Custom business logic to bypass.</summary>
@@ -134,8 +152,7 @@ public sealed record DataTruncateResult
     public TimeSpan Duration { get; init; }
 
     /// <summary>
-    /// For <see cref="DataTruncateStopReason.Interrupted"/>: the error code of the failure (a <c>PpdsException</c>'s
-    /// code, or the exception's type name), never its message.
+    /// For <see cref="DataTruncateStopReason.Interrupted"/>: the error code of the failure, never its message.
     /// </summary>
     public string? InterruptionCode { get; init; }
 
@@ -147,6 +164,9 @@ public sealed record DataTruncateResult
 /// <inheritdoc />
 public sealed class DataTruncateService : IDataTruncateService
 {
+    /// <summary>AggregateQueryRecordLimit: an aggregate query over more than 50,000 records.</summary>
+    private const int AggregateRecordLimitExceeded = unchecked((int)0x8004E023);
+
     private readonly IDataverseConnectionPool _pool;
     private readonly IMetadataQueryService _metadata;
     private readonly IBulkOperationExecutor _bulkExecutor;
@@ -172,11 +192,12 @@ public sealed class DataTruncateService : IDataTruncateService
     }
 
     /// <inheritdoc />
-    public async Task<int> CountRecordsAsync(string entity, CancellationToken cancellationToken = default)
+    public async Task<int> CountRecordsAsync(string entity, IProgressReporter? progress = null,
+        CancellationToken cancellationToken = default)
     {
         if (string.IsNullOrWhiteSpace(entity)) throw new ArgumentNullException(nameof(entity));
         var primaryId = await ReadPrimaryIdAsync(entity, cancellationToken);
-        return await CountAsync(entity, primaryId, cancellationToken);
+        return await CountAsync(entity, primaryId, progress, cancellationToken);
     }
 
     /// <inheritdoc />
@@ -210,6 +231,39 @@ public sealed class DataTruncateService : IDataTruncateService
         string? pagingCookie = null;
         DataTruncateStopReason reason;
         string? interruptionCode = null;
+        var deleting = false;
+        var lastBatch = new List<Guid>();
+
+        int Account(BulkOperationResult result)
+        {
+            deleted += result.SuccessCount;
+            var unknown = result.Errors.Count(e => e.IsUnconfirmed);
+            unconfirmed += unknown;
+            failedCount += result.FailureCount - unknown;
+            notAttempted += result.NotAttemptedCount;
+            errors.AddRange(result.Errors);
+            foreach (var error in result.Errors)
+            {
+                var id = error.RecordId ??
+                         (error.Index >= 0 && error.Index < lastBatch.Count ? lastBatch[error.Index] : (Guid?)null);
+                if (error.IsUnconfirmed)
+                {
+                    if (id is { } unknownId) unconfirmedIds.Add(unknownId);
+                }
+                else if (id is { } failedId && failed.Add(failedId))
+                {
+                    failedIds.Add(failedId);
+                }
+            }
+            return unknown;
+        }
+
+        // The delete ended without a result, so nobody knows what it did.
+        void AccountUnanswered()
+        {
+            unconfirmed += lastBatch.Count;
+            unconfirmedIds.AddRange(lastBatch);
+        }
 
         try
         {
@@ -219,7 +273,7 @@ public sealed class DataTruncateService : IDataTruncateService
 
                 // Each read continues after the last primary id of the previous one (the paging cookie), so a record that
                 // failed is behind the read and cannot fill it, and every record is read once.
-                var read = await ReadPageAsync(entity, primaryId, options.BatchSize, page, pagingCookie, cancellationToken);
+                var read = await ReadPageAsync(entity, primaryId, options.PageSize, page, pagingCookie, cancellationToken);
                 var fetched = read.Ids;
 
                 if (fetched.Any(attempted.Contains))
@@ -245,6 +299,8 @@ public sealed class DataTruncateService : IDataTruncateService
                             RecordsPerSecond = snapshot.InstantRatePerSecond
                         }));
 
+                    lastBatch = batch;
+                    deleting = true;
                     var result = await _bulkExecutor.DeleteMultipleAsync(
                         entity,
                         batch,
@@ -258,25 +314,8 @@ public sealed class DataTruncateService : IDataTruncateService
                         progress: batchProgress,
                         cancellationToken: cancellationToken);
 
-                    deleted += result.SuccessCount;
-                    var unknown = result.Errors.Count(e => e.IsUnconfirmed);
-                    unconfirmed += unknown;
-                    failedCount += result.FailureCount - unknown;
-                    notAttempted += result.NotAttemptedCount;
-                    errors.AddRange(result.Errors);
-                    foreach (var error in result.Errors)
-                    {
-                        var id = error.RecordId ??
-                                 (error.Index >= 0 && error.Index < batch.Count ? batch[error.Index] : (Guid?)null);
-                        if (error.IsUnconfirmed)
-                        {
-                            if (id is { } unknownId) unconfirmedIds.Add(unknownId);
-                        }
-                        else if (id is { } failedId && failed.Add(failedId))
-                        {
-                            failedIds.Add(failedId);
-                        }
-                    }
+                    deleting = false;
+                    var unknown = Account(result);
 
                     _logger.LogDebug(
                         "Truncate pass {Pass} of {Entity}: {Deleted} deleted, {Failed} failed, {NotAttempted} not attempted, {Unconfirmed} unconfirmed",
@@ -321,16 +360,26 @@ public sealed class DataTruncateService : IDataTruncateService
                 pagingCookie = read.PagingCookie;
             }
         }
-        catch (OperationCanceledException) when (passes > 0)
+        catch (OperationCanceledException) when (passes > 0 && cancellationToken.IsCancellationRequested)
         {
             // Records were already deleted: report them rather than lose the counts.
             reason = DataTruncateStopReason.Cancelled;
+            if (deleting) AccountUnanswered();
         }
         catch (Exception ex) when (passes > 0)
         {
             _logger.LogError(ex, "Truncate of {Entity} failed after {Passes} passes", entity, passes);
             reason = DataTruncateStopReason.Interrupted;
-            interruptionCode = ex is PpdsException ppds ? ppds.ErrorCode : ex.GetType().Name;
+            // A cancellation that nobody asked for is a request without an answer. If it was a delete, it may have run.
+            interruptionCode = ex is OperationCanceledException
+                ? deleting ? ErrorCodes.Operation.WriteNotConfirmed : ErrorCodes.Connection.Timeout
+                : ExceptionMapper.Map(ex).Code;
+
+            // A lost connection says what the last pass did before it (#2395).
+            if (deleting && ex is DataverseConnectionException { PartialResult: { } done })
+                Account(done);
+            else if (deleting && interruptionCode == ErrorCodes.Operation.WriteNotConfirmed)
+                AccountUnanswered();
         }
 
         int? remaining = null;
@@ -338,13 +387,18 @@ public sealed class DataTruncateService : IDataTruncateService
         {
             try
             {
-                remaining = await CountAsync(entity, primaryId, cancellationToken);
+                remaining = await CountAsync(entity, primaryId, progress, cancellationToken);
             }
-            catch (PpdsException ex)
+            // Whatever stops the count, the result keeps what the run did and says that nobody knows what is left.
+            catch (Exception ex)
             {
                 _logger.LogWarning(ex, "Could not count the records left in {Entity} after truncate", entity);
             }
         }
+
+        // Cancelled during or right before the count: the run did not end by itself.
+        if (remaining is null && reason == DataTruncateStopReason.Completed && cancellationToken.IsCancellationRequested)
+            reason = DataTruncateStopReason.Cancelled;
 
         stopwatch.Stop();
         return new DataTruncateResult
@@ -401,12 +455,12 @@ public sealed class DataTruncateService : IDataTruncateService
         catch (Exception ex)
         {
             _logger.LogError(ex, "Failed to read a page of {Entity} for truncate", entity);
-            throw new PpdsException(ErrorCodes.Query.ExecutionFailed,
-                $"Failed to read the records of '{entity}': {ex.Message}", ex);
+            throw new PpdsException(ExceptionMapper.CodeOfFailedRead(ex), $"Failed to read the records of '{entity}': {ex.Message}", ex);
         }
     }
 
-    private async Task<int> CountAsync(string entity, string primaryId, CancellationToken cancellationToken)
+    private async Task<int> CountAsync(
+        string entity, string primaryId, IProgressReporter? progress, CancellationToken cancellationToken)
     {
         var fetchXml =
             $"<fetch aggregate='true'><entity name='{SecurityElement.Escape(entity)}'>" +
@@ -433,11 +487,41 @@ public sealed class DataTruncateService : IDataTruncateService
         {
             throw;
         }
+        catch (Exception ex) when (MissingRecord.Cause(ex) is
+            FaultException<OrganizationServiceFault> { Detail.ErrorCode: AggregateRecordLimitExceeded })
+        {
+            return await CountByPagingAsync(entity, primaryId, progress, cancellationToken);
+        }
         catch (Exception ex)
         {
             _logger.LogError(ex, "Failed to count records for entity {Entity}", entity);
-            throw new PpdsException(ErrorCodes.Query.ExecutionFailed,
-                $"Failed to count records for '{entity}': {ex.Message}", ex);
+            throw new PpdsException(ExceptionMapper.CodeOfFailedRead(ex), $"Failed to count records for '{entity}': {ex.Message}", ex);
+        }
+    }
+
+    /// <summary>Counts by reading the primary ids, for a table too large for an aggregate.</summary>
+    private async Task<int> CountByPagingAsync(
+        string entity, string primaryId, IProgressReporter? progress, CancellationToken cancellationToken)
+    {
+        progress?.ReportInfo($"'{entity}' is too large for one count query; counting its records page by page...");
+
+        var count = 0;
+        string? pagingCookie = null;
+        for (var page = 1; ; page++)
+        {
+            var read = await ReadPageAsync(entity, primaryId, 5000, page, pagingCookie, cancellationToken);
+            count += read.Ids.Count;
+            if (!read.MoreRecords) return count;
+
+            // A partial count would pass for the whole table, so say that it is not known.
+            if (read.Ids.Count == 0 || string.IsNullOrEmpty(read.PagingCookie) || read.PagingCookie == pagingCookie)
+            {
+                throw new PpdsException(ErrorCodes.Query.ExecutionFailed,
+                    $"The number of records in '{entity}' is unknown: Dataverse returned no way to read past the first {count:N0}.");
+            }
+
+            pagingCookie = read.PagingCookie;
+            if (page % 10 == 0) progress?.ReportInfo($"  Counted {count:N0} so far...");
         }
     }
 
@@ -462,8 +546,11 @@ public sealed class DataTruncateService : IDataTruncateService
         catch (Exception ex)
         {
             _logger.LogError(ex, "Failed to read the primary id column of entity {Entity}", entity);
-            throw new PpdsException(ErrorCodes.Query.ExecutionFailed,
-                $"The primary id column of '{entity}' could not be read (does the table exist?). Nothing was deleted.", ex);
+            var code = ExceptionMapper.CodeOfFailedRead(ex);
+            throw new PpdsException(code,
+                code == ErrorCodes.Query.ExecutionFailed
+                    ? $"The primary id column of '{entity}' could not be read (does the table exist?). Nothing was deleted."
+                    : $"The primary id column of '{entity}' could not be read: {ex.Message} Nothing was deleted.", ex);
         }
 
         if (string.IsNullOrWhiteSpace(primaryId))

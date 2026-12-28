@@ -148,6 +148,7 @@ public class FileColumnTransferHelperTests
                 var response = new OrganizationResponse();
                 response["FileContinuationToken"] = continuationToken;
                 response["FileSizeInBytes"] = totalSize;
+                response["FileName"] = "report.pdf";
                 return response;
             });
 
@@ -181,8 +182,9 @@ public class FileColumnTransferHelperTests
             CancellationToken.None);
 
         // Assert: concatenated result matches original data
-        result.Should().Equal(fullData);
-        result.Should().HaveCount((int)totalSize);
+        result.Data.Should().Equal(fullData);
+        result.Data.Should().HaveCount((int)totalSize);
+        result.FileName.Should().Be("report.pdf");
 
         // Verify init was called correctly
         _client.Verify(c => c.ExecuteAsync(

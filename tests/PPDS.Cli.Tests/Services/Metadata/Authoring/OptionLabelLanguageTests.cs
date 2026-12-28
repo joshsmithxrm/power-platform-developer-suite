@@ -30,7 +30,6 @@ public sealed class OptionLabelLanguageTests
     /// </summary>
     [Theory]
     [MemberData(nameof(UnrequestedCases))]
-    [Trait("AC", "AC-142")]
     public async Task UnrequestedLabel_IsNeverSent(string kind, string existing)
     {
         var f = new Fixture
@@ -60,7 +59,6 @@ public sealed class OptionLabelLanguageTests
 
     [Theory]
     [MemberData(nameof(Kinds))]
-    [Trait("AC", "AC-142")]
     public async Task RequestedLabel_IsWrittenInEnglishAndMergedWithOtherLanguages(string kind)
     {
         var f = new Fixture();
@@ -72,7 +70,6 @@ public sealed class OptionLabelLanguageTests
 
     [Theory]
     [MemberData(nameof(Kinds))]
-    [Trait("AC", "AC-142")]
     public async Task LabelSelector_MatchesTheUserLanguageLabel_AndLeavesTheEnglishLabelAlone(string kind)
     {
         var f = new Fixture();
@@ -84,7 +81,6 @@ public sealed class OptionLabelLanguageTests
     }
 
     [Fact]
-    [Trait("AC", "AC-142")]
     public async Task ChoiceUpdate_MergesTheRequestedEnglishLabel_AndResendsOtherLabelsInEveryLanguage()
     {
         var f = new Fixture();
@@ -96,7 +92,6 @@ public sealed class OptionLabelLanguageTests
     }
 
     [Fact]
-    [Trait("AC", "AC-142")]
     public async Task StateValueUpdate_MergesTheEnglishLabel()
     {
         var f = new Fixture();
@@ -111,7 +106,6 @@ public sealed class OptionLabelLanguageTests
 
     [Theory]
     [MemberData(nameof(Kinds))]
-    [Trait("AC", "AC-145")]
     public async Task RequestedLabel_ForANonEnglishUser_SaysOnlyTheEnglishLabelIsWritten(string kind)
     {
         var f = new Fixture();
@@ -126,7 +120,6 @@ public sealed class OptionLabelLanguageTests
 
     [Theory]
     [MemberData(nameof(Kinds))]
-    [Trait("AC", "AC-145")]
     public async Task NoNotice_WhenNoLabelIsRequested_OrTheUserLanguageIsEnglish(string kind)
     {
         Assert.Empty((await new Fixture().UpdateAsync(kind, value: 1, newLabel: null)).ValidationMessages);
@@ -134,7 +127,6 @@ public sealed class OptionLabelLanguageTests
     }
 
     [Fact]
-    [Trait("AC", "AC-145")]
     public async Task ChoiceUpdate_ForANonEnglishUser_SaysOnlyTheEnglishDisplayNameIsWritten()
     {
         var f = new Fixture();
@@ -145,7 +137,6 @@ public sealed class OptionLabelLanguageTests
     }
 
     [Fact]
-    [Trait("AC", "AC-145")]
     public async Task ChoiceUpdate_Description_ForANonEnglishUser_ReportsTheDescriptionNotice()
     {
         var result = await new Fixture().Service.UpdateGlobalChoiceAsync(new UpdateGlobalChoiceRequest { SolutionUniqueName = "Sol", Name = Fixture.ChoiceName, Description = "New text" });
@@ -158,13 +149,11 @@ public sealed class OptionLabelLanguageTests
 
     [Theory]
     [MemberData(nameof(Kinds))]
-    [Trait("AC", "AC-145")]
     public async Task NoNotice_WhenTheShownLabelAlreadyReadsTheRequestedText(string kind)
         => Assert.Empty((await new Fixture().UpdateAsync(kind, value: 1, newLabel: "Ouvert")).ValidationMessages);
 
     [Theory]
     [MemberData(nameof(Kinds))]
-    [Trait("AC", "AC-142")]
     public async Task UnrequestedLabel_WithNoText_IsNotSent(string kind)
     {
         var f = new Fixture { OpenLabel = () => new Label(new LocalizedLabel("", 1033), new LocalizedLabel[] { new("", 1033) }) };
@@ -175,7 +164,6 @@ public sealed class OptionLabelLanguageTests
     }
 
     [Fact]
-    [Trait("AC", "AC-142")]
     public async Task ColorOnlyUpdate_SendsOneRequestWithNoLabel_AndMergesLabels()
     {
         var f = new Fixture();

@@ -7,7 +7,7 @@ namespace PPDS.DocsGen.Common;
 /// <remarks>
 /// The Node-based <c>ext-reflect</c> does not implement this interface — its
 /// input is JSON rather than a .NET assembly — but follows the same shape
-/// conceptually. See <c>specs/docs-generation.md</c> Core Types.
+/// conceptually.
 /// </remarks>
 public interface IReferenceGenerator
 {

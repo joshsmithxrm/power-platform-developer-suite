@@ -137,6 +137,30 @@ public sealed class McpToolErrorHelperTests
     }
 
     [Fact]
+    public void ThrowStructuredError_AFailureThatIsNoDefect_HasTheCodeOfTheCli()
+    {
+        // #1672. The exception's own text stays in the log.
+        foreach (var (failure, code) in new (Exception, string)[]
+        {
+            (new TimeoutException("secret"), ErrorCodes.Connection.Timeout),
+            (new HttpRequestException("secret"), ErrorCodes.Connection.Failed),
+            (new IOException("secret"), ErrorCodes.Operation.FileAccessFailed),
+            (new TimeoutException("secret") { Data = { [ExceptionMapper.WriteNotAnsweredKey] = true } }, ErrorCodes.Operation.WriteNotConfirmed),
+            (new PpdsException(ErrorCodes.Plugin.SetStateFailed, "Not enabled.", new TimeoutException { Data = { [ExceptionMapper.WriteNotAnsweredKey] = true } }), ErrorCodes.Operation.WriteNotConfirmed),
+        })
+        {
+            var ex = Assert.Throws<McpException>(() =>
+            {
+                if (failure is PpdsException refusal) McpToolErrorHelper.ThrowStructuredError(refusal);
+                else McpToolErrorHelper.ThrowStructuredError(failure);
+            });
+
+            JsonDocument.Parse(ex.Message).RootElement.GetProperty("errorCode").GetString().Should().Be(code);
+            ex.Message.Should().NotContain("secret");
+        }
+    }
+
+    [Fact]
     public void ThrowStructuredError_GenericException_DoesNotLeakInnerMessage()
     {
         // Arrange — inner exception detail must not appear in the MCP error payload

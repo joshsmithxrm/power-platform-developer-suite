@@ -93,7 +93,7 @@ var result = await executor.UpsertMultipleAsync("account", entities,
     {
         BatchSize = 1000,
         ContinueOnError = true,
-        BypassCustomPluginExecution = true
+        BypassCustomLogic = CustomLogicBypass.All
     });
 
 Console.WriteLine($"Success: {result.SuccessCount}, Failed: {result.FailureCount}");
@@ -146,7 +146,6 @@ services.AddDataverseConnectionPool(options =>
         TenantId = "your-tenant-id",
         AuthType = DataverseAuthType.ClientSecret
     });
-    options.Pool.MaxConnectionsPerUser = 52;
     options.Pool.DisableAffinityCookie = true;
     options.Pool.SelectionStrategy = ConnectionSelectionStrategy.ThrottleAware;
 });
@@ -190,6 +189,8 @@ new DataverseConnection("Primary")
 }
 ```
 
+For any other way to sign in, such as a managed identity, create a `ServiceClient` with your own token and give it to the pool in a `ServiceClientSource`. The [authentication guide](https://github.com/joshsmithxrm/power-platform-developer-suite/blob/main/website/docs/guides/authentication.md#sign-in-from-c) has an example.
+
 ## Multi-Environment Scenarios
 
 When working with multiple environments (Dev, QA, Prod), **do not put them in the same connection pool**. The pool is designed for load-balancing within a single organization.
@@ -212,6 +213,7 @@ await qaImporter.ImportAsync("data.zip", importOptions);
 ServiceProvider CreateProvider(string url)
 {
     var services = new ServiceCollection();
+    services.AddLogging();
     services.AddDataverseConnectionPool(options =>
     {
         options.Connections.Add(new DataverseConnection("Primary")
@@ -221,6 +223,7 @@ ServiceProvider CreateProvider(string url)
             ClientSecret = Environment.GetEnvironmentVariable("DATAVERSE_SECRET")
         });
     });
+    services.AddDataverseMigration(); // from the package PPDS.Migration
     return services.BuildServiceProvider();
 }
 ```
@@ -274,9 +277,9 @@ Console.WriteLine(connection); // "DataverseConnection { Name = Primary, Url = h
 
 ### Blocking Interactive Sign-In (Test Hosts)
 
-Set the AppContext switch `PPDS.BlockInteractiveSignIn` to block interactive sign-in in a host. Scripts can set `PPDS_NO_INTERACTIVE_SIGN_IN=1` to apply the same block to child processes. Both libraries check before browser, device code and SDK OAuth prompts. Silent and service-principal sign-in remain available.
+Set the AppContext switch `PPDS.BlockInteractiveSignIn` to block interactive sign-in in a host. Scripts can set `PPDS_NO_INTERACTIVE_SIGN_IN=1` to apply the same block to child processes. PPDS.Dataverse then refuses a connection with the `AuthType` `OAuth`, because the Dataverse SDK can open a sign-in prompt for it. Every other `AuthType` works as before. A `ServiceClient` that you create yourself is not checked.
 
-PPDS.Auth raises an `AuthenticationException` with code `Auth.InteractiveSignInBlocked`. PPDS.Dataverse raises an `InvalidOperationException` for a blocked SDK prompt. A connection source may wrap the exception, and environment resolution returns a failed result.
+The connection pool raises a `DataverseConnectionException` for a refused connection, usually when the pool is created. Its inner exception is an `InvalidOperationException` that names the switch or variable.
 
 ```xml
 <ItemGroup>

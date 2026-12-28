@@ -7,7 +7,7 @@ Get a connection by ID
 ## Usage
 
 ```
-ppds connections get [options]
+ppds connections get <id> [options]
 ```
 
 ## Arguments

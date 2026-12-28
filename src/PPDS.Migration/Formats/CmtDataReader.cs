@@ -17,7 +17,7 @@ namespace PPDS.Migration.Formats
     /// <summary>
     /// Reads CMT data.zip files.
     /// </summary>
-    public class CmtDataReader : ICmtDataReader
+    internal class CmtDataReader : ICmtDataReader
     {
         private readonly ICmtSchemaReader _schemaReader;
         private readonly ILogger<CmtDataReader>? _logger;
@@ -73,6 +73,19 @@ namespace PPDS.Migration.Formats
             }
         }
 
+        /// <summary>Opens the archive. .NET's own error for a file that is not a ZIP archive does not name the file.</summary>
+        private static ZipArchive OpenArchive(Stream stream, string path)
+        {
+            try
+            {
+                return new ZipArchive(stream, ZipArchiveMode.Read);
+            }
+            catch (InvalidDataException ex)
+            {
+                throw new InvalidDataException($"'{Path.GetFileName(path)}' is not a ZIP archive that PPDS can read: {ex.Message}", ex);
+            }
+        }
+
         /// <summary>
         /// Reads only the schema of the data archive at <paramref name="path"/> (its <c>data_schema.xml</c>, else
         /// <c>schema.xml</c>), without reading the records, so a caller can refuse an archive whose schema PPDS cannot
@@ -99,7 +112,7 @@ namespace PPDS.Migration.Formats
 #else
             using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read, 4096, FileOptions.Asynchronous);
 #endif
-            using var archive = new ZipArchive(stream, ZipArchiveMode.Read);
+            using var archive = OpenArchive(stream, path);
             try
             {
                 return await ReadArchiveSchemaAsync(archive, cancellationToken).ConfigureAwait(false);
@@ -113,7 +126,7 @@ namespace PPDS.Migration.Formats
         private async Task<MigrationSchema> ReadArchiveSchemaAsync(ZipArchive archive, CancellationToken cancellationToken)
         {
             var schemaEntry = archive.GetEntry("data_schema.xml") ?? archive.GetEntry("schema.xml")
-                ?? throw new InvalidOperationException("Data archive does not contain a schema file (data_schema.xml or schema.xml)");
+                ?? throw new InvalidDataException("Data archive does not contain a schema file (data_schema.xml or schema.xml)");
 
             using var schemaStream = schemaEntry.Open();
             using var memoryStream = new MemoryStream();
@@ -152,14 +165,15 @@ namespace PPDS.Migration.Formats
             var schema = await ReadArchiveSchemaAsync(archive, cancellationToken).ConfigureAwait(false);
 
             // Read data from archive
-            var dataEntry = archive.GetEntry("data.xml") ?? throw new InvalidOperationException("Data archive does not contain data.xml");
+            var dataEntry = archive.GetEntry("data.xml") ?? throw new InvalidDataException("Data archive does not contain data.xml");
 
             using var dataStream = dataEntry.Open();
             using var dataMemoryStream = new MemoryStream();
             await dataStream.CopyToAsync(dataMemoryStream, cancellationToken).ConfigureAwait(false);
             dataMemoryStream.Position = 0;
 
-            var (entityData, relationshipData) = await ParseDataXmlAsync(dataMemoryStream, schema, progress, cancellationToken).ConfigureAwait(false);
+            var emptyColumns = new Dictionary<Entity, IReadOnlyList<string>>(ReferenceEqualityComparer.Instance);
+            var (entityData, relationshipData, exportedAt) = await ParseDataXmlAsync(dataMemoryStream, schema, emptyColumns, progress, cancellationToken).ConfigureAwait(false);
 
             // Read file column data from files/ directory in ZIP
             var fileData = await ReadFileDataFromArchiveAsync(archive, entityData, cancellationToken).ConfigureAwait(false);
@@ -177,15 +191,33 @@ namespace PPDS.Migration.Formats
             {
                 Schema = schema,
                 EntityData = entityData,
+                EmptyColumns = emptyColumns,
                 RelationshipData = relationshipData,
                 FileData = fileData,
-                ExportedAt = DateTime.UtcNow
+                ExportedAt = exportedAt
             };
         }
 
-        private async Task<(IReadOnlyDictionary<string, IReadOnlyList<Entity>>, IReadOnlyDictionary<string, IReadOnlyList<ManyToManyRelationshipData>>)> ParseDataXmlAsync(
+        /// <summary>
+        /// The time of the export, or <c>default</c> when the archive has none that can be read. Only an import that
+        /// shifts dates needs it, and refuses to start without it.
+        /// </summary>
+        private static DateTime ParseExportTime(string? value)
+        {
+            try
+            {
+                return string.IsNullOrEmpty(value) ? default : CmtValueFormat.ParseDateTime(value!);
+            }
+            catch (FormatException)
+            {
+                return default;
+            }
+        }
+
+        private async Task<(IReadOnlyDictionary<string, IReadOnlyList<Entity>>, IReadOnlyDictionary<string, IReadOnlyList<ManyToManyRelationshipData>>, DateTime)> ParseDataXmlAsync(
             Stream stream,
             MigrationSchema schema,
+            Dictionary<Entity, IReadOnlyList<string>> emptyColumns,
             IProgressReporter progress,
             CancellationToken cancellationToken)
         {
@@ -196,10 +228,10 @@ namespace PPDS.Migration.Formats
             await Task.CompletedTask;
 #endif
 
-            var root = doc.Root ?? throw new InvalidOperationException("Data XML has no root element");
+            var root = doc.Root ?? throw new InvalidDataException("Data XML has no root element");
             var entitiesElement = root.Name.LocalName.Equals("entities", StringComparison.OrdinalIgnoreCase)
                 ? root
-                : root.Element("entities") ?? throw new InvalidOperationException("Data XML has no <entities> element");
+                : root.Element("entities") ?? throw new InvalidDataException("Data XML has no <entities> element");
 
             var entityResult = new Dictionary<string, IReadOnlyList<Entity>>(StringComparer.OrdinalIgnoreCase);
             var relationshipResult = new Dictionary<string, IReadOnlyList<ManyToManyRelationshipData>>(StringComparer.OrdinalIgnoreCase);
@@ -238,7 +270,14 @@ namespace PPDS.Migration.Formats
                         {
                             if (node is XElement row && row.Name == "record")
                             {
-                                records.Add(ParseRecord(row, entityName, entitySchema, records.Count + 1));
+                                var record = ParseRecord(row, entityName, entitySchema, records.Count + 1);
+                                records.Add(record);
+                                if (row.Attribute(CmtDataWriter.EmptyFieldsAttribute)?.Value is { } marked)
+                                {
+                                    emptyColumns[record] = marked.ToLowerInvariant()
+                                        .Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries)
+                                        .Where(column => !record.Contains(column)).ToArray();
+                                }
                             }
                             else if (node is XElement || (node is XText text && !string.IsNullOrWhiteSpace(text.Value)))
                             {
@@ -265,7 +304,7 @@ namespace PPDS.Migration.Formats
                 }
             }
 
-            return (entityResult, relationshipResult);
+            return (entityResult, relationshipResult, ParseExportTime(entitiesElement.Attribute("timestamp")?.Value ?? root.Attribute("timestamp")?.Value));
         }
 
         private List<ManyToManyRelationshipData> ParseM2MRelationships(XElement element, string sourceEntityName)
@@ -349,7 +388,8 @@ namespace PPDS.Migration.Formats
 
             foreach (var fieldElement in recordElement.Elements("field"))
             {
-                var fieldName = fieldElement.Attribute("name")?.Value;
+                // Lower case, as in the schema: Dataverse drops a value sent under another spelling without an error.
+                var fieldName = fieldElement.Attribute("name")?.Value.ToLowerInvariant();
                 var fieldValue = fieldElement.Attribute("value")?.Value ?? fieldElement.Value;
                 var fieldType = fieldElement.Attribute("type")?.Value;
 
@@ -373,6 +413,9 @@ namespace PPDS.Migration.Formats
                 object? parsedValue;
                 try
                 {
+                    // Activity parties can come as nested elements with an empty value. They must not be dropped.
+                    if (fieldElement.HasElements)
+                        throw new FormatException();
                     parsedValue = ParseFieldValue(fieldValue, columnType, fieldElement);
                 }
                 catch (FormatException)
@@ -416,11 +459,13 @@ namespace PPDS.Migration.Formats
                 "bool" or "boolean" => CmtValueFormat.ParseBoolean(value!),
                 "datetime" => CmtValueFormat.ParseDateTime(value!),
                 "guid" or "uniqueidentifier" => CmtValueFormat.ParseGuid(value!),
-                "lookup" or "customer" or "owner" or "entityreference" => ParseEntityReference(element, strict: true),
-                "partylist" => ParseEntityReference(element, strict: false),
+                "lookup" or "customer" or "owner" or "entityreference" or "partylist" => ParseEntityReference(element),
+                "optionsetvaluecollection" or "virtual" => CmtValueFormat.ParseChoices(value!),
                 "optionset" or "optionsetvalue" or "picklist" => new OptionSetValue(CmtValueFormat.ParseInt32(value!)),
                 "state" or "status" => new OptionSetValue(CmtValueFormat.ParseInt32(value!)),
                 "file" => ParseFileColumnValue(value, element),
+                // What PPDS 1.x wrote for a value it had no format for.
+                "managedproperty" or "calendarrules" when value!.StartsWith("Microsoft.Xrm.Sdk.", StringComparison.Ordinal) => throw new FormatException(),
                 _ => value // Return as string for unknown types
             };
         }
@@ -480,11 +525,10 @@ namespace PPDS.Migration.Formats
         }
 
         /// <summary>
-        /// Reads a lookup. With <paramref name="strict"/>, an id that is not in the archive's id format or a
-        /// missing <c>lookupentity</c> throws <see cref="FormatException"/> (#1943); otherwise (party lists, #2117)
-        /// such a value is left out, as before.
+        /// Reads a lookup. An id that is not in the archive's id format or a missing <c>lookupentity</c> throws
+        /// <see cref="FormatException"/> (#1943).
         /// </summary>
-        private static EntityReference? ParseEntityReference(XElement element, bool strict)
+        private static EntityReference ParseEntityReference(XElement element)
         {
             // CMT format: GUID is element content, entity name is lookupentity attribute
             var idValue = element.Value;  // Element content (CMT format)
@@ -495,29 +539,12 @@ namespace PPDS.Migration.Formats
             }
 
             var entityName = element.Attribute("lookupentity")?.Value;
-            var name = element.Attribute("lookupentityname")?.Value;
-
-            if (strict)
+            if (string.IsNullOrEmpty(idValue) || string.IsNullOrWhiteSpace(entityName))
             {
-                if (string.IsNullOrEmpty(idValue) || string.IsNullOrWhiteSpace(entityName))
-                {
-                    throw new FormatException();
-                }
-
-                return new EntityReference(entityName, CmtValueFormat.ParseGuid(idValue!)) { Name = name };
+                throw new FormatException();
             }
 
-            if (string.IsNullOrEmpty(idValue) || !Guid.TryParse(idValue, out var id))
-            {
-                return null;
-            }
-
-            if (string.IsNullOrEmpty(entityName))
-            {
-                return null;
-            }
-
-            return new EntityReference(entityName, id) { Name = name };
+            return new EntityReference(entityName, CmtValueFormat.ParseGuid(idValue!)) { Name = element.Attribute("lookupentityname")?.Value };
         }
 
         private static void StripFileColumnMarkers(IReadOnlyDictionary<string, IReadOnlyList<Entity>> entityData)

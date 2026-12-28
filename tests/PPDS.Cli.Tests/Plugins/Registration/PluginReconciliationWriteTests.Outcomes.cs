@@ -1,3 +1,5 @@
+using PPDS.Cli.Tests.TestHelpers;
+using System.ServiceModel;
 using System.Text.Json;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Crm.Sdk.Messages;
@@ -83,6 +85,97 @@ public partial class PluginReconciliationWriteTests
         Assert.DoesNotContain("PRIVATE-SECRET", JsonSerializer.Serialize(outcomes));
     }
 
+    private static FaultException<OrganizationServiceFault> Refusal(string text)
+        => new(new OrganizationServiceFault { ErrorCode = unchecked((int)0x80044191), Message = text }, new FaultReason(text));
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task RefusedStep_LeavesNoNewSecureConfigurationBehind(bool create)
+    {
+        var secretId = Guid.NewGuid();
+        var refusal = Refusal("Dataverse says no");
+        _client.Setup(c => c.CreateAsync(It.Is<Entity>(e => e.LogicalName == "sdkmessageprocessingstepsecureconfig"), It.IsAny<CancellationToken>())).ReturnsAsync(secretId);
+        _client.Setup(c => c.CreateAsync(It.Is<Entity>(e => e.LogicalName == "sdkmessageprocessingstep"), It.IsAny<CancellationToken>())).ThrowsAsync(refusal);
+        _client.Setup(c => c.UpdateAsync(It.Is<Entity>(e => e.LogicalName == "sdkmessageprocessingstep"), It.IsAny<CancellationToken>())).ThrowsAsync(refusal);
+        var step = Step(); step.SecureConfiguration = "PRIVATE-SECRET";
+
+        var error = await Assert.ThrowsAsync<FaultException<OrganizationServiceFault>>(() => _service.UpsertStepAsync(
+            Guid.NewGuid(), "pluginType", step, Guid.NewGuid(), null, identity: new StepIdentityResolution(create ? null : _existing.Id)));
+
+        Assert.Same(refusal, error);
+        _client.Verify(c => c.DeleteAsync("sdkmessageprocessingstepsecureconfig", secretId, It.IsAny<CancellationToken>()), Times.Once);
+        Assert.Contains(PluginMutationJournal.Read(error), o => o.Operation == "delete" && o.RecordId == secretId && o.Outcome == "acknowledged");
+    }
+
+    [Theory]
+    [InlineData("no answer")]
+    [InlineData("step was written")]
+    [InlineData("secret was there before")]
+    public async Task FailedStep_KeepsASecureConfigurationThatAStepMayUse(string why)
+    {
+        Exception failure = why == "no answer" ? new TimeoutException() : Refusal("Dataverse says no");
+        var step = Step(); step.SecureConfiguration = "PRIVATE-SECRET";
+        _client.Setup(c => c.CreateAsync(It.IsAny<Entity>(), It.IsAny<CancellationToken>())).ReturnsAsync(Guid.NewGuid());
+        if (why == "step was written")
+        {
+            step.Enabled = false;
+            _client.Setup(c => c.ExecuteAsync(It.IsAny<OrganizationRequest>(), It.IsAny<CancellationToken>())).ThrowsAsync(failure);
+        }
+        else
+        {
+            _client.Setup(c => c.UpdateAsync(It.Is<Entity>(e => e.LogicalName == "sdkmessageprocessingstep"), It.IsAny<CancellationToken>())).ThrowsAsync(failure);
+        }
+        if (why == "secret was there before")
+            _existing["sdkmessageprocessingstepsecureconfigid"] = new EntityReference("sdkmessageprocessingstepsecureconfig", Guid.NewGuid());
+
+        var error = await Record.ExceptionAsync(() => _service.UpsertStepAsync(
+            Guid.NewGuid(), "pluginType", step, Guid.NewGuid(), null, identity: new StepIdentityResolution(_existing.Id)));
+
+        Assert.Same(failure, error);
+        Assert.Contains(PluginMutationJournal.Read(error!), o => o.Phase == "secureConfiguration" && o.Outcome == "acknowledged");
+        _client.Verify(c => c.DeleteAsync(It.IsAny<string>(), It.IsAny<Guid>(), It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    [Fact]
+    public async Task RefusedStep_WhoseSecureConfigurationCannotBeDeleted_StillReportsTheRefusal()
+    {
+        var refusal = Refusal("Dataverse says no");
+        _client.Setup(c => c.CreateAsync(It.IsAny<Entity>(), It.IsAny<CancellationToken>())).ReturnsAsync(Guid.NewGuid());
+        _client.Setup(c => c.UpdateAsync(It.Is<Entity>(e => e.LogicalName == "sdkmessageprocessingstep"), It.IsAny<CancellationToken>())).ThrowsAsync(refusal);
+        _client.Setup(c => c.DeleteAsync(It.IsAny<string>(), It.IsAny<Guid>(), It.IsAny<CancellationToken>())).ThrowsAsync(new TimeoutException());
+        var step = Step(); step.SecureConfiguration = "PRIVATE-SECRET";
+
+        var error = await Record.ExceptionAsync(() => _service.UpsertStepAsync(
+            Guid.NewGuid(), "pluginType", step, Guid.NewGuid(), null, identity: new StepIdentityResolution(_existing.Id)));
+
+        Assert.Same(refusal, error);
+        Assert.Contains(PluginMutationJournal.Read(error!), o => o.Operation == "delete" && o.Outcome == "unknown");
+    }
+
+    [Fact]
+    public async Task RefusedType_IsNamed_AndNotTheStepWrittenBeforeIt()
+    {
+        var artifact = Path.Combine(Path.GetTempPath(), $"ppds-{Guid.NewGuid():N}.dll");
+        File.WriteAllBytes(artifact, PluginPackageTestFixture.CreateAssembly("Second"));
+        try
+        {
+            var registration = new Mock<IPluginRegistrationService>();
+            registration.Setup(s => s.ListTypesForAssemblyAsync(It.IsAny<Guid>(), It.IsAny<CancellationToken>())).ReturnsAsync([]);
+            registration.Setup(s => s.UpsertPluginTypeAsync(It.IsAny<Guid>(), "Handler", It.IsAny<CancellationToken>())).ReturnsAsync(Guid.NewGuid());
+            registration.Setup(s => s.UpsertPluginTypeAsync(It.IsAny<Guid>(), "Other", It.IsAny<CancellationToken>())).ThrowsAsync(Refusal("Dataverse says no"));
+            registration.Setup(s => s.GetSdkMessageIdAsync(It.IsAny<string>(), It.IsAny<CancellationToken>())).ReturnsAsync(Guid.NewGuid());
+            registration.Setup(s => s.GetSdkMessageFilterIdAsync(It.IsAny<Guid>(), It.IsAny<string>(), It.IsAny<string?>(), It.IsAny<CancellationToken>())).ReturnsAsync(Guid.NewGuid());
+            var assembly = new PluginAssemblyConfig { Name = "Second", Type = "Assembly", Path = artifact, Types = [new() { TypeName = "Handler", Steps = [Step()] }, new() { TypeName = "Other" }] };
+
+            var result = await DeployCommand.DeployAssemblyAsync(registration.Object, assembly, Path.GetTempPath(), null, false, false, new() { OutputFormat = OutputFormat.Json }, CancellationToken.None);
+
+            Assert.Equal(1, result.StepsCreated);
+            Assert.Equal("Type 'Other': Dataverse refused the request: Dataverse says no", result.Error);
+        }
+        finally { File.Delete(artifact); }
+    }
+
     [Fact]
     public async Task StateCancellation_PreservesOriginalExceptionAndAcknowledgedRow()
     {
@@ -134,7 +227,7 @@ public partial class PluginReconciliationWriteTests
             using var output = new StringWriter();
             var exit = await DeployCommand.ExecuteAsync(new(configFile), null, null, null, false, false,
                 new() { OutputFormat = OutputFormat.Json }, CancellationToken.None,
-                _ => Task.FromResult(new ServiceCollection().AddSingleton(registration.Object).AddSingleton(Mock.Of<ICustomApiService>()).BuildServiceProvider()),
+                _ => Task.FromResult(new ServiceCollection().AddEnvironmentConfirmation().AddSingleton(registration.Object).AddSingleton(Mock.Of<ICustomApiService>()).BuildServiceProvider()),
                 outputWriter: new JsonOutputWriter(output));
             Assert.True(exit == ExitCodes.Failure, output.ToString());
             using var json = JsonDocument.Parse(output.ToString());

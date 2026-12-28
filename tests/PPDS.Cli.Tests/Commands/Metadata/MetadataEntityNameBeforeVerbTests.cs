@@ -40,7 +40,7 @@ public sealed class MetadataEntityNameBeforeVerbTests
         Task<ServiceProvider> Provider(CancellationToken _)
         {
             providerCalls++;
-            return Task.FromResult(new ServiceCollection().AddSingleton(service.Object).BuildServiceProvider());
+            return Task.FromResult(new ServiceCollection().AddEnvironmentConfirmation().AddSingleton(service.Object).BuildServiceProvider());
         }
 
         var args = $"entity new_widget {verb} {rest}".Split(' ', StringSplitOptions.RemoveEmptyEntries);
@@ -91,7 +91,7 @@ public sealed class MetadataEntityNameBeforeVerbTests
         Task<ServiceProvider> Provider(CancellationToken _)
         {
             providerCalls++;
-            return Task.FromResult(new ServiceCollection().AddSingleton(service.Object)
+            return Task.FromResult(new ServiceCollection().AddEnvironmentConfirmation().AddSingleton(service.Object)
                 .AddSingleton(new ResolvedConnectionInfo { Profile = new AuthProfile { Name = "synthetic-only" }, EnvironmentUrl = "https://fixture.example.test" })
                 .BuildServiceProvider());
         }

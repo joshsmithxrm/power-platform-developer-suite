@@ -45,7 +45,6 @@ public sealed class FormBindingRepairEdgeTests
     }
 
     [Theory]
-    [Trait("AC", "AC-73")]
     [MemberData(nameof(SpliceShapes))]
     public void Splice_ReplacesExactlyTheBindingValues(string shape, string template)
     {
@@ -58,7 +57,6 @@ public sealed class FormBindingRepairEdgeTests
     private static int CountOf(string text, string part) => (text.Length - text.Replace(part, "").Length) / part.Length;
 
     [Fact]
-    [Trait("AC", "AC-74")]
     public void ControlsOutsideTheFormLayout_AreReportedAndNeverRewritten()
     {
         // A cell/control look-alike inside custom-control parameters (the XSD allows any content there).
@@ -77,7 +75,6 @@ public sealed class FormBindingRepairEdgeTests
     }
 
     [Fact]
-    [Trait("AC", "AC-74")]
     public void UnboundRelatedEventsAndHiddenData_FollowTheirRules()
     {
         var raw = Form("\n",
@@ -95,7 +92,6 @@ public sealed class FormBindingRepairEdgeTests
     }
 
     [Fact]
-    [Trait("AC", "AC-74")]
     public void ColumnsDifferingOnlyByCase_ExactBindingIsKept_AndOtherSpellingIsAmbiguous()
     {
         var raw = Form("\n", Row("<control id=\"c1\" datafieldname=\"name\" />") + Row("<control id=\"c2\" datafieldname=\"Name\" />"));
@@ -107,7 +103,6 @@ public sealed class FormBindingRepairEdgeTests
     }
 
     [Fact]
-    [Trait("AC", "AC-77")]
     public void DoctypeAndEmptyXml_AreRefused()
     {
         var doctype = "<!DOCTYPE form [<!ENTITY c \"<control id='c1' datafieldname='Name' />\">]>" + Form("\n", "<row><cell>&c;</cell></row>");
@@ -120,7 +115,6 @@ public sealed class FormBindingRepairEdgeTests
     }
 
     [Fact]
-    [Trait("AC", "AC-77")]
     public void LocateAttributeValue_FailsClosed_WithoutLineInfoOrWhenTheTextDisagrees()
     {
         var raw = Form("\n", Row("<control id=\"c1\" datafieldname=\"Name\" />"));
@@ -133,7 +127,6 @@ public sealed class FormBindingRepairEdgeTests
     }
 
     [Fact]
-    [Trait("AC", "AC-77")]
     public async Task EmptyStoredFormXml_FailsWithoutWriting()
     {
         using var cts = new CancellationTokenSource();
@@ -147,7 +140,6 @@ public sealed class FormBindingRepairEdgeTests
     // ── Read-back verification ──────────────────────────────────────────────
 
     [Fact]
-    [Trait("AC", "AC-77")]
     public async Task ReadBack_VerifiesRewrittenControls_AndReportsNewlyRepairableOnesWithoutFailing()
     {
         // TELEPHONE1 is stored with a character reference, so it is reported, not rewritten. The synthetic server then
@@ -165,7 +157,6 @@ public sealed class FormBindingRepairEdgeTests
     }
 
     [Theory]
-    [Trait("AC", "AC-77")]
     [InlineData("reverted", "is bound to 'Name', not 'name'")]
     [InlineData("removed", "is missing")]
     public async Task ReadBack_ThatDoesNotShowARewrittenControl_IsNotVerified(string change, string expected)
@@ -191,7 +182,6 @@ public sealed class FormBindingRepairEdgeTests
     }
 
     [Fact]
-    [Trait("AC", "AC-77")]
     public async Task ReadBack_ThatThrows_IsNotVerified_AndSaysTheUpdateWasSubmitted()
     {
         using var cts = new CancellationTokenSource();
@@ -206,7 +196,6 @@ public sealed class FormBindingRepairEdgeTests
     }
 
     [Fact]
-    [Trait("AC", "AC-77")]
     public async Task CancellationDuringReadBack_IsNotVerified_AndSaysTheUpdateWasSubmitted()
     {
         using var cts = new CancellationTokenSource();
@@ -222,7 +211,6 @@ public sealed class FormBindingRepairEdgeTests
     // ── Errors after or around the write keep their classification and say what state was reached ──
 
     [Fact]
-    [Trait("AC", "AC-77")]
     public async Task Success_WithSolutionAndPublish_RunsUpdateReadBackAssociationPublicationInOrder()
     {
         using var cts = new CancellationTokenSource();
@@ -237,16 +225,15 @@ public sealed class FormBindingRepairEdgeTests
     }
 
     [Fact]
-    [Trait("AC", "AC-77")]
-    public async Task AssociationFailureAfterAVerifiedWrite_KeepsItsClassification_AndSaysTheBindingsWereWritten()
+    public async Task AssociationTimeoutAfterAVerifiedWrite_IsAnUnknownOutcome_AndSaysTheBindingsWereWritten()
     {
         using var cts = new CancellationTokenSource();
         var timeout = new ContributorFormHarness(readBackById: true, token: cts.Token, transform: FormBindingRepairTests.MisCasedEverywhere)
             { AllowExplicitSideEffects = true, FailSolutionWith = () => new TimeoutException("synthetic association timeout") };
         var error = await Assert.ThrowsAsync<PpdsException>(() => timeout.Service.RepairBindingsAsync(
             new("account", "Fixture", SolutionUniqueName: "fixture_solution", Publish: true), ct: cts.Token));
-        Assert.Equal(ErrorCodes.Connection.Timeout, error.ErrorCode);
-        Assert.Equal(ExitCodes.ConnectionError, ExceptionMapper.ToExitCode(error));
+        Assert.Equal(ErrorCodes.Operation.WriteNotConfirmed, error.ErrorCode);
+        Assert.Equal(ExitCodes.Incomplete, ExceptionMapper.ToExitCode(error));
         Assert.Contains("4 binding(s) on form 'Fixture' were written and verified", error.Message);
         Assert.Contains("the solution association then did not complete and its outcome is unknown (synthetic association timeout)", error.Message);
         Assert.Contains("Publication was not attempted", error.Message);
@@ -261,7 +248,6 @@ public sealed class FormBindingRepairEdgeTests
     }
 
     [Fact]
-    [Trait("AC", "AC-77")]
     public async Task PublicationFailure_IsReportedWithItsOwnCode_AfterWriteOrNoOp()
     {
         using var cts = new CancellationTokenSource();
@@ -281,23 +267,21 @@ public sealed class FormBindingRepairEdgeTests
     }
 
     [Fact]
-    [Trait("AC", "AC-77")]
-    public async Task UpdateTimeout_IsAnUnknownOutcome_ClassifiedAsATimeout_WithNoSideEffects()
+    public async Task UpdateTimeout_IsAnUnknownOutcome_WithNoSideEffects()
     {
         using var cts = new CancellationTokenSource();
         var h = new ContributorFormHarness(readBackById: true, token: cts.Token, transform: FormBindingRepairTests.MisCasedEverywhere)
             { LoseFirstUpdateAcknowledgement = true, AllowExplicitSideEffects = true };
         var error = await Assert.ThrowsAsync<PpdsException>(() => h.Service.RepairBindingsAsync(
             new("account", "Fixture", SolutionUniqueName: "fixture_solution", Publish: true), ct: cts.Token));
-        Assert.Equal(ErrorCodes.Connection.Timeout, error.ErrorCode);
-        Assert.Equal(ExitCodes.ConnectionError, ExceptionMapper.ToExitCode(error));
+        Assert.Equal(FormErrorCodes.RepairWriteOutcomeUnknown, error.ErrorCode);
+        Assert.Equal(ExitCodes.Incomplete, ExceptionMapper.ToExitCode(error));
         Assert.Contains("outcome is unknown", error.Message);
         Assert.Contains("No solution association or publication was attempted", error.Message);
         Assert.Equal(0, h.SolutionRequests + h.PublishRequests);
     }
 
     [Fact]
-    [Trait("AC", "AC-77")]
     public async Task MetadataReadTimeout_KeepsItsClassification_AndSaysNothingWasWritten()
     {
         using var cts = new CancellationTokenSource();

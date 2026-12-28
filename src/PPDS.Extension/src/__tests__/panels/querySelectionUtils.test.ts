@@ -122,6 +122,12 @@ describe('buildTsv', () => {
         expect(result).toBe('Con toso');
     });
 
+    it('names the joined table of a column', () => {
+        const joined = [{ alias: null, logicalName: 'name' }, { alias: null, logicalName: 'name', linkedEntityAlias: 'c' }];
+        const result = buildTsv(rows, joined, { minRow: 0, maxRow: 0, minCol: 0, maxCol: 1 }, true, () => 'x');
+        expect(result).toBe('name\tc.name\nx\tx');
+    });
+
     it('uses alias when available', () => {
         const aliasedCols = [
             { alias: 'Company', logicalName: 'name' },

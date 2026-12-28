@@ -43,4 +43,3 @@ No bypass - execute all custom business logic (default).
 
 Bypass synchronous custom plugins and workflows.
 Maps to Dataverse parameter: `BypassBusinessLogicExecution: "CustomSync"`
-

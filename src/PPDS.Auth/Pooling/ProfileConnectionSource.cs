@@ -89,7 +89,7 @@ public sealed class ProfileConnectionSource : IDisposable
         if (string.IsNullOrWhiteSpace(environmentUrl))
             throw new ArgumentNullException(nameof(environmentUrl));
 
-        _environmentUrl = environmentUrl.TrimEnd('/');
+        _environmentUrl = EnvironmentAddress.Secure(environmentUrl).TrimEnd('/');
         _maxPoolSize = maxPoolSize;
         _deviceCodeCallback = deviceCodeCallback;
         _beforeInteractiveAuth = beforeInteractiveAuth;
@@ -133,7 +133,7 @@ public sealed class ProfileConnectionSource : IDisposable
         {
             throw new InvalidOperationException(
                 $"Profile '{profile.DisplayIdentifier}' has no environment selected. " +
-                "Use 'ppds env select' to select an environment, or provide --environment.");
+                "Use 'ppds env select' to select an environment, or provide --environment.") { Data = { [ErrorCodeData.Key] = "Validation.RequiredField" } };
         }
 
         return new ProfileConnectionSource(
@@ -213,9 +213,9 @@ public sealed class ProfileConnectionSource : IDisposable
                 _provider = null;
                 if (attempt.Prompted)
                 {
-                    var timeout = new TimeoutException(attempt.InPrompt
-                        ? "Interactive sign-in timed out after five minutes."
-                        : "The connection timed out after interactive sign-in.");
+                    if (attempt.InPrompt)
+                        throw BrowserSignIn.TimedOut();
+                    var timeout = new TimeoutException("The connection timed out after interactive sign-in.");
                     timeout.Data[InteractiveSignInGuard.NoRetryKey] = true;
                     throw timeout;
                 }
@@ -239,7 +239,7 @@ public sealed class ProfileConnectionSource : IDisposable
                 if (InteractiveSignInGuard.IsFinalSignInFailure(ex))
                     throw;
                 throw new InvalidOperationException(
-                    $"Failed to create connection for profile '{_profile.DisplayIdentifier}': {ex.Message}", ex);
+                    $"Failed to create connection for profile '{_profile.DisplayIdentifier}': {ex.Message}", ex) { Data = { [ErrorCodeData.Key] = ErrorCodeOf(ex) } };
             }
         }
         finally
@@ -317,4 +317,13 @@ public sealed class ProfileConnectionSource : IDisposable
             _lock.Dispose();
         }
     }
+
+    /// <summary>The code of what stopped the connection: the sign-in's own, or <c>Connection.Failed</c>.</summary>
+    internal static string ErrorCodeOf(Exception ex) => ex switch
+    {
+        _ when NativeCredentialStore.IsKeyringLibraryMissing(ex) => "Connection.Failed",
+        AuthenticationException auth => auth.ErrorCode ?? "Auth.InvalidCredentials",
+        Microsoft.Identity.Client.MsalException => "Auth.InvalidCredentials",
+        _ => ex.Data[ErrorCodeData.Key] as string ?? "Connection.Failed"
+    };
 }

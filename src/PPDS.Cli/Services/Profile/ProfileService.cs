@@ -5,7 +5,9 @@ using PPDS.Auth.Cloud;
 using PPDS.Auth.Credentials;
 using PPDS.Auth.Discovery;
 using PPDS.Auth.Profiles;
+using PPDS.Auth;
 using PPDS.Cli.Infrastructure.Errors;
+using PPDS.Cli.Services.Environment;
 
 namespace PPDS.Cli.Services.Profile;
 
@@ -25,6 +27,7 @@ public sealed class ProfileService : IProfileService, IConfirmedProfileService
     private readonly ILogger<ProfileService> _logger;
     private readonly Func<ISecureCredentialStore> _credentialStoreFactory;
     private readonly EnvironmentConfigStore? _envConfigStore;
+    private readonly Func<string?, Task> _clearTokenCache;
 
     /// <summary>
     /// Creates a new profile service.
@@ -39,16 +42,19 @@ public sealed class ProfileService : IProfileService, IConfirmedProfileService
     /// <param name="envConfigStore">
     /// Optional environment config store for cleaning up orphaned environment configs on profile deletion.
     /// </param>
+    /// <param name="clearTokenCache">Optional replacement for <see cref="TokenCacheManager.ClearAllCachesAsync"/> in tests.</param>
     public ProfileService(
         ProfileStore store,
         ILogger<ProfileService> logger,
         Func<ISecureCredentialStore>? credentialStoreFactory = null,
-        EnvironmentConfigStore? envConfigStore = null)
+        EnvironmentConfigStore? envConfigStore = null,
+        Func<string?, Task>? clearTokenCache = null)
     {
         _store = store ?? throw new ArgumentNullException(nameof(store));
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
         _credentialStoreFactory = credentialStoreFactory ?? (() => new NativeCredentialStore());
         _envConfigStore = envConfigStore;
+        _clearTokenCache = clearTokenCache ?? TokenCacheManager.ClearAllCachesAsync;
     }
 
     /// <inheritdoc />
@@ -198,24 +204,44 @@ public sealed class ProfileService : IProfileService, IConfirmedProfileService
     }
 
     /// <inheritdoc />
-    public async Task ClearAllAsync(CancellationToken cancellationToken = default)
+    public async Task<ClearAllResult> ClearAllAsync(CancellationToken cancellationToken = default)
     {
-        _store.Delete();
+        var hadProfiles = (await _store.LoadAsync(cancellationToken)).Count > 0;
 
-        // Clear MSAL token cache in the same directory as the profile store
-        // This ensures tests using isolated directories don't nuke the global cache
+        // The token cache next to the profiles, so that a test with its own folder leaves the user's tokens alone.
         var storeDirectory = Path.GetDirectoryName(_store.FilePath);
         var tokenCachePath = storeDirectory != null
             ? Path.Combine(storeDirectory, ProfilePaths.TokenCacheFileName)
             : null; // null = use global default
-        await TokenCacheManager.ClearAllCachesAsync(tokenCachePath);
+        var hadTokenCache = File.Exists(tokenCachePath ?? ProfilePaths.TokenCacheFile);
 
-        // Clear secure credential store
-        var credentialStore = _credentialStoreFactory();
-        using var credentialStoreDisposable = credentialStore as IDisposable;
-        await credentialStore.ClearAsync(cancellationToken);
+        _store.Delete();
 
-        _logger.LogInformation("Cleared all profiles and credentials");
+        var tokenCacheError = await TryClearAsync(() => _clearTokenCache(tokenCachePath));
+        var credentialStoreError = await TryClearAsync(async () =>
+        {
+            var credentialStore = _credentialStoreFactory();
+            using var credentialStoreDisposable = credentialStore as IDisposable;
+            await credentialStore.ClearAsync(cancellationToken);
+        });
+
+        if (tokenCacheError == null && credentialStoreError == null)
+            _logger.LogInformation("Cleared all profiles and credentials");
+
+        return new ClearAllResult(hadProfiles, hadTokenCache, tokenCacheError, credentialStoreError);
+    }
+
+    private static async Task<Exception?> TryClearAsync(Func<Task> clear)
+    {
+        try
+        {
+            await clear();
+            return null;
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            return ex;
+        }
     }
 
     /// <inheritdoc />
@@ -249,7 +275,7 @@ public sealed class ProfileService : IProfileService, IConfirmedProfileService
 
         profile.Environment = new EnvironmentInfo
         {
-            Url = environmentUrl.TrimEnd('/'),
+            Url = EnvironmentAddress.Accept(environmentUrl).TrimEnd('/'),
             DisplayName = displayName ?? ExtractEnvironmentName(environmentUrl)
         };
 
@@ -269,6 +295,7 @@ public sealed class ProfileService : IProfileService, IConfirmedProfileService
         // Validate request
         var authMethod = DetermineAuthMethod(request);
         ValidateCreateRequest(request, authMethod);
+        var cloud = ParseCloud(request.Cloud);
 
         // Check if name is in use
         var collection = await _store.LoadAsync(cancellationToken);
@@ -281,24 +308,17 @@ public sealed class ProfileService : IProfileService, IConfirmedProfileService
             }
         }
 
-        // Parse cloud environment
-        if (!Enum.TryParse<CloudEnvironment>(request.Cloud, ignoreCase: true, out var cloud))
-        {
-            cloud = CloudEnvironment.Public;
-        }
-
         // Check for environment variable bypass (PPDS_SPN_SECRET or PPDS_TEST_CLIENT_SECRET)
         var bypassCredentialStore = CredentialProviderFactory.ShouldBypassCredentialStore();
 
         NativeCredentialStore? credentialStore = null;
-        string? storedCredentialKey = null;
 
         try
         {
             // Build profile
             var profile = new AuthProfile
             {
-                Name = request.Name,
+                Name = string.IsNullOrWhiteSpace(request.Name) ? null : request.Name,
                 AuthMethod = authMethod,
                 Cloud = cloud,
                 TenantId = request.TenantId,
@@ -306,35 +326,6 @@ public sealed class ProfileService : IProfileService, IConfirmedProfileService
                 CertificatePath = request.CertificatePath,
                 CertificateThumbprint = request.CertificateThumbprint
             };
-
-            // Store credentials if not bypassing
-            if (!bypassCredentialStore)
-            {
-                credentialStore = new NativeCredentialStore(allowCleartextFallback: request.AcceptCleartextCaching);
-
-                if (!string.IsNullOrWhiteSpace(request.ApplicationId))
-                {
-                    var storedCredential = new StoredCredential
-                    {
-                        ApplicationId = request.ApplicationId,
-                        ClientSecret = request.ClientSecret,
-                        CertificatePath = request.CertificatePath,
-                        CertificatePassword = request.CertificatePassword
-                    };
-                    await credentialStore.StoreAsync(storedCredential, cancellationToken);
-                    storedCredentialKey = request.ApplicationId;
-                }
-                else if (!string.IsNullOrWhiteSpace(request.Username) && !string.IsNullOrWhiteSpace(request.Password))
-                {
-                    var storedCredential = new StoredCredential
-                    {
-                        ApplicationId = request.Username,
-                        Password = request.Password
-                    };
-                    await credentialStore.StoreAsync(storedCredential, cancellationToken);
-                    storedCredentialKey = request.Username;
-                }
-            }
 
             // Determine target URL for authentication
             var isServicePrincipal = authMethod is AuthMethod.ClientSecret or AuthMethod.CertificateFile
@@ -345,18 +336,16 @@ public sealed class ProfileService : IProfileService, IConfirmedProfileService
             {
                 if (string.IsNullOrWhiteSpace(request.Environment))
                 {
-                    await CleanupStoredCredentialAsync(credentialStore, storedCredentialKey, cancellationToken);
                     throw new PpdsValidationException("environment", $"--environment is required for {authMethod} authentication.");
                 }
 
                 if (!request.Environment.Contains("://"))
                 {
-                    await CleanupStoredCredentialAsync(credentialStore, storedCredentialKey, cancellationToken);
                     throw new PpdsValidationException("environment",
                         "Service principals require a full environment URL (e.g., https://org.crm.dynamics.com).");
                 }
 
-                targetUrl = request.Environment;
+                targetUrl = EnvironmentAddress.Accept(request.Environment);
             }
             else
             {
@@ -400,8 +389,35 @@ public sealed class ProfileService : IProfileService, IConfirmedProfileService
             }
             catch (AuthenticationException ex)
             {
-                await CleanupStoredCredentialAsync(credentialStore, storedCredentialKey, cancellationToken);
                 throw new PpdsAuthException(ex.ErrorCode ?? ErrorCodes.Auth.InvalidCredentials, $"Authentication failed: {ex.Message}", ex);
+            }
+
+            // Only now: the entry is keyed by application ID or user name alone, so another profile may already use it.
+            // A create that failed must leave that secret as it was.
+            if (!bypassCredentialStore)
+            {
+                credentialStore = new NativeCredentialStore(allowCleartextFallback: request.AcceptCleartextCaching);
+
+                if (!string.IsNullOrWhiteSpace(request.ApplicationId))
+                {
+                    var storedCredential = new StoredCredential
+                    {
+                        ApplicationId = request.ApplicationId,
+                        ClientSecret = request.ClientSecret,
+                        CertificatePath = request.CertificatePath,
+                        CertificatePassword = request.CertificatePassword
+                    };
+                    await credentialStore.StoreAsync(storedCredential, cancellationToken);
+                }
+                else if (!string.IsNullOrWhiteSpace(request.Username) && !string.IsNullOrWhiteSpace(request.Password))
+                {
+                    var storedCredential = new StoredCredential
+                    {
+                        ApplicationId = request.Username,
+                        Password = request.Password
+                    };
+                    await credentialStore.StoreAsync(storedCredential, cancellationToken);
+                }
             }
 
             // Add to collection and set as active
@@ -490,7 +506,14 @@ public sealed class ProfileService : IProfileService, IConfirmedProfileService
             var isUrlStillReferenced = saved.All.Any(p =>
                 string.Equals(p.Environment?.Url?.TrimEnd('/'), deletedEnvUrl.TrimEnd('/'), StringComparison.OrdinalIgnoreCase));
 
-            if (!isUrlStillReferenced)
+            // A saved type or protection that protects the environment is the user's choice about the environment, not
+            // about this profile. Removing it lowers the protection, and nobody was asked about that here.
+            if (!isUrlStillReferenced && WriteProtectionResolver.FindLowering(
+                    await _envConfigStore.GetConfigAsync(deletedEnvUrl, cancellationToken), after: null) is not null)
+            {
+                _logger.LogInformation("Kept the environment config for {Url}: it protects the environment", deletedEnvUrl);
+            }
+            else if (!isUrlStillReferenced)
             {
                 await _envConfigStore.RemoveConfigAsync(deletedEnvUrl, cancellationToken);
                 _logger.LogInformation("Cleaned up orphaned environment config for {Url}", deletedEnvUrl);
@@ -545,6 +568,13 @@ public sealed class ProfileService : IProfileService, IConfirmedProfileService
             ? AuthMethod.InteractiveBrowser
             : AuthMethod.DeviceCode;
     }
+
+    /// <summary>The cloud with this name. A number or an unknown name is refused: the public cloud could be the wrong one (#1947).</summary>
+    private static CloudEnvironment ParseCloud(string cloud)
+        => Enum.GetNames<CloudEnvironment>().Contains(cloud, StringComparer.OrdinalIgnoreCase)
+            ? Enum.Parse<CloudEnvironment>(cloud, ignoreCase: true)
+            : throw new PpdsValidationException("cloud",
+                $"Unknown cloud '{cloud}'. Valid values: {string.Join(", ", Enum.GetNames<CloudEnvironment>())}.");
 
     private static void ValidateCreateRequest(ProfileCreateRequest request, AuthMethod authMethod)
     {
@@ -659,7 +689,7 @@ public sealed class ProfileService : IProfileService, IConfirmedProfileService
         else
         {
             // For interactive auth, use global discovery
-            using var gds = new GlobalDiscoveryService(cloud, profile.TenantId, preferredAuthMethod: authMethod);
+            using var gds = new GlobalDiscoveryService(cloud, profile.TenantId, profile.HomeAccountId, authMethod);
             var environments = await gds.DiscoverEnvironmentsAsync(cancellationToken);
 
             var resolved = ResolveDiscovered(environments, environment);
@@ -683,14 +713,18 @@ public sealed class ProfileService : IProfileService, IConfirmedProfileService
     }
 
     /// <summary>
-    /// The error for a failed environment resolution on profile update: <c>Connection.AmbiguousEnvironment</c> when
-    /// the identifier names more than one environment exactly, otherwise <c>Connection.EnvironmentNotFound</c> (#1834).
+    /// The error for a failed environment resolution: <c>Connection.AmbiguousEnvironment</c> when the identifier names
+    /// more than one environment exactly (#1834), the code of a refused sign-in or lookup when the resolution has one,
+    /// otherwise <c>Connection.EnvironmentNotFound</c>.
     /// </summary>
     internal static PpdsException ResolutionFailure(EnvironmentResolutionResult result)
         => new(
-            result.ErrorCode == PPDS.Auth.AuthErrorCodes.EnvironmentAmbiguous
-                ? ErrorCodes.Connection.AmbiguousEnvironment
-                : ErrorCodes.Connection.EnvironmentNotFound,
+            result.ErrorCode switch
+            {
+                PPDS.Auth.AuthErrorCodes.EnvironmentAmbiguous => ErrorCodes.Connection.AmbiguousEnvironment,
+                null or PPDS.Auth.AuthErrorCodes.EnvironmentNotFound => ErrorCodes.Connection.EnvironmentNotFound,
+                var code => code,
+            },
             result.ErrorMessage ?? "Environment not found.");
 
     /// <summary>
@@ -722,17 +756,6 @@ public sealed class ProfileService : IProfileService, IConfirmedProfileService
 
         var parts = uri.Host.Split('.');
         return parts.Length > 0 ? parts[0] : url;
-    }
-
-    private static async Task CleanupStoredCredentialAsync(
-        NativeCredentialStore? credentialStore,
-        string? key,
-        CancellationToken cancellationToken)
-    {
-        if (key != null && credentialStore != null)
-        {
-            await credentialStore.RemoveAsync(key, cancellationToken);
-        }
     }
 
     /// <summary>

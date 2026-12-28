@@ -31,8 +31,9 @@
     <ProjectReference Include="..\..\src\PPDS.Auth\PPDS.Auth.csproj" />
     <!-- Reference Dataverse only so SensitiveValueRedactorParityTests can compare
          the PPDS.Auth duplicate against the authoritative ConnectionStringRedactor.
-         No production code in PPDS.Auth depends on PPDS.Dataverse. -->
-    <ProjectReference Include="..\..\src\PPDS.Dataverse\PPDS.Dataverse.csproj" />
+         No production code in PPDS.Auth depends on PPDS.Dataverse. The alias keeps apart the
+         internal types that both assemblies compile from src/Shared. -->
+    <ProjectReference Include="..\..\src\PPDS.Dataverse\PPDS.Dataverse.csproj" Aliases="PpdsDataverse" />
   </ItemGroup>
 
 </Project>

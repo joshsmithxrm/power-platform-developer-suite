@@ -12,6 +12,15 @@ Represents a single option value in an option set.
 
 ## Members
 
+### Constructors
+
+#### OptionValueDto()
+
+`OptionValueDto()`
+
+Documentation summary unavailable. This public member is included from assembly metadata.
+
+
 ### Properties
 
 #### Color
@@ -67,4 +76,3 @@ Gets the state (0=Active, 1=Inactive) for status options.
 `int Value { get; set; }`
 
 Gets the numeric value of the option.
-

@@ -1,18 +1,24 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.Extensions.Logging;
 using Microsoft.Xrm.Sdk;
 using PPDS.Dataverse.Pooling;
+using PPDS.Dataverse.Security;
+using PPDS.Migration.Progress;
 
 namespace PPDS.Migration.Import.Handlers
 {
     /// <summary>
-    /// Handles duplicate rule records during import.
-    /// Remaps Entity Type Codes during transform and publishes rules after import.
+    /// Publishes duplicate detection rules after import, except those that the file has as unpublished.
     /// </summary>
-    public class DuplicateRuleHandler : IRecordTransformer, IPostImportHandler
+    /// <remarks>
+    /// A rule needs no change before it is written. <c>baseentityname</c> and <c>matchingentityname</c> name its tables, and
+    /// Dataverse sets the type codes from them. The type code columns are read-only, so they are never sent.
+    /// </remarks>
+    internal class DuplicateRuleHandler : IPostImportHandler
     {
         private readonly IDataverseConnectionPool _connectionPool;
         private readonly ILogger<DuplicateRuleHandler>? _logger;
@@ -32,59 +38,78 @@ namespace PPDS.Migration.Import.Handlers
         public bool CanHandle(string entityLogicalName)
             => entityLogicalName.Equals("duplicaterule", StringComparison.OrdinalIgnoreCase);
 
-        /// <inheritdoc />
-        public Entity Transform(Entity record, ImportContext context)
+        /// <summary>
+        /// Gets the rules that are unpublished in the file. A rule that is being published (status 1) isn't one of them,
+        /// nor is a rule of which the file has neither state nor status. A package that PPDS exports has the status
+        /// (0 for unpublished) but not the state of this table, so the status alone is enough.
+        /// </summary>
+        internal static HashSet<Guid> UnpublishedInFile(string entityLogicalName, ImportContext context)
         {
-            // Remap baseentitytypecode and matchingentitytypecode.
-            // These are stored as integer Entity Type Codes that differ between environments.
-            if (context.TargetEntityTypeCodes != null)
+            const int unpublishedState = 0, unpublishedStatus = 0, publishingStatus = 1;
+            static bool Unpublished(Entity rule)
             {
-                RemapEtc(record, "baseentitytypecode", context);
-                RemapEtc(record, "matchingentitytypecode", context);
+                var state = rule.GetAttributeValue<OptionSetValue>("statecode")?.Value;
+                var status = rule.GetAttributeValue<OptionSetValue>("statuscode")?.Value;
+                return status != publishingStatus
+                    && (state == unpublishedState || (state == null && status == unpublishedStatus));
             }
 
-            return record;
+
+            return entityLogicalName.Equals("duplicaterule", StringComparison.OrdinalIgnoreCase)
+                && context.Data.EntityData.TryGetValue(entityLogicalName, out var rows)
+                ? rows.Where(Unpublished).Select(rule => rule.Id).ToHashSet()
+                : [];
         }
 
         /// <inheritdoc />
         public async Task ExecuteAsync(string entityLogicalName, ImportContext context, CancellationToken cancellationToken)
         {
-            // Publish all imported duplicate rules
             var rules = context.IdMappings.GetMappingsForEntity("duplicaterule");
             if (rules == null || rules.Count == 0) return;
 
+            var unpublished = UnpublishedInFile(entityLogicalName, context);
             foreach (var (sourceId, targetId) in rules)
             {
                 if (!context.TryGetWrittenId(entityLogicalName, sourceId, out var confirmedId) || confirmedId != targetId)
                     continue;
+                if (unpublished.Contains(sourceId))
+                {
+                    _logger?.LogInformation("Duplicate rule {RuleId} is unpublished in the file, so it is not published", targetId);
+                    continue;
+                }
                 cancellationToken.ThrowIfCancellationRequested();
+                var started = false;
+                IPooledClient? client = null;
                 try
                 {
-                    await using var client = await _connectionPool.GetClientAsync(null, cancellationToken: cancellationToken).ConfigureAwait(false);
+                    client = await _connectionPool.GetClientAsync(null, cancellationToken: cancellationToken).ConfigureAwait(false);
                     var request = new OrganizationRequest("PublishDuplicateRule")
                     {
                         ["DuplicateRuleId"] = targetId
                     };
+                    started = true;
+                    context.Publications.Start();
                     await client.ExecuteAsync(request, cancellationToken).ConfigureAwait(false);
+                    context.Publications.Settle();
                 }
                 catch (Exception ex) when (ex is not OperationCanceledException)
                 {
+                    if (!started)
+                        context.Publications.Start();
+                    context.Publications.Settle();
                     _logger?.LogWarning(ex, "Failed to publish duplicate rule {RuleId}", targetId);
+                    context.HandlerErrors.Enqueue(new MigrationError
+                    {
+                        Phase = MigrationPhase.ProcessingStateTransitions,
+                        EntityLogicalName = entityLogicalName,
+                        RecordId = sourceId,
+                        Message = "Duplicate rule was not published: " + ConnectionStringRedactor.RedactExceptionMessage(ex.Message)
+                    });
                 }
-            }
-        }
-
-        private static void RemapEtc(Entity record, string fieldName, ImportContext context)
-        {
-            if (record.Contains(fieldName))
-            {
-                var sourceEtc = record.GetAttributeValue<int>(fieldName);
-                // Look up the logical name for this ETC in source, then get target ETC
-                if (context.SourceEntityTypeCodes != null &&
-                    context.SourceEntityTypeCodes.TryGetValue(sourceEtc, out var logicalName) &&
-                    context.TargetEntityTypeCodes!.TryGetValue(logicalName, out var targetEtc))
+                finally
                 {
-                    record[fieldName] = targetEtc;
+                    if (client != null)
+                        await ClientRelease.ReleaseAsync(client, _logger).ConfigureAwait(false);
                 }
             }
         }

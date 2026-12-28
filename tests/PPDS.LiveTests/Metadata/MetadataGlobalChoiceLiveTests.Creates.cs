@@ -17,7 +17,7 @@ namespace PPDS.LiveTests.Metadata;
 /// options, a global choice with options (created under a mixed-case name), a 1:N relationship and its lookup, an
 /// alternate key, and a state-value update. Each label is checked by a raw as-if-published SDK read in every language
 /// it is stored in. A service call that returns has confirmed its labels by its own read-back (it raises
-/// WRITE_NOT_CONFIRMED otherwise), so each check also asserts that a success was reported only for what is stored.
+/// MetadataAuthoring.WriteNotConfirmed otherwise), so each check also asserts that a success was reported only for what is stored.
 /// </summary>
 public sealed partial class MetadataGlobalChoiceLiveTests
 {

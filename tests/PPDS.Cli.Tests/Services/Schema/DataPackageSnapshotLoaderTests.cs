@@ -16,7 +16,7 @@ public class DataPackageSnapshotLoaderTests
           <entity name="account" displayname="Account" etc="1">
             <fields>
               <field displayname="Name" name="name" type="string" maxlength="160" isrequired="true" />
-              <field displayname="Revenue" name="revenue" type="money" precision="2" />
+              <field displayname="Revenue" name="revenue" type="money" precision="2" isrequired="false" />
               <field displayname="Primary Contact" name="primarycontactid" type="lookup" lookupType="contact" />
             </fields>
             <relationships>
@@ -62,9 +62,12 @@ public class DataPackageSnapshotLoaderTests
             name.MaxLength.Should().Be(160);
             name.RequiredLevel.Should().Be("ApplicationRequired");
 
+            account.Attributes.First(a => a.LogicalName == "revenue").RequiredLevel.Should().Be("None");
+
             var lookup = account.Attributes.First(a => a.LogicalName == "primarycontactid");
             lookup.AttributeType.Should().Be("lookup");
             lookup.LookupTargets.Should().NotBeNull();
+            lookup.RequiredLevel.Should().BeNull("the schema does not say whether the column is required");
             // PPDS.Migration.Formats.CmtSchemaReader maps "lookupType" attribute to LookupEntity.
 
             account.Relationships.Should().ContainSingle()

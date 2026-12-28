@@ -5,6 +5,72 @@ All notable changes to this package are documented here. The format follows
 adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html): MAJOR =
 skill renames/removals, MINOR = new skills or capabilities, PATCH = fixes.
 
+## [0.2.0] - Unreleased
+
+### Changed
+
+- The flag tables, the MCP tool list and the tested versions come from the published
+  release candidate, CLI and MCP `2.0.0-rc.1`: 257 commands and 15 tools.
+- `ppds data update` and `ppds data delete` name a refused record with
+  `Data.RowRefused`, no longer with a number of Dataverse. The core skill also says
+  what to do when an address cannot be reached.
+- Query results and originals of views, forms and sitemaps are saved with `--output`,
+  which writes UTF-8 in every shell.
+- SQL is one read-only SELECT that Dataverse runs itself, as in CLI 2.0. The
+  query skill no longer teaches SQL that writes, `WITH`, queries across
+  environments, query plans or SQL-to-FetchXML conversion, and sends changes
+  to `ppds data update` and `ppds data delete`. The SQL dialect reference
+  is removed.
+- The four renamed command groups have their current names: `ppds plugin-traces`,
+  `ppds import-jobs`, `ppds environment-variables` and
+  `ppds connection-references`. CLI 2.0 refuses the old names.
+- Examples use long options where CLI 2.0 changed what the short one means.
+- JSON output is described as CLI 2.0 writes it: one envelope on stdout, also for an
+  error. The skills said that errors go to stderr, which was wrong. They also name
+  the two cases without an envelope: a mistyped command line, and `ppds api request`.
+- `ppds data schema` can leave out tables and exits 1 then. The data skill says to
+  look at which ones before exporting.
+- CLI 2.0 writes to a sandbox, developer or trial environment without a saved type
+  and does not ask. The skills tell an agent to get the user's approval before every
+  write, whatever the type of the environment.
+- `ppds data import --resolve-lookups` is gone from the data skill, because CLI 2.0
+  refuses it. The skill says who owns a record whose owner is not in the file of
+  `--user-mapping`.
+- `ppds webresources push` exits 12 when Dataverse did not answer an upload or the
+  publish.
+- `ppds webresources update` replaces a PNG or another binary file. The skill said
+  that it refuses one, which was wrong: only `get` does, and `push` skips it.
+- The web resources skill says what happens to text that is not UTF-8, and how to
+  convert it without losing characters.
+- The core skill explains more error codes of CLI 2.0, such as
+  `Operation.WriteNotConfirmed`, `Operation.Timeout` and
+  `MetadataAuthoring.DependencyConflict`. The skills say what
+  `ppds import-jobs wait` and `ppds schema compare` mean with each exit code.
+- The core skill no longer tells an agent to retry a write after a lost connection.
+  It says how to see what a failed command had already done.
+- `ppds plugins deploy` exits 12 when Dataverse did not confirm a write, and always
+  gives the code of a failed assembly.
+- The skills describe CLI 2.0: managed imports that keep customizations,
+  `import-jobs wait` failing with the import, the two options that replace
+  `webresources push --force`, `--confirm-env` for writes to a protected environment, exit
+  code 12, new error codes, and the sign-in variables for CI jobs.
+- The MCP server only reads, with 15 tools, as in 2.0. The skills name only those
+  and use the CLI for everything else. An agent without a shell says that it
+  cannot make a change, and gives the command to run.
+- `--max-affected` on `ppds data update` and `ppds data delete`, and
+  `--skip-unmapped` on `ppds data load`, replace `--limit` and `--force`.
+- The plugins skill explains registration version 2.0, which new
+  `registrations.json` files have: settings that the file leaves out are reset,
+  and `--clean` deletes only images.
+- Examples that move something between environments name the source or the target
+  in every command. Without that, `ppds data import` could write to the source.
+
+### Removed
+
+- The old names `metadata table`, `metadata column` and `metadata choice`, which
+  CLI 2.0 refuses.
+- Mentions of the terminal UI, which PPDS 2.0 no longer has.
+
 ## [0.1.2] - 2026-10-30
 
 ### Changed

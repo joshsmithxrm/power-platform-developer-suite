@@ -16,7 +16,7 @@ namespace PPDS.Cli.Services.ModelDrivenApps;
 /// Null when the app supports the model-driven app assistant; otherwise the reason it is unsupported
 /// (issue #1192). Surfaced on a <see cref="DryRun"/> verdict, or alongside <see cref="Forced"/>.
 /// </param>
-/// <param name="Forced">True when an unsupported app was wired anyway via --force.</param>
+/// <param name="Forced">True when an unsupported app was wired anyway with --ignore-eligibility.</param>
 public sealed record CopilotChangeResult(
     string AppName,
     Guid AppModuleId,

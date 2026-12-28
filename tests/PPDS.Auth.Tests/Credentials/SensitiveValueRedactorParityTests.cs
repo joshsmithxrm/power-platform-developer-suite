@@ -1,6 +1,7 @@
+extern alias PpdsDataverse;
 using FluentAssertions;
 using PPDS.Auth.Credentials;
-using PPDS.Dataverse.Security;
+using PpdsDataverse::PPDS.Dataverse.Security;
 using Xunit;
 
 namespace PPDS.Auth.Tests.Credentials;
@@ -23,9 +24,12 @@ public class SensitiveValueRedactorParityTests
     [InlineData("ApiKey=\"value with spaces\";Other=safe")]
     [InlineData("AccountKey=longvalue123;SharedAccessKey=othervalue")]
     [InlineData("Credential=user:pass@host;Pwd=p")]
+    [InlineData("'A, PublicKeyToken=31bf3856ad364e35' was not found; Token=abc;XPublicKeyToken=def")]
     [InlineData("nothing-sensitive-here")]
     [InlineData("")]
     [InlineData("Secret=onlyone")]
+    [InlineData("{\"client_secret\":\"abc\",\"primaryKey\":\"accountid\"} Bearer abcdefghijklmnopqrstuvwxyz")]
+    [InlineData("eyJhbGciOiJub25lIn0.eyJzdWIiOiJ0ZXN0In0.signature")]
     public void Auth_And_Dataverse_Redactors_Produce_Identical_Output(string input)
     {
         var authResult = SensitiveValueRedactor.Redact(input);

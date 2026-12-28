@@ -8,7 +8,7 @@ namespace PPDS.Migration.Import.Handlers
     /// Transforms business unit records during import.
     /// Remaps the root business unit to the target environment's root BU.
     /// </summary>
-    public class BusinessUnitHandler : IRecordTransformer
+    internal class BusinessUnitHandler : IRecordTransformer
     {
         /// <inheritdoc />
         public bool CanHandle(string entityLogicalName)

@@ -30,14 +30,6 @@ public static class PushCommand
             Description = "Allow a push to the connected environment when the folder was pulled from a different one. Does not skip conflict detection: the connected environment's modification times are compared with those recorded at the pull, which usually differ, so add --overwrite-conflicts if you mean to overwrite there too."
         };
 
-        // Removed in 2.0 (#1716). Kept hidden so a script that still passes it gets a
-        // refusal that names the two options replacing it, instead of a generic parse error.
-        var removedForceOption = new Option<bool>("--force")
-        {
-            Description = "Removed: use --overwrite-conflicts or --allow-other-environment.",
-            Hidden = true
-        };
-
         var dryRunOption = new Option<bool>("--dry-run")
         {
             Description = "Preview what would be pushed without uploading. Still authenticates and, unless --overwrite-conflicts is given, queries the server for conflict detection. An unconfirmed earlier upload is still checked by reading its server draft even with --overwrite-conflicts, and can still block the preview."
@@ -53,9 +45,9 @@ public static class PushCommand
             folderArgument,
             WebResourcesCommandGroup.ProfileOption,
             WebResourcesCommandGroup.EnvironmentOption,
+            EnvironmentConfirmation.Option,
             overwriteConflictsOption,
             allowOtherEnvironmentOption,
-            removedForceOption,
             dryRunOption,
             publishOption
         };
@@ -69,15 +61,12 @@ public static class PushCommand
             var environment = parseResult.GetValue(WebResourcesCommandGroup.EnvironmentOption);
             var overwriteConflicts = parseResult.GetValue(overwriteConflictsOption);
             var allowOtherEnvironment = parseResult.GetValue(allowOtherEnvironmentOption);
-            // A bool option has an implicit (default) result when it was not written, so only a
-            // non-implicit result means the user typed --force (in any spelling or value).
-            var forceGiven = parseResult.GetResult(removedForceOption) is { Implicit: false };
             var dryRun = parseResult.GetValue(dryRunOption);
             var publish = parseResult.GetValue(publishOption);
             var globalOptions = GlobalOptions.GetValues(parseResult);
 
             return await ExecuteAsync(
-                path, profile, environment, overwriteConflicts, allowOtherEnvironment, forceGiven,
+                path, profile, environment, overwriteConflicts, allowOtherEnvironment,
                 dryRun, publish, globalOptions, cancellationToken);
         });
 
@@ -85,19 +74,14 @@ public static class PushCommand
     }
 
     /// <summary>
-    /// Message for the removed <c>--force</c> option (#1716).
-    /// </summary>
-    internal const string ForceRemovedMessage =
-        "'--force' was removed from 'webresources push' because it turned off two different checks. " +
-        "Use --overwrite-conflicts to push over changes made on the server since the last pull, " +
-        "and --allow-other-environment to push a folder pulled from another environment to the connected one; " +
-        "pass both only if you mean both.";
-
-    /// <summary>
     /// Status line after a push to an environment other than the one the folder was pulled from (#2020).
     /// </summary>
     internal const string OtherEnvironmentNotRecordedMessage =
         "This push went to an environment other than the one this folder was pulled from; the tracking file was left unchanged.";
+
+    /// <summary>Follows <see cref="OtherEnvironmentNotRecordedMessage"/> when files were sent (#2091).</summary>
+    internal const string OtherEnvironmentNextPushMessage =
+        "The next push there compares with the times of the original environment again, so it also reports the files sent now as conflicts.";
 
     /// <summary>
     /// Runs the command. <paramref name="connect"/> builds the connected service provider;
@@ -109,7 +93,6 @@ public static class PushCommand
         string? environment,
         bool overwriteConflicts,
         bool allowOtherEnvironment,
-        bool forceGiven,
         bool dryRun,
         bool publish,
         GlobalOptionValues globalOptions,
@@ -131,11 +114,6 @@ public static class PushCommand
         // hasn't been pulled yet.
         try
         {
-            if (forceGiven)
-            {
-                throw new PpdsException(ErrorCodes.Validation.InvalidArguments, ForceRemovedMessage);
-            }
-
             ValidatePushTarget(path);
         }
         catch (PpdsException ex)
@@ -148,6 +126,8 @@ public static class PushCommand
         try
         {
             await using var serviceProvider = await connect(cancellationToken);
+            if (!dryRun)
+                await EnvironmentConfirmation.EnsureAsync(serviceProvider, "webresources.push", globalOptions, cancellationToken);
 
             var connectionInfo = serviceProvider.GetRequiredService<ResolvedConnectionInfo>();
 
@@ -166,19 +146,27 @@ public static class PushCommand
                 DryRun: dryRun,
                 Publish: publish);
 
-            IOperationProgress? progress = globalOptions.IsJsonMode ? null : new StderrOperationProgress();
-            var result = await sync.PushAsync(pushOptions, progress, cancellationToken);
+            var progress = globalOptions.IsJsonMode ? null : new StderrOperationProgress();
+            PushResult result;
+            try
+            {
+                result = await sync.PushAsync(pushOptions, progress, cancellationToken);
+            }
+            finally
+            {
+                progress?.EndInlineLine();
+            }
 
+            var notAnswered = DescribeNotAnswered(result.Errors, path);
             if (result.Conflicts.Count > 0)
             {
-                var (summary, guidance) = DescribeConflicts(path, result.Conflicts, result.OtherEnvironment);
+                var (summary, guidance) = DescribeConflicts(result.Conflicts, result.OtherEnvironment);
                 if (globalOptions.IsJsonMode)
                 {
-                    var conflictError = new StructuredError(
-                        ErrorCodes.WebResource.Conflict,
-                        $"Push conflicts: {summary} {guidance}",
-                        null,
-                        path);
+                    var conflicts = $"Push conflicts: {summary} {guidance}";
+                    var conflictError = notAnswered is null
+                        ? new StructuredError(ErrorCodes.WebResource.Conflict, conflicts, null, path)
+                        : notAnswered with { Message = $"{notAnswered.Message} {conflicts}" };
                     writer.WriteResult(new CommandResult<PushOutput>
                     {
                         Success = false,
@@ -190,8 +178,10 @@ public static class PushCommand
                 {
                     foreach (var item in result.Pushed)
                         Console.Error.WriteLine($"Pushed {item.Name}");
-                    if (publish && result.Pushed.Count > 0)
+                    if (publish && (result.Pushed.Count > 0 || result.PublishedCount > 0))
                         Console.Error.WriteLine($"Published {result.PublishedCount} web resource(s)");
+                    if (result.OtherEnvironment && result.Pushed.Count > 0)
+                        Console.Error.WriteLine($"{OtherEnvironmentNotRecordedMessage} {OtherEnvironmentNextPushMessage}");
                     foreach (var error in result.Errors)
                         Console.Error.WriteLine($"  {error.Name}: {error.Error}");
                     Console.Error.WriteLine($"Conflicts detected: {summary}");
@@ -207,12 +197,14 @@ public static class PushCommand
                     Console.Error.WriteLine();
                     Console.Error.WriteLine(guidance);
                 }
-                return ExitCodes.PreconditionFailed;
+                // 12 also next to a conflict: the environment has to be looked at first.
+                return notAnswered is null ? ExitCodes.PreconditionFailed : ErrorExitCodes.Of(notAnswered.Code);
             }
 
             if (globalOptions.IsJsonMode)
             {
-                writer.WriteSuccess(BuildOutput(path, result));
+                if (notAnswered is null) writer.WriteSuccess(BuildOutput(path, result));
+                else writer.WriteResult(new CommandResult<PushOutput> { Success = false, Data = BuildOutput(path, result), Error = notAnswered });
             }
             else
             {
@@ -234,7 +226,9 @@ public static class PushCommand
 
                     if (result.OtherEnvironment)
                     {
-                        Console.Error.WriteLine(OtherEnvironmentNotRecordedMessage);
+                        Console.Error.WriteLine(result.Pushed.Count > 0
+                            ? $"{OtherEnvironmentNotRecordedMessage} {OtherEnvironmentNextPushMessage}"
+                            : OtherEnvironmentNotRecordedMessage);
                     }
                 }
 
@@ -249,14 +243,27 @@ public static class PushCommand
                 }
             }
 
+            if (notAnswered is not null) return ErrorExitCodes.Of(notAnswered.Code);
             return result.Errors.Count > 0 ? ExitCodes.PartialSuccess : ExitCodes.Success;
         }
         catch (Exception ex)
         {
             var error = ExceptionMapper.Map(ex, context: $"pushing web resources from '{path}'", debug: globalOptions.Debug);
+            // A push to another environment is not recorded, so the next one has nothing to check.
+            if (error.Code == ErrorCodes.Operation.Cancelled && !dryRun && !allowOtherEnvironment)
+                error = error with { Message = $"{error.Message} Some files may have been uploaded already. The next push checks that first." };
             writer.WriteError(error);
             return ExceptionMapper.ToExitCode(ex);
         }
+    }
+
+    /// <summary>The error of a push whose changes were not all answered, so that some may have been made; null when all were.</summary>
+    private static StructuredError? DescribeNotAnswered(IReadOnlyList<ErrorResource> errors, string path)
+    {
+        var names = errors.Where(e => e.NotAnswered).Select(e => e.Name).ToList();
+        return names.Count == 0 ? null : new StructuredError(ErrorCodes.Operation.WriteNotConfirmed,
+            $"Dataverse did not answer {names.Count} change(s), so they may have been made: {string.Join(", ", names)}. Look at the environment before you push again.",
+            null, path);
     }
 
     /// <summary>
@@ -267,11 +274,16 @@ public static class PushCommand
     /// times are known and differ.
     /// </summary>
     internal static (string Summary, string Guidance) DescribeConflicts(
-        string path, IReadOnlyList<ConflictResource> conflicts, bool otherEnvironment)
+        IReadOnlyList<ConflictResource> conflicts, bool otherEnvironment)
     {
         var unknown = conflicts.Count(c => !c.ChangedDuringUpload && c.ServerModifiedOn is null);
         var changed = conflicts.Count(IsKnownServerChange);
         var unconfirmed = conflicts.Count - unknown - changed;
+
+        if (otherEnvironment)
+        {
+            return DescribeOtherEnvironmentConflicts(conflicts.Count(c => c.ChangedDuringUpload), unknown, conflicts.Count);
+        }
 
         var parts = new List<string>();
         if (changed > 0)
@@ -290,20 +302,57 @@ public static class PushCommand
 
         if (unknown == 0)
         {
-            return (summary, $"Run 'ppds webresources pull {path}' to fetch latest changes, or use --overwrite-conflicts to push anyway.");
+            // A pull into the same folder keeps every edited file, so the next push would be refused again (#2473).
+            return (summary,
+                "To keep both changes, pull into a second, new folder ('ppds webresources pull <new-folder>', with the same filters as for this one), " +
+                "put your edits into the files there, and push that folder. " +
+                "Or use --overwrite-conflicts to push anyway: that replaces the changes on the server.");
         }
-
-        var environmentNote = otherEnvironment
-            ? "This push went to an environment other than the one this folder was pulled from; if that was not intended, connect to the environment the folder was pulled from instead."
-            : "If these changes are meant for a different environment, connect to it and push this folder there deliberately with --allow-other-environment; that push leaves this folder's tracking file unchanged.";
 
         var guidance =
             "--overwrite-conflicts cannot push a resource whose server state is unknown: an unconfirmed earlier upload still blocks the push with it, and a resource that was not found fails to upload, so it is not the way out here. " +
-            "Keep your local changes: leave the files in this folder as they are, or copy them somewhere safe. " +
-            "To see what the environment holds now, pull into a separate, new folder ('ppds webresources pull <new-folder>') and compare it with this one before deciding where your changes belong. " +
-            environmentNote;
+            KeepAndCompare +
+            "If these changes are meant for a different environment, connect to it and push this folder there deliberately with --allow-other-environment; that push leaves this folder's tracking file unchanged.";
 
         return (summary, guidance);
+    }
+
+    private const string KeepAndCompare =
+        "Keep your local changes: leave the files in this folder as they are, or copy them somewhere safe. " +
+        "To see what the environment holds now, pull into a separate, new folder ('ppds webresources pull <new-folder>') and compare it with this one before deciding where your changes belong. ";
+
+    /// <summary>
+    /// The conflicts of a push to an environment that the folder was not pulled from (#2091). Its times are compared with
+    /// those of the original environment, so a difference does not show that anyone changed the resource. Such a push
+    /// checks no earlier upload, so an unknown state always means that the recorded id was not found.
+    /// </summary>
+    private static (string Summary, string Guidance) DescribeOtherEnvironmentConflicts(int changedDuringUpload, int notFound, int total)
+    {
+        var different = total - changedDuringUpload - notFound;
+        var parts = new List<string>();
+        var guidance = "This push went to an environment other than the one this folder was pulled from; if that was not intended, connect to the environment the folder was pulled from instead. ";
+
+        if (changedDuringUpload > 0)
+        {
+            parts.Add($"{changedDuringUpload} resource(s) were changed in the connected environment during this push");
+        }
+        if (different > 0)
+        {
+            parts.Add($"{different} resource(s) have another modified time in the connected environment than the one recorded for the environment this folder was pulled from");
+            guidance += "A different time does not mean that someone changed the resource: an earlier push from this folder also changes it. ";
+        }
+        if (notFound > 0)
+        {
+            parts.Add($"{notFound} resource(s) have an unknown state on the server: {WebResourceSyncService.IdNotInOtherEnvironment}");
+            guidance += "--overwrite-conflicts cannot push a resource whose server state is unknown: it fails to upload. " + KeepAndCompare;
+        }
+        else
+        {
+            guidance += "Look at each listed resource in the connected environment first ('ppds webresources get <name> --unpublished'). " +
+                "--overwrite-conflicts replaces all of them there with your files, including any change someone made there.";
+        }
+
+        return (string.Join("; ", parts) + ".", guidance.TrimEnd());
     }
 
     /// <summary>Both times are known and differ (same 1 ms tolerance as the sync service's comparison).</summary>

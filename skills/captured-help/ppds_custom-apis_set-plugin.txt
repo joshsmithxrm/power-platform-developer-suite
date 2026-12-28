@@ -8,15 +8,16 @@ Arguments:
   <unique-name-or-id>  Custom API unique name or GUID
 
 Options:
-  --plugin <plugin>                  Plugin type name to set as the implementing type
-  --assembly <assembly>              Assembly name for disambiguation (optional)
-  --none                             Clear the plugin type (mutually exclusive with --plugin)
-  -p, --profile <profile>            Authentication profile name
-  -env, --environment <environment>  Override the environment URL. Takes precedence over profile's bound environment.
-  -q, --quiet                        Show only warnings and errors
-  -v, --verbose                      Show detailed output including debug messages
-  --debug                            Show trace-level diagnostic output
-  --correlation-id <correlation-id>  Correlation ID for distributed tracing
-  -f, --output-format <Text|Json>    Output format [default: Text]
-  -?, -h, --help                     Show help and usage information
+  --plugin <plugin>                      Plugin type name or GUID to set as the implementing type
+  --assembly <assembly>                  Assembly name that narrows the plugin type lookup (optional)
+  --none                                 Clear the plugin type (mutually exclusive with --plugin)
+  -p, --profile <profile>                Authentication profile name
+  --confirm-env <confirm-env>            Confirm writing to this environment, by its full URL. Not needed for a sandbox, developer or trial environment, unless it is saved as Production
+  -e, -env, --environment <environment>  Override the environment URL. Takes precedence over profile's bound environment.
+  -q, --quiet                            Show only warnings and errors
+  -v, --verbose                          Show detailed output including debug messages
+  --debug                                Show trace-level diagnostic output
+  --correlation-id <correlation-id>      Correlation ID for distributed tracing
+  -f, --output-format <Text|Json>        Output format [default: Text]
+  -?, -h, --help                         Show help and usage information
 

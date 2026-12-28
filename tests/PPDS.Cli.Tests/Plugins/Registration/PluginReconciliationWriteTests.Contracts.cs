@@ -87,7 +87,7 @@ public partial class PluginReconciliationWriteTests
         config.OperationIntent = RegistrationOperationIntent.Reconcile;
         await _service.UpsertStepAsync(Guid.NewGuid(), "pluginType", config, Guid.NewGuid(), null, identity: new StepIdentityResolution(_existing.Id));
         var write = Assert.Single(_writes);
-        Assert.Equal(false, write["asyncautodelete"]); Assert.Equal(true, write["canbebypassed"]); Assert.Equal(false, write["canusereadonlyconnection"]);
+        Assert.Equal(false, write["asyncautodelete"]); Assert.Equal(false, write["canbebypassed"]); Assert.Equal(false, write["canusereadonlyconnection"]);
     }
 
     [Fact]
@@ -99,7 +99,7 @@ public partial class PluginReconciliationWriteTests
         var write = Assert.Single(_writes);
         foreach (var key in new[] { "filteringattributes", "configuration", "description", "impersonatinguserid" })
         { Assert.True(write.Contains(key), key); Assert.Null(write[key]); }
-        Assert.Equal(false, write["asyncautodelete"]); Assert.Equal(true, write["canbebypassed"]); Assert.Equal(false, write["canusereadonlyconnection"]);
+        Assert.Equal(false, write["asyncautodelete"]); Assert.Equal(false, write["canbebypassed"]); Assert.Equal(false, write["canusereadonlyconnection"]);
         Assert.False(write.Contains("sdkmessageprocessingstepsecureconfigid"));
         _client.Verify(c => c.DeleteAsync(It.IsAny<string>(), It.IsAny<Guid>(), It.IsAny<CancellationToken>()), Times.Never);
     }
@@ -113,6 +113,38 @@ public partial class PluginReconciliationWriteTests
         await Assert.ThrowsAsync<PpdsException>(() => _service.UpsertStepAsync(Guid.NewGuid(), "pluginType", config, Guid.NewGuid(), null));
         Assert.Empty(_writes); Assert.Empty(_reads);
         _client.Verify(c => c.CreateAsync(It.IsAny<Entity>(), It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    /// <summary>#1949: .NET reads the first two as another user's id, and the plug-in would run with that user's rights.</summary>
+    [Theory]
+    [InlineData("+ccccccc-0000-0000-0000-000000000001")]
+    [InlineData("0ccccccc-0x00-0000-0000-000000000001")]
+    [InlineData("0ccccccc000000000000000000000001")]
+    [InlineData("00000000-0000-0000-0000-000000000000")]
+    public async Task ADamagedUserId_IsRefused_BeforeAnyUserIsLookedUp_AndNothingIsWritten(string selector)
+    {
+        var user = new Guid("0ccccccc-0000-0000-0000-000000000001");
+        _client.Setup(c => c.RetrieveMultipleAsync(It.IsAny<QueryBase>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new EntityCollection(new List<Entity> { new("systemuser", user) }));
+        var config = Step(); config.RunAsUser = selector;
+
+        foreach (var attempt in new Func<Task>[]
+        {
+            () => _service.ResolveRunAsUserAsync(selector),
+            () => _service.UpsertStepAsync(Guid.NewGuid(), "pluginType", config, Guid.NewGuid(), null, identity: new StepIdentityResolution(_existing.Id)),
+            () => _service.UpdateStepAsync(_existing.Id, new StepUpdateRequest { RunAsUser = selector }),
+        })
+        {
+            var refusal = await Assert.ThrowsAsync<PpdsException>(attempt);
+            Assert.Equal(ErrorCodes.Validation.InvalidValue, refusal.ErrorCode);
+            Assert.Contains("runAsUser", refusal.UserMessage); Assert.Contains("36 characters", refusal.UserMessage);
+        }
+
+        Assert.Empty(_writes);
+        _client.Verify(c => c.RetrieveMultipleAsync(It.Is<QueryBase>(q => ((QueryExpression)q).EntityName == "systemuser"), It.IsAny<CancellationToken>()), Times.Never);
+        foreach (var exact in new[] { user.ToString(), user.ToString().ToUpperInvariant(), $"{{{user}}}" })
+            Assert.Equal(user, await _service.ResolveRunAsUserAsync(exact));
+        _client.Verify(c => c.RetrieveMultipleAsync(It.Is<QueryBase>(q => ((QueryExpression)q).Criteria.Conditions.Any(x => x.AttributeName == "systemuserid" && (Guid)x.Values[0] == user)), It.IsAny<CancellationToken>()), Times.Exactly(3));
     }
 
     [Fact]

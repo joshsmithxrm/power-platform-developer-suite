@@ -55,7 +55,8 @@ public sealed class StateCommandTests
         Assert.False(output.Success);
         Assert.Same(result, output.Data);
         Assert.NotNull(output.Error);
-        Assert.Equal(ExitCodes.PartialSuccess, StateCommand.GetExitCode(result));
+        Assert.Equal(ExitCodes.Incomplete, StateCommand.GetExitCode(result));
+        Assert.Equal(ErrorCodes.Flow.OutcomeUnknown, output.Error.Code);
     }
 
     [Theory]
@@ -69,7 +70,7 @@ public sealed class StateCommandTests
         FlowActivationRequest? captured = null;
         var result = new FlowActivationResult
         {
-            EnvironmentUrl = "https://fixture.crm.dynamics.com", PlanHash = "verified-plan", DryRun = dryRun,
+            EnvironmentUrl = TestEnvironmentConfirmation.Url, PlanHash = "verified-plan", DryRun = dryRun,
             RequestedState = target, Excluded = [],
             Flows = [new() { Id = Guid.NewGuid(), UniqueName = "test_flow", InitialState = FlowState.Draft,
                 RequestedState = target, Status = dryRun ? "would-change" : "unknown", Phase = "verification" }]
@@ -91,7 +92,7 @@ public sealed class StateCommandTests
             Assert.Equal("fixture-profile", profile);
             Assert.Equal(result.EnvironmentUrl, environment);
             Assert.Equal(format == "Json", options.IsJsonMode);
-            return Task.FromResult(new ServiceCollection().AddSingleton(service.Object)
+            return Task.FromResult(new ServiceCollection().AddEnvironmentConfirmation().AddSingleton(service.Object)
                 .AddSingleton(new ResolvedConnectionInfo { EnvironmentUrl = result.EnvironmentUrl, Profile = new AuthProfile() })
                 .BuildServiceProvider());
         });
@@ -109,7 +110,7 @@ public sealed class StateCommandTests
             var parsed = command.Parse(arguments);
             Assert.Empty(parsed.Errors);
             var exit = await parsed.InvokeAsync();
-            Assert.Equal(dryRun ? ExitCodes.Success : ExitCodes.Failure, exit);
+            Assert.Equal(dryRun ? ExitCodes.Success : ExitCodes.Incomplete, exit);
             Assert.NotNull(captured);
             Assert.Equal(target, captured.TargetState);
             Assert.Equal(TimeSpan.FromSeconds(17), captured.VerificationTimeout);
@@ -154,7 +155,7 @@ public sealed class StateCommandTests
         {
             Console.SetOut(stdout);
             var exit = await command.Parse("--name test_flow --output-format Json").InvokeAsync();
-            Assert.NotEqual(ExitCodes.Success, exit);
+            Assert.Equal(ExitCodes.ConfirmationRequired, exit);
             using var json = JsonDocument.Parse(stdout.ToString());
             Assert.False(json.RootElement.GetProperty("success").GetBoolean());
             Assert.Equal("Environment.ConfirmationRequired", json.RootElement.GetProperty("error").GetProperty("code").GetString());

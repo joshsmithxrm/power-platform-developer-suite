@@ -43,7 +43,6 @@ public sealed class ViewReorderSafetyTests
 
     [Theory]
     [MemberData(nameof(InvalidPermutations))]
-    [Trait("AC", "AC-36")]
     public async Task Reorder_InvalidPermutation_DoesNotMutate(string[] order)
     {
         var fixture = new Harness(Layout);
@@ -63,7 +62,6 @@ public sealed class ViewReorderSafetyTests
     [InlineData("<grid><row><cell name='name'/><cell name='name'/></row></grid>")]
     [InlineData("<grid><row><cell name='name'/><cell name='NAME'/></row></grid>")]
     [InlineData("<grid><row><cell name='name'/></row><row><cell name='name'/></row></grid>")]
-    [Trait("AC", "AC-37")]
     public async Task Reorder_AmbiguousLayout_DoesNotMutate(string layout)
     {
         var fixture = new Harness(layout);
@@ -77,8 +75,6 @@ public sealed class ViewReorderSafetyTests
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
-    [Trait("AC", "AC-38")]
-    [Trait("AC", "AC-40")]
     public async Task Reorder_CompletePermutation_PreservesEverythingExceptCellOrder(bool trimInput)
     {
         var confirmation = ProtectedConfirmation();
@@ -104,7 +100,6 @@ public sealed class ViewReorderSafetyTests
     }
 
     [Fact]
-    [Trait("AC", "AC-38")]
     public async Task RemoveColumn_RemainsExplicit()
     {
         var fixture = new Harness(Layout);
@@ -122,7 +117,6 @@ public sealed class ViewReorderSafetyTests
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
-    [Trait("AC", "AC-40")]
     public async Task Reorder_UnconfirmedProtectedTarget_RejectsBeforeLayoutAcquisition(bool complete)
     {
         var pool = new Mock<IDataverseConnectionPool>(MockBehavior.Strict);

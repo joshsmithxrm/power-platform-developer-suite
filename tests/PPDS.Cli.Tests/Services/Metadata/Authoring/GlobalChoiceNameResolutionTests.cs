@@ -51,7 +51,6 @@ public sealed class GlobalChoiceNameResolutionTests
 
     [Theory]
     [MemberData(nameof(AllOperations))]
-    [Trait("AC", "AC-133")]
     public async Task ExactStoredName_SendsTheSameNames_WithoutCatalogListing(string operation)
     {
         using var f = new GlobalChoiceServerFake();
@@ -64,7 +63,6 @@ public sealed class GlobalChoiceNameResolutionTests
 
     [Theory]
     [MemberData(nameof(ResolvingOperations))]
-    [Trait("AC", "AC-133")]
     public async Task CaseVariant_ResolvesToStoredName_ForEveryRequestAfterTheRejectedAttempt(string operation)
     {
         using var f = new GlobalChoiceServerFake();
@@ -87,7 +85,6 @@ public sealed class GlobalChoiceNameResolutionTests
     [InlineData("option-update-color")]
     [InlineData("choice-update")]
     [InlineData("choice-delete-preview")]
-    [Trait("AC", "AC-133")]
     public async Task CaseInsensitiveServer_AdoptsTheStoredNameItReturns_WithoutListing(string operation)
     {
         using var f = new GlobalChoiceServerFake { CaseInsensitive = true };
@@ -104,7 +101,6 @@ public sealed class GlobalChoiceNameResolutionTests
     [InlineData("option-add")]
     [InlineData("option-delete")]
     [InlineData("option-reorder")]
-    [Trait("AC", "AC-133")]
     public async Task AmbiguousCaseVariants_FailWithAmbiguityCarryingTheOriginalFault(string operation)
     {
         using var f = new GlobalChoiceServerFake { Catalog = [GlobalChoiceServerFake.Choice("MAYO_AIREQUESTTYPE"), GlobalChoiceServerFake.Choice("mayo_airequestTYPE")] };
@@ -124,7 +120,6 @@ public sealed class GlobalChoiceNameResolutionTests
 
     [Theory]
     [MemberData(nameof(MissingOperations))]
-    [Trait("AC", "AC-134")]
     public async Task MissingName_IsReportedAsNotFound_AndDoesNotRetry(string operation)
     {
         // #1759: a name that exists in no spelling is one not-found error (Operation.NotFound, exit 6) on every path,
@@ -143,10 +138,9 @@ public sealed class GlobalChoiceNameResolutionTests
     }
 
     [Fact]
-    [Trait("AC", "AC-134")]
     public async Task ChoiceDelete_MissingName_IsReportedAsNotFound_WithoutListingOrDeleting()
     {
-        // #1759: the service delete (RPC metadata/deleteGlobalChoice) takes an exact name and never resolves case variants
+        // #1759: the service delete takes an exact name and never resolves case variants
         // (#1535), so "absent" means this exact name is absent. It reports not-found like the CLI, which previews first,
         // and still lists no catalog and sends no delete.
         using var f = new GlobalChoiceServerFake();
@@ -165,7 +159,6 @@ public sealed class GlobalChoiceNameResolutionTests
     }
 
     [Fact]
-    [Trait("AC", "AC-134")]
     public async Task MissingChoice_AndMissingSolution_ReportsTheChoiceNotFound_WithTheOriginalFaultInside()
     {
         // Dataverse reports a missing solution with the same ObjectDoesNotExist code. When the choice is absent too,
@@ -192,7 +185,6 @@ public sealed class GlobalChoiceNameResolutionTests
     [InlineData("option-add", Typed)]
     [InlineData("option-reorder", Typed)]
     [InlineData("option-delete", Typed)]
-    [Trait("AC", "AC-134")]
     public async Task OtherServerFault_PropagatesWithoutListingOrRetry(string operation, string name)
     {
         // A privilege fault: a fault without the anchored not-found phrase is never a reason to list the catalog
@@ -211,7 +203,6 @@ public sealed class GlobalChoiceNameResolutionTests
     [InlineData("Could not find an optionset with name mayo_other")]                          // about a different name
     [InlineData("Could not find option value 5 in optionset mayo_AIRequestType")]             // names the set, wrong phrase
     [InlineData("Could not find publisher for solution SharedOptionSet_mayo_AIRequestType")]  // echoed identifiers only
-    [Trait("AC", "AC-134")]
     public async Task NearMissNotFoundFault_PropagatesWithoutListingOrRetry(string message)
     {
         // The text fallback only applies to faults that do not carry the ObjectDoesNotExist code.
@@ -224,7 +215,6 @@ public sealed class GlobalChoiceNameResolutionTests
 
     [Theory]
     [MemberData(nameof(ResolvingOperations))]
-    [Trait("AC", "AC-133")]
     public async Task NonEnglishNotFoundFault_ResolvesByFaultCode(string operation)
     {
         // #1535 on a non-English organisation: the fault text matches none of the English phrases, but the
@@ -239,7 +229,6 @@ public sealed class GlobalChoiceNameResolutionTests
     }
 
     [Fact]
-    [Trait("AC", "AC-134")]
     public async Task NonEnglishFaultWithAnotherCode_PropagatesWithoutListingOrRetry()
     {
         using var f = new GlobalChoiceServerFake { FailFirstNamedRequestWith = () => GlobalChoiceServerFake.Fault("Le privilège prvWriteOptionSet est manquant.", 0x80040220) };
@@ -249,7 +238,6 @@ public sealed class GlobalChoiceNameResolutionTests
     }
 
     [Fact]
-    [Trait("AC", "AC-134")]
     public async Task ObjectDoesNotExistAboutAnotherObject_RetriesOnceAndSurfacesTheRetryFailure()
     {
         // The code cannot say WHICH object was missing (here: the solution). The catalog lookup still requires a
@@ -269,7 +257,6 @@ public sealed class GlobalChoiceNameResolutionTests
     [Theory]
     [InlineData("option-add")]
     [InlineData("option-reorder")]
-    [Trait("AC", "AC-134")]
     public async Task ObjectDoesNotExist_ForTheExactStoredName_ListsOnce_AndNeverResendsTheWrite(string operation)
     {
         // The requested spelling is itself stored, so no other spelling exists to retry: exactly one write, one
@@ -302,7 +289,6 @@ public sealed class GlobalChoiceNameResolutionTests
 
     [Theory]
     [MemberData(nameof(NearMissesWithObjectDoesNotExist))]
-    [Trait("AC", "AC-134")]
     public async Task NearMissText_WithObjectDoesNotExist_ListsOnce_AndRetriesOnceUnderTheStoredName(string operation, string message)
     {
         // The code decides, not the text: one listing, one retry under the single stored case variant, and the
@@ -318,7 +304,6 @@ public sealed class GlobalChoiceNameResolutionTests
     [InlineData("Could not find an optionset with name {0}")]      // recorded server wording
     [InlineData("Could not find an option set with name '{0}'.")]  // spaced variant
     [InlineData("Could not find an option set with specified name")] // wording quoted in #1535; echoes no name
-    [Trait("AC", "AC-133")]
     public async Task RecognisedNotFoundWordings_TriggerResolution(string template)
     {
         // English fallback: the wording alone is recognised when the fault carries another code.
@@ -329,20 +314,19 @@ public sealed class GlobalChoiceNameResolutionTests
     }
 
     [Fact]
-    [Trait("AC", "AC-134")]
     public async Task NonFaultWriteFailure_IsNotRetriedUnderAnotherSpelling()
     {
         // A timeout may hide a committed insert, so it must never trigger resolution and a second insert.
         var timeout = new TimeoutException("Synthetic timeout");
         using var f = new GlobalChoiceServerFake { InsertFailure = timeout };
-        var ex = await Assert.ThrowsAsync<TimeoutException>(() => f.Run("option-add", Typed));
-        Assert.Same(timeout, ex);
+        var ex = await Assert.ThrowsAsync<PpdsException>(() => f.Run("option-add", Typed));
+        Assert.Same(timeout, ex.InnerException);
+        Assert.Contains("whether it was added is unknown", ex.Message);
         Assert.Single(f.Requests, r => r is InsertOptionValueRequest);
         Assert.DoesNotContain(f.Requests, r => r is RetrieveAllOptionSetsRequest);
     }
 
     [Fact]
-    [Trait("AC", "AC-134")]
     public async Task FailingRetry_SurfacesTheRetryFailure()
     {
         using var f = new GlobalChoiceServerFake { FailStoredNameWith = GlobalChoiceServerFake.PrivilegeFault };
@@ -353,7 +337,6 @@ public sealed class GlobalChoiceNameResolutionTests
     }
 
     [Fact]
-    [Trait("AC", "AC-134")]
     public async Task CatalogLookupFailure_SurfacesTheOriginalFault()
     {
         using var f = new GlobalChoiceServerFake { CatalogFailure = _ => new TimeoutException("Synthetic catalog timeout") };
@@ -364,7 +347,6 @@ public sealed class GlobalChoiceNameResolutionTests
     }
 
     [Fact]
-    [Trait("AC", "AC-134")]
     public async Task NonCallerCancellationDuringListing_KeepsTheOriginalFault()
     {
         using var f = new GlobalChoiceServerFake { CatalogFailure = _ => new TaskCanceledException("Synthetic HTTP-layer timeout") };
@@ -374,7 +356,6 @@ public sealed class GlobalChoiceNameResolutionTests
     }
 
     [Fact]
-    [Trait("AC", "AC-134")]
     public async Task CallerCancellationDuringListing_Propagates()
     {
         using var f = new GlobalChoiceServerFake();
@@ -386,7 +367,6 @@ public sealed class GlobalChoiceNameResolutionTests
     }
 
     [Fact]
-    [Trait("AC", "AC-134")]
     public async Task OptionTargetPath_KeepsItsWrappingForNonResolutionFailures()
     {
         using var f = new GlobalChoiceServerFake { CatalogFailure = _ => new TimeoutException("Synthetic catalog timeout") };
@@ -398,7 +378,6 @@ public sealed class GlobalChoiceNameResolutionTests
     [Theory]
     [InlineData("choice-update")]
     [InlineData("option-add")]
-    [Trait("AC", "AC-134")]
     public async Task InputOnlyDryRuns_PerformNoReads(string operation)
     {
         using var f = new GlobalChoiceServerFake();
@@ -412,7 +391,6 @@ public sealed class GlobalChoiceNameResolutionTests
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
-    [Trait("AC", "AC-139")]
     public async Task ServiceDelete_PerformsNoCatalogResolution_AndSendsTheNameItWasGiven(bool caseInsensitiveServer)
     {
         // The service never lists the catalog or substitutes a name on delete. Whether a case variant matches is
@@ -429,7 +407,7 @@ public sealed class GlobalChoiceNameResolutionTests
         }
         else
         {
-            // #1759: the exact name is absent (the server looks names up case-sensitively): not found, not SDK_OPERATION_FAILED.
+            // #1759: the exact name is absent (the server looks names up case-sensitively): not found, not MetadataAuthoring.SdkOperationFailed.
             Assert.Equal(ErrorCodes.Operation.NotFound, Assert.IsType<PpdsNotFoundException>(ex).ErrorCode);
             Assert.DoesNotContain(f.Requests, r => r is DeleteOptionSetRequest);
         }
@@ -438,7 +416,6 @@ public sealed class GlobalChoiceNameResolutionTests
     [Theory]
     [InlineData("option-update")]
     [InlineData("option-delete")]
-    [Trait("AC", "AC-140")]
     public async Task GlobalLabelTarget_PublishedAndDraftDisagree_IsRefusedAndNothingIsWritten(string operation)
     {
         // Review scenario: published 1="Open", 2="Closed"; drafts relabel 1="Closed", 2="Done".
@@ -454,7 +431,6 @@ public sealed class GlobalChoiceNameResolutionTests
     [Theory]
     [InlineData("option-update", "Open", new[] { 1 }, new[] { 1, 2 })]   // label on 1 in drafts, on 1 and 2 in published
     [InlineData("option-delete", "Open", new int[0], new[] { 1 })]       // label only in the published view
-    [Trait("AC", "AC-140")]
     public async Task GlobalLabelTarget_OtherDisagreements_AreRefused(string operation, string label, int[] draftValues, int[] publishedValues)
     {
         using var f = new GlobalChoiceServerFake
@@ -470,7 +446,6 @@ public sealed class GlobalChoiceNameResolutionTests
     [Theory]
     [InlineData("option-update")]
     [InlineData("option-delete")]
-    [Trait("AC", "AC-140")]
     public async Task GlobalLabelTarget_AgreeingOrDraftOnly_Proceeds(string operation)
     {
         using var f = new GlobalChoiceServerFake { Draft = [(1, "Same"), (2, "Fresh")], Published = [(1, "Same"), (2, "Stale")] };
@@ -483,7 +458,6 @@ public sealed class GlobalChoiceNameResolutionTests
     }
 
     [Fact]
-    [Trait("AC", "AC-139")]
     public async Task ServiceDelete_ExpectedIdMismatch_RefusesWithoutDeleting()
     {
         using var f = new GlobalChoiceServerFake();
@@ -494,7 +468,6 @@ public sealed class GlobalChoiceNameResolutionTests
     }
 
     [Fact]
-    [Trait("AC", "AC-139")]
     public async Task PreviewReportsTheStoredName()
     {
         using var f = new GlobalChoiceServerFake();
@@ -507,7 +480,6 @@ public sealed class GlobalChoiceNameResolutionTests
     [Theory]
     [InlineData(Stored)]
     [InlineData(Typed)]
-    [Trait("AC", "AC-141")]
     public async Task ChoiceUpdate_ReadsDraft_SoUnrequestedPropertiesKeepTheirUnpublishedValues(string name)
     {
         // The description was edited and not yet published. 'optionset update --display-name' must not revert it
@@ -527,7 +499,6 @@ public sealed class GlobalChoiceNameResolutionTests
     }
 
     [Fact]
-    [Trait("AC", "AC-135")]
     public async Task AddOptionWithColor_CarriesTheColorOnTheInsert_AndReadsTheDraftBack()
     {
         // The inserted option exists only in draft metadata. A published read (the previous behaviour) could not
@@ -554,7 +525,6 @@ public sealed class GlobalChoiceDeleteCommandTests
     private const string Typed = GlobalChoiceNameResolutionTests.Typed;
 
     [Fact]
-    [Trait("AC", "AC-139")]
     public void ConfirmationHelper_NamesTheStoredName_AndSaysTheTypedNameResolvedToIt()
     {
         var (warning, phrase) = OptionSetCommand.BuildDeleteConfirmation(Typed, Stored);
@@ -567,7 +537,6 @@ public sealed class GlobalChoiceDeleteCommandTests
     }
 
     [Fact]
-    [Trait("AC", "AC-139")]
     public async Task CaseVariant_Json_ReportsStoredName_AndDeletesExactlyThePreviewedObject()
     {
         using var f = new GlobalChoiceServerFake();
@@ -585,7 +554,6 @@ public sealed class GlobalChoiceDeleteCommandTests
     }
 
     [Fact]
-    [Trait("AC", "AC-139")]
     public async Task CaseVariant_Text_StderrSaysTheTypedNameResolved()
     {
         using var f = new GlobalChoiceServerFake();
@@ -599,7 +567,6 @@ public sealed class GlobalChoiceDeleteCommandTests
     [Theory]
     [InlineData(false)] // case-sensitive server: the stored spelling no longer exists
     [InlineData(true)]  // case-insensitive server: the old spelling now reads a different object
-    [Trait("AC", "AC-139")]
     public async Task RenamedOrRecreatedBetweenPreviewAndDelete_IsRefused_AndNothingIsDeleted(bool caseInsensitive)
     {
         using var f = new GlobalChoiceServerFake { CaseInsensitive = caseInsensitive };
@@ -615,7 +582,6 @@ public sealed class GlobalChoiceDeleteCommandTests
     }
 
     [Fact]
-    [Trait("AC", "AC-139")]
     public async Task CaseVariant_DryRun_ReportsStoredAndRequestedNames_AndSendsNoDelete()
     {
         using var f = new GlobalChoiceServerFake();
@@ -631,7 +597,6 @@ public sealed class GlobalChoiceDeleteCommandTests
     }
 
     [Fact]
-    [Trait("AC", "AC-139")]
     public async Task InteractivePrompt_ShowsAndRequiresTheStoredName_ThenDeletesIt()
     {
         // Drives the real prompt path through the stdin-redirection seam: the user must type the stored name.
@@ -645,7 +610,6 @@ public sealed class GlobalChoiceDeleteCommandTests
     }
 
     [Fact]
-    [Trait("AC", "AC-139")]
     public async Task InteractivePrompt_TypedNamePhrase_IsNotAccepted_AndNothingIsDeleted()
     {
         using var f = new GlobalChoiceServerFake();
@@ -656,7 +620,6 @@ public sealed class GlobalChoiceDeleteCommandTests
     }
 
     [Fact]
-    [Trait("AC", "AC-139")]
     public async Task ClearPreviewWithoutTargetId_IsRefused_AndNoDeleteIsSent()
     {
         var service = new Mock<IMetadataAuthoringService>(MockBehavior.Strict);
@@ -664,7 +627,7 @@ public sealed class GlobalChoiceDeleteCommandTests
             .Setup(s => s.PreviewDeleteAsync(It.IsAny<MetadataDeleteTarget>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(new MetadataDeletePreviewResult { Status = "no-blocking-dependencies", TargetName = Stored });
         var (exit, stdout, _) = await Invoke(service.Object, json: true, mode: "--force", token: CancellationToken.None);
-        Assert.Equal(ExitCodes.Failure, exit);
+        Assert.Equal(ExitCodes.Incomplete, exit);
         service.Verify(s => s.DeleteGlobalChoiceAsync(It.IsAny<DeleteGlobalChoiceRequest>(), It.IsAny<IMetadataAuthoringProgressReporter?>(), It.IsAny<CancellationToken>()), Times.Never);
         using var doc = JsonDocument.Parse(stdout);
         Assert.False(doc.RootElement.GetProperty("success").GetBoolean());
@@ -675,7 +638,7 @@ public sealed class GlobalChoiceDeleteCommandTests
 
     private static async Task<(int Exit, string Stdout, string Stderr)> Invoke(IMetadataAuthoringService service, bool json, string? mode, CancellationToken token, string? input = null)
     {
-        Task<ServiceProvider> Provider(CancellationToken _) => Task.FromResult(new ServiceCollection()
+        Task<ServiceProvider> Provider(CancellationToken _) => Task.FromResult(new ServiceCollection().AddEnvironmentConfirmation()
             .AddSingleton(service)
             .AddSingleton(new ResolvedConnectionInfo { Profile = new AuthProfile { Name = "synthetic-only" }, EnvironmentUrl = "https://fixture.example.test" })
             .BuildServiceProvider());

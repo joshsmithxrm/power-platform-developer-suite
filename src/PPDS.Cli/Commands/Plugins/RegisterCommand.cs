@@ -47,6 +47,7 @@ public static class RegisterCommand
         {
             pathArgument,
             PluginsCommandGroup.ProfileOption,
+            EnvironmentConfirmation.Option,
             PluginsCommandGroup.EnvironmentOption,
             PluginsCommandGroup.SolutionOption
         };
@@ -65,6 +66,33 @@ public static class RegisterCommand
         });
 
         return command;
+    }
+
+    private static void WritePluginTypes(
+        string assemblyName,
+        (IReadOnlyList<string> PluginTypeNames, IReadOnlyList<string> Unclassified)? found,
+        IReadOnlyList<string>? notRegistered,
+        int registered)
+    {
+        if (found is not { } file || notRegistered is null)
+        {
+            Console.Error.WriteLine($"  Plugin types registered: {registered}");
+            return;
+        }
+
+        Console.Error.WriteLine($"  Plugin types in the file: {file.PluginTypeNames.Count}, registered: {registered}");
+        if (file.Unclassified.Count > 0)
+        {
+            Console.Error.WriteLine("  Not known whether they are plugin types, because the assembly of their base class is not next to the file: " +
+                string.Join(", ", file.Unclassified));
+        }
+
+        if (notRegistered.Count > 0)
+        {
+            Console.Error.WriteLine($"  Not registered: {string.Join(", ", notRegistered)}");
+            Console.Error.WriteLine($"  To register one: ppds plugins register type \"{assemblyName}\" --typename {notRegistered[0]}");
+            Console.Error.WriteLine("  To register them with their steps: ppds plugins deploy");
+        }
     }
 
     internal static async Task<int> ExecuteAssemblyAsync(
@@ -93,6 +121,7 @@ public static class RegisterCommand
                 globalOptions.Debug,
                 ProfileServiceFactory.DefaultDeviceCodeCallback,
                 cancellationToken);
+            await EnvironmentConfirmation.EnsureAsync(serviceProvider, "plugins.register.assembly", globalOptions, cancellationToken);
 
             var registrationService = serviceProvider.GetRequiredService<IPluginRegistrationService>();
 
@@ -106,8 +135,12 @@ public static class RegisterCommand
 
             var assemblyId = await registrationService.UpsertAssemblyAsync(assemblyName, assemblyBytes, solution, cancellationToken);
 
-            // Count discovered types
-            var types = await registrationService.ListTypesForAssemblyAsync(assemblyId, cancellationToken);
+            // The upload registers no types: 'register type' and 'deploy' do.
+            var registered = await registrationService.ListTypesForAssemblyAsync(assemblyId, cancellationToken);
+            var found = PluginRegistrationService.FindPluginTypeNames(assemblyFile.FullName, out var unreadable);
+            if (found is null)
+                Console.Error.WriteLine($"Warning: The plug-in classes in the file could not be read. {unreadable}".TrimEnd());
+            var notRegistered = found?.PluginTypeNames.Except(registered.Select(type => type.TypeName), StringComparer.Ordinal).ToList();
 
             var result = new RegisterAssemblyResult
             {
@@ -115,7 +148,10 @@ public static class RegisterCommand
                 Operation = "register-assembly",
                 Id = assemblyId,
                 Name = assemblyName,
-                PluginTypesDiscovered = types.Count,
+                PluginTypesDiscovered = found?.PluginTypeNames.Count ?? registered.Count,
+                PluginTypesRegistered = registered.Count,
+                PluginTypesNotRegistered = notRegistered,
+                UnclassifiedTypes = found is { Unclassified.Count: > 0 } ? found.Value.Unclassified : null,
                 Solution = solution
             };
 
@@ -126,7 +162,7 @@ public static class RegisterCommand
             else
             {
                 Console.Error.WriteLine($"  Assembly registered: {assemblyId}");
-                Console.Error.WriteLine($"  Plugin types discovered: {types.Count}");
+                WritePluginTypes(assemblyName, found, notRegistered, registered.Count);
                 if (!string.IsNullOrEmpty(solution))
                     Console.Error.WriteLine($"  Solution: {solution}");
             }
@@ -156,6 +192,7 @@ public static class RegisterCommand
         {
             pathArgument,
             PluginsCommandGroup.ProfileOption,
+            EnvironmentConfirmation.Option,
             PluginsCommandGroup.EnvironmentOption,
             PluginsCommandGroup.SolutionOption
         };
@@ -198,6 +235,7 @@ public static class RegisterCommand
                 globalOptions.Debug,
                 ProfileServiceFactory.DefaultDeviceCodeCallback,
                 cancellationToken);
+            await EnvironmentConfirmation.EnsureAsync(serviceProvider, "plugins.register.package", globalOptions, cancellationToken);
 
             var registrationService = serviceProvider.GetRequiredService<IPluginRegistrationService>();
 
@@ -268,6 +306,7 @@ public static class RegisterCommand
             assemblyArgument,
             typenameOption,
             PluginsCommandGroup.ProfileOption,
+            EnvironmentConfirmation.Option,
             PluginsCommandGroup.EnvironmentOption
         };
 
@@ -310,6 +349,7 @@ public static class RegisterCommand
                 globalOptions.Debug,
                 ProfileServiceFactory.DefaultDeviceCodeCallback,
                 cancellationToken);
+            await EnvironmentConfirmation.EnsureAsync(serviceProvider, "plugins.register.type", globalOptions, cancellationToken);
 
             var registrationService = serviceProvider.GetRequiredService<IPluginRegistrationService>();
 
@@ -408,7 +448,8 @@ public static class RegisterCommand
 
         var filteringAttributesOption = new Option<string?>("--filtering-attributes")
         {
-            Description = "Comma-separated list of attributes that trigger this step (for Update message)"
+            Description = "Comma-separated list of attributes that trigger this step (for " +
+                PluginRegistrationNormalizer.FilterableMessageList + ")"
         };
 
         var nameOption = new Option<string?>("--name")
@@ -440,6 +481,7 @@ public static class RegisterCommand
             secureConfigOption,
             eventHandlerTypeOption,
             PluginsCommandGroup.ProfileOption,
+            EnvironmentConfirmation.Option,
             PluginsCommandGroup.EnvironmentOption,
             PluginsCommandGroup.SolutionOption
         };
@@ -523,6 +565,7 @@ public static class RegisterCommand
                 globalOptions.Debug,
                 ProfileServiceFactory.DefaultDeviceCodeCallback,
                 cancellationToken);
+            await EnvironmentConfirmation.EnsureAsync(serviceProvider, "plugins.register.step", globalOptions, cancellationToken);
 
             var registrationService = serviceProvider.GetRequiredService<IPluginRegistrationService>();
 
@@ -684,6 +727,7 @@ public static class RegisterCommand
             typeOption,
             attributesOption,
             PluginsCommandGroup.ProfileOption,
+            EnvironmentConfirmation.Option,
             PluginsCommandGroup.EnvironmentOption
         };
 
@@ -742,6 +786,7 @@ public static class RegisterCommand
                 globalOptions.Debug,
                 ProfileServiceFactory.DefaultDeviceCodeCallback,
                 cancellationToken);
+            await EnvironmentConfirmation.EnsureAsync(serviceProvider, "plugins.register.image", globalOptions, cancellationToken);
 
             var registrationService = serviceProvider.GetRequiredService<IPluginRegistrationService>();
 
@@ -826,8 +871,21 @@ public static class RegisterCommand
         [JsonPropertyName("name")]
         public string Name { get; set; } = string.Empty;
 
+        /// <summary>The plug-in classes in the file, or the registered ones when the file's classes cannot be read.</summary>
         [JsonPropertyName("pluginTypesDiscovered")]
         public int PluginTypesDiscovered { get; set; }
+
+        [JsonPropertyName("pluginTypesRegistered")]
+        public int PluginTypesRegistered { get; set; }
+
+        [JsonPropertyName("pluginTypesNotRegistered")]
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public IReadOnlyList<string>? PluginTypesNotRegistered { get; set; }
+
+        /// <summary>Classes whose base class is in an assembly that was not found, so that they may be plug-ins.</summary>
+        [JsonPropertyName("unclassifiedTypes")]
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public IReadOnlyList<string>? UnclassifiedTypes { get; set; }
 
         [JsonPropertyName("solution")]
         [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]

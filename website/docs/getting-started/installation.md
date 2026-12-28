@@ -33,6 +33,8 @@ ppds --version
 dotnet tool update --global PPDS.Cli
 ```
 
+When nuget.org has a warning for the version you have, such as a known vulnerability, every command shows it on stderr until you update, also with `--quiet`. To ask at once, run `ppds version --check`.
+
 ### Uninstall
 
 ```bash
@@ -67,21 +69,11 @@ dotnet add package PPDS.Dataverse
 
 Connection pooling, bulk operations, and resilience for Dataverse.
 
-### Authentication
+### Signing in
 
-```bash
-dotnet add package PPDS.Auth
-```
+PPDS.Dataverse signs in by itself, with a client secret, a certificate or OAuth. You need no other package. For a managed identity and other ways, [get the token yourself](../guides/authentication.md#sign-in-from-c).
 
-Profile storage, credential providers, and Global Discovery Service integration.
-
-### SQL query engine
-
-```bash
-dotnet add package PPDS.Query
-```
-
-Use [the query library reference](/docs/reference/libraries#ppdsquery) to check the supported query APIs.
+PPDS.Auth is no longer published. Version 1.1.2 is the last one and stays on NuGet, without further fixes. If you use it, set the sign-in on the `DataverseConnection` of PPDS.Dataverse instead.
 
 ### Package References
 
@@ -89,7 +81,7 @@ Use the package feed for current package versions and supported frameworks. When
 
 ## Next Steps
 
-- [Install skills for AI agents](ai-agent-skills.md) for Claude Code or GitHub Copilot CLI
+- [Use PPDS with an AI agent](ai-agent-skills.md)
 - [Configure authentication](/docs/guides/authentication) to connect to your environment
 - [Explore the CLI commands](/docs/reference/cli)
 - [Learn the libraries](/docs/reference/libraries)

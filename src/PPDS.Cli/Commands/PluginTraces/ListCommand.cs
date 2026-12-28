@@ -24,7 +24,7 @@ public static class ListCommand
             Description = "Filter by plugin type name (contains)"
         };
 
-        var messageOption = new Option<string?>("--message", "-m")
+        var messageOption = new Option<string?>("--message")
         {
             Description = "Filter by message name (contains), such as Create or Update"
         };
@@ -38,6 +38,9 @@ public static class ListCommand
         {
             Description = "Filter by execution mode: sync or async"
         };
+        OptionValueRules.Add(modeOption, value => PluginTraceDeleteFilter.ReadMode(value) is null
+            ? $"{OptionValueRules.Quote(value)} is not an execution mode; use sync or async"
+            : null);
 
         var errorsOnlyOption = new Option<bool>("--errors-only")
         {
@@ -121,7 +124,7 @@ public static class ListCommand
         };
 
         // Pagination & output
-        var topOption = new Option<int>("--top", "-n")
+        var topOption = new Option<int>("--top")
         {
             Description = "Maximum number of results to return",
             DefaultValueFactory = _ => 100
@@ -179,23 +182,9 @@ public static class ListCommand
                 CorrelationId = RecordIdValues.Read(parseResult, correlationIdOption),
                 RequestId = RecordIdValues.Read(parseResult, requestIdOption),
                 PluginStepId = RecordIdValues.Read(parseResult, stepIdOption),
+                Mode = parseResult.GetValue(modeOption) is { } mode ? PluginTraceDeleteFilter.ReadMode(mode) : null,
                 OrderBy = parseResult.GetValue(orderByOption)
             };
-
-            // Parse mode option
-            var modeStr = parseResult.GetValue(modeOption);
-            if (!string.IsNullOrEmpty(modeStr))
-            {
-                filter = filter with
-                {
-                    Mode = modeStr.ToLowerInvariant() switch
-                    {
-                        "sync" or "synchronous" => PluginTraceMode.Synchronous,
-                        "async" or "asynchronous" => PluginTraceMode.Asynchronous,
-                        _ => null
-                    }
-                };
-            }
 
             // Handle errors/success filters
             var errorsOnly = parseResult.GetValue(errorsOnlyOption);
@@ -272,11 +261,12 @@ public static class ListCommand
         PluginTraceFilter baseFilter,
         CancellationToken cancellationToken)
     {
-        var json = await File.ReadAllTextAsync(filterFile.FullName, cancellationToken);
-        var fileFilter = JsonSerializer.Deserialize<PluginTraceFilter>(json, new JsonSerializerOptions
+        var json = await TextFile.ReadAsync(filterFile.FullName, cancellationToken);
+        var (fileFilter, warnings) = PluginTraceFilterFile.Parse(json);
+        foreach (var warning in warnings)
         {
-            PropertyNameCaseInsensitive = true
-        });
+            Console.Error.WriteLine($"Warning: {warning}");
+        }
 
         if (fileFilter == null)
         {

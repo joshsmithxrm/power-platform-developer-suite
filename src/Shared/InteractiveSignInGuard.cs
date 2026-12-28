@@ -32,6 +32,7 @@ internal static class InteractiveSignInGuard
 
     internal const string EnvironmentVariable = "PPDS_NO_INTERACTIVE_SIGN_IN";
     internal const string BlockedCode = "Auth.InteractiveSignInBlocked";
+    internal const string CredentialStoreFailureCode = "Auth.CredentialStoreFailure";
     internal const string NoRetryKey = "PPDS.DoNotRetrySignIn";
 
     internal static bool IsFinalSignInFailure(Exception? ex)

@@ -10,8 +10,7 @@ using PPDS.Cli.Services.Query;
 using PPDS.Cli.Tests.TestHelpers;
 using PPDS.Dataverse.Query;
 using PPDS.Dataverse.Query.Execution;
-using PPDS.Dataverse.Query.Planning;
-using PPDS.Query.Parsing;
+using PPDS.Cli.Services.Query.Parsing;
 using Xunit;
 
 namespace PPDS.Cli.Tests.Commands.Query;
@@ -94,7 +93,6 @@ public class SqlCommandStructureTests
     {
         var option = _command.Options.FirstOrDefault(o => o.Name == "--top");
         Assert.NotNull(option);
-        Assert.Contains("-t", option!.Aliases);
     }
 
     [Fact]
@@ -102,7 +100,6 @@ public class SqlCommandStructureTests
     {
         var option = _command.Options.FirstOrDefault(o => o.Name == "--count");
         Assert.NotNull(option);
-        Assert.Contains("-c", option!.Aliases);
     }
 
     [Fact]
@@ -254,12 +251,12 @@ public class SqlCommandTests
     {
         var ex = new QueryParseException("Unexpected token 'INVALID'");
         var error = StructuredError.Create(
-            "SQL_PARSE_ERROR",
+            "Query.ParseError",
             ex.Message,
             target: null,
             debug: false);
 
-        Assert.Equal("SQL_PARSE_ERROR", error.Code);
+        Assert.Equal("Query.ParseError", error.Code);
         Assert.Contains("Unexpected token", error.Message);
     }
 
@@ -277,7 +274,7 @@ public class SqlCommandTests
     [Fact]
     public void ErrorHandling_QueryExecutionException_MapsToFailureExitCode()
     {
-        var ex = new QueryExecutionException(QueryErrorCode.ParseError, "Parse failed");
+        var ex = new QueryExecutionException(QueryErrorCode.ExecutionFailed, "Query failed");
         var exitCode = ExceptionMapper.ToExitCode(ex);
 
         Assert.Equal(ExitCodes.Failure, exitCode);

@@ -1,3 +1,4 @@
+using PPDS.Cli.Tests.TestHelpers;
 using System.Text.Json;
 using Microsoft.Extensions.DependencyInjection;
 using Moq;
@@ -85,7 +86,7 @@ public sealed class ResolvedPackageOrchestrationTests
 
             var exit = await DeployCommand.ExecuteAsync(new FileInfo(configPath), null, null, null, false, dryRun,
                 new GlobalOptionValues { OutputFormat = OutputFormat.Json }, CancellationToken.None,
-                serviceProviderFactory: _ => Task.FromResult(new ServiceCollection()
+                serviceProviderFactory: _ => Task.FromResult(new ServiceCollection().AddEnvironmentConfirmation()
                     .AddSingleton(service.Object).AddSingleton(new Mock<ICustomApiService>(MockBehavior.Strict).Object)
                     .BuildServiceProvider()), outputWriter: new JsonOutputWriter(output));
 
@@ -224,7 +225,7 @@ public sealed class ResolvedPackageOrchestrationTests
 
             var exit = await DeployCommand.ExecuteAsync(new FileInfo(configPath), null, null, null, false, dryRun,
                 new GlobalOptionValues { OutputFormat = OutputFormat.Json }, CancellationToken.None,
-                serviceProviderFactory: _ => Task.FromResult(new ServiceCollection()
+                serviceProviderFactory: _ => Task.FromResult(new ServiceCollection().AddEnvironmentConfirmation()
                     .AddSingleton(service.Object).AddSingleton(new Mock<ICustomApiService>(MockBehavior.Strict).Object)
                     .BuildServiceProvider()), outputWriter: new JsonOutputWriter(output));
 

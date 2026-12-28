@@ -38,10 +38,7 @@ public sealed class SolutionsComponentsTool : McpToolBase
     {
         try
         {
-            if (!Guid.TryParse(solutionId, out var id))
-            {
-                throw new ArgumentException($"Invalid solution ID: '{solutionId}'. Must be a valid GUID.");
-            }
+            var id = ReadRecordId(solutionId, nameof(solutionId));
 
             await using var serviceProvider = await CreateScopeAsync(cancellationToken, (nameof(solutionId), solutionId)).ConfigureAwait(false);
             var service = serviceProvider.GetRequiredService<ISolutionService>();
@@ -70,13 +67,13 @@ public sealed class SolutionsComponentsTool : McpToolBase
         }
         catch (PpdsException ex)
         {
-            McpToolErrorHelper.ThrowStructuredError(ex);
-            throw; // unreachable — ThrowStructuredError always throws
+            McpToolErrorHelper.ThrowReadError(ex);
+            throw; // unreachable — ThrowReadError always throws
         }
         catch (Exception ex) when (ex is not OperationCanceledException && ex is not ArgumentException)
         {
-            McpToolErrorHelper.ThrowStructuredError(ex);
-            throw; // unreachable — ThrowStructuredError always throws
+            McpToolErrorHelper.ThrowReadError(ex);
+            throw; // unreachable — ThrowReadError always throws
         }
     }
 }

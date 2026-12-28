@@ -13,13 +13,23 @@ Contains RecordId (GUID) for correlation but no record data to avoid PII exposur
 
 ## Members
 
+### Constructors
+
+#### MigrationError()
+
+`MigrationError()`
+
+Documentation summary unavailable. This public member is included from assembly metadata.
+
+
 ### Properties
 
 #### Diagnostics
 
 `IReadOnlyList<BatchFailureDiagnostic> Diagnostics { get; set; }`
 
-Gets or sets diagnostics identifying which record(s) caused the batch failure.
+Gets or sets fields in the failed batch whose reference IDs match IDs in the fault.
+A match alone does not establish why a write failed.
 
 #### EntityLogicalName
 
@@ -32,6 +42,12 @@ Gets or sets the entity logical name.
 `Nullable<int> ErrorCode { get; set; }`
 
 Gets or sets the Dataverse error code.
+
+#### IsUnconfirmed
+
+`bool IsUnconfirmed { get; set; }`
+
+True if the write outcome must be verified in the target before retrying.
 
 #### Message
 
@@ -56,11 +72,18 @@ This is a unique identifier, not PII.
 
 `Nullable<int> RecordIndex { get; set; }`
 
-Gets or sets the record index (position in batch).
+Gets or sets the record index: the zero-based position of the record among the records
+of its entity sent for import (after record filters), across all batches.
+
+#### RefusedBatch
+
+`RefusedBatch RefusedBatch { get; set; }`
+
+Gets or sets the batch that Dataverse refused as a whole with this one error; null when the error is about this
+record alone.
 
 #### Timestamp
 
 `DateTime Timestamp { get; set; }`
 
 Gets or sets the timestamp when the error occurred.
-

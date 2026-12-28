@@ -95,7 +95,7 @@ public static class ExportCommand
                     null,
                     "--output");
                 writer.WriteError(error);
-                return ExitCodes.ValidationError;
+                return ExitCodes.InvalidArguments;
             }
 
             if (Path.GetDirectoryName(fullPath) is { } folder && !Directory.Exists(folder))

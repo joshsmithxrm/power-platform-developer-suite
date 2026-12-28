@@ -187,19 +187,14 @@ public sealed class EnvironmentConfigStore : IDisposable
             throw EnvironmentConfigFileException.From(_filePath, json, ex);
         }
 
-        // Dedup environments by normalized URL (keep first occurrence, merge profiles)
+        // One entry per environment: of several, the first stays, with the strictest saved choice of all of them.
         var seen = new Dictionary<string, EnvironmentConfig>();
         foreach (var env in collection.Environments)
         {
             var key = EnvironmentConfig.NormalizeUrl(env.Url);
             if (seen.TryGetValue(key, out var existing))
             {
-                // Merge profiles from duplicate into the kept entry
-                foreach (var p in env.Profiles)
-                {
-                    if (!existing.Profiles.Contains(p, StringComparer.OrdinalIgnoreCase))
-                        existing.Profiles.Add(p);
-                }
+                existing.MergeFrom(env);
             }
             else
             {
@@ -468,7 +463,6 @@ public sealed class EnvironmentConfigStore : IDisposable
         Type = source.Type,
         DiscoveredType = source.DiscoveredType,
         Color = source.Color,
-        SafetySettings = source.SafetySettings,
         Protection = source.Protection,
         Profiles = new List<string>(source.Profiles)
     };

@@ -10,6 +10,7 @@ using Microsoft.Xrm.Sdk.Query;
 using PPDS.Auth.Credentials;
 using PPDS.Auth.Discovery;
 using PPDS.Auth.Profiles;
+using PPDS.Auth;
 using PPDS.Cli.Infrastructure;
 using PPDS.Cli.Infrastructure.Errors;
 using PPDS.Cli.Plugins.Models;
@@ -38,8 +39,8 @@ using PPDS.Cli.Services.WebResources;
 using PPDS.Cli.Services;
 using PPDS.Cli.Services.Query;
 using PPDS.Dataverse.Sql.Intellisense;
-using PPDS.Query.Intellisense;
-using PPDS.Query.Parsing;
+using PPDS.Cli.Services.Query.Intellisense;
+using PPDS.Cli.Services.Query.Parsing;
 using System.Threading;
 using StreamJsonRpc;
 
@@ -93,6 +94,8 @@ public partial class RpcMethodHandler : IDisposable
     /// <inheritdoc/>
     public void Dispose()
     {
+        if (BrowserSignIn.Opening is { } announce && announce.Target == this)
+            BrowserSignIn.Opening = null;
         _daemonCts.Cancel();
         _daemonCts.Dispose();
     }
@@ -110,6 +113,7 @@ public partial class RpcMethodHandler : IDisposable
         {
             throw new InvalidOperationException("RPC context has already been set.");
         }
+        BrowserSignIn.Opening = AnnounceBrowserSignIn;
     }
 
     #region Daemon Health
@@ -280,9 +284,37 @@ public partial class RpcMethodHandler : IDisposable
     }
 
     /// <summary>
+    /// The profile a request names (see <see cref="RpcProfileIdentity.Resolve"/>), or the active one when it names none.
+    /// Every method that takes a profile resolves it here.
+    /// </summary>
+    private static AuthProfile ResolveProfile(ProfileCollection collection, string? profileName)
+    {
+        RefuseBlank(profileName, "profileName", "the active profile");
+        return profileName is null
+            ? collection.ActiveProfile
+                ?? throw new RpcException(ErrorCodes.Auth.NoActiveProfile, "No active profile configured")
+            : RpcProfileIdentity.Resolve(collection, profileName)
+                ?? throw new RpcException(ErrorCodes.Auth.ProfileNotFound, $"Profile '{profileName}' not found");
+    }
+
+    /// <summary>
+    /// Refuses a profile or environment that was given but is blank. The caller meant one and lost its name, so using
+    /// <paramref name="whenLeftOut"/> would act on one that nobody named (#2062).
+    /// </summary>
+    private static void RefuseBlank(string? value, string parameter, string whenLeftOut)
+    {
+        if (value is not null && string.IsNullOrWhiteSpace(value))
+        {
+            throw new RpcException(ErrorCodes.Validation.InvalidArguments,
+                $"The '{parameter}' parameter was given without a value. Give one, or leave it out for {whenLeftOut}.");
+        }
+    }
+
+    /// <summary>
     /// Executes an action with the specified (or active) profile's credentials against a specific environment.
-    /// If profileName is provided, resolves that profile by name or index; otherwise uses the active profile.
+    /// If profileName is provided, resolves that profile (see <see cref="ResolveProfile"/>); otherwise uses the active profile.
     /// If environmentUrl is provided, uses it; otherwise falls back to the resolved profile's saved environment.
+    /// A blank profileName or environmentUrl is refused.
     /// </summary>
     private Task<T> WithProfileAndEnvironmentAsync<T>(
         string? profileName,
@@ -290,36 +322,27 @@ public partial class RpcMethodHandler : IDisposable
         Func<IServiceProvider, AuthProfile, PPDS.Auth.Profiles.EnvironmentInfo, CancellationToken, Task<T>> action,
         CancellationToken cancellationToken,
         [System.Runtime.CompilerServices.CallerMemberName] string callerName = "",
-        string? profileIdentity = null)
+        string? profileIdentity = null,
+        Func<AuthProfile, string, Func<CancellationToken, Task<IServiceProvider>>, Task>? beforeConnecting = null)
     {
         return SafeExecuteAsync(callerName, async () =>
         {
             cancellationToken.ThrowIfCancellationRequested();
+            RefuseBlank(profileName, "profileName", "the active profile");
+            RefuseBlank(environmentUrl, "environmentUrl", "the profile's saved environment");
 
             var store = _authServices.GetRequiredService<ProfileStore>();
             var collection = await store.LoadAsync(cancellationToken);
 
-            AuthProfile profile;
-            if (profileIdentity is not null)
-            {
-                profile = RpcProfileIdentity.ResolveSnapshot(collection, profileIdentity);
-            }
-            else if (!string.IsNullOrWhiteSpace(profileName))
-            {
-                profile = collection.GetByNameOrIndex(profileName)?.Clone()
-                    ?? throw new RpcException(ErrorCodes.Auth.ProfileNotFound, $"Profile '{profileName}' not found");
-            }
-            else
-            {
-                profile = collection.ActiveProfile?.Clone()
-                    ?? throw new RpcException(ErrorCodes.Auth.NoActiveProfile, "No active profile configured");
-            }
+            var profile = profileIdentity is not null
+                ? RpcProfileIdentity.ResolveSnapshot(collection, profileIdentity)
+                : ResolveProfile(collection, profileName).Clone();
 
             // Resolve environment: explicit URL wins, else profile's saved environment
             string resolvedUrl;
-            if (!string.IsNullOrWhiteSpace(environmentUrl))
+            if (environmentUrl is not null)
             {
-                resolvedUrl = environmentUrl;
+                resolvedUrl = EnvironmentAddress.Accept(environmentUrl);
             }
             else
             {
@@ -327,6 +350,7 @@ public partial class RpcMethodHandler : IDisposable
                     ?? throw new RpcException(
                         ErrorCodes.Connection.EnvironmentNotFound,
                         "No environment selected. Use env/select first.");
+                EnvironmentAddress.AnnounceSaved(env, profile.DisplayIdentifier);
                 resolvedUrl = env.Url;
             }
 
@@ -338,11 +362,15 @@ public partial class RpcMethodHandler : IDisposable
 
             var resolvedProfileName = profile.Name ?? profile.DisplayIdentifier;
             var callback = DaemonDeviceCodeHandler.CreateCallback(_rpc, resolvedProfileName);
-            var serviceProvider = profileIdentity is not null
-                ? await _poolManager.GetOrCreateCapturedServiceProviderAsync(
-                    profile, resolvedUrl, deviceCodeCallback: callback, cancellationToken: cancellationToken)
-                : await _poolManager.GetOrCreateCurrentServiceProviderAsync(
-                    profile, resolvedUrl, deviceCodeCallback: callback, cancellationToken: cancellationToken);
+            Task<IServiceProvider> ConnectAsync(CancellationToken ct) => profileIdentity is not null
+                ? _poolManager.GetOrCreateCapturedServiceProviderAsync(
+                    profile, resolvedUrl, deviceCodeCallback: callback, cancellationToken: ct)
+                : _poolManager.GetOrCreateCurrentServiceProviderAsync(
+                    profile, resolvedUrl, deviceCodeCallback: callback, cancellationToken: ct);
+
+            if (beforeConnecting is not null)
+                await beforeConnecting(profile, resolvedUrl, ConnectAsync);
+            var serviceProvider = await ConnectAsync(cancellationToken);
 
             return await action(serviceProvider, profile, resolvedEnvironment, cancellationToken);
         });
@@ -370,13 +398,90 @@ public partial class RpcMethodHandler : IDisposable
             callerName,
             profileIdentity);
 
+    /// <summary>What a request that writes says about its target.</summary>
+    /// <param name="Environment">The address the user confirmed (<c>confirmEnvironment</c>), or null.</param>
+    /// <param name="DryRun">The request only checks, so it needs no confirmation.</param>
+    private readonly record struct WriteConfirmation(string? Environment, bool DryRun = false);
+
+    /// <summary>
+    /// <see cref="WithProfileAndEnvironmentAsync{T}(string?, string?, Func{IServiceProvider, CancellationToken, Task{T}}, CancellationToken, string, string?)"/>
+    /// for a request that writes to Dataverse. Every such request uses it (#1722): a protected environment is refused
+    /// unless this request confirms it. That happens before anything connects, except to read the type of an
+    /// environment for which none is saved.
+    /// </summary>
+    private Task<T> WithWriteTargetAsync<T>(
+        WriteConfirmation confirmation,
+        string? profileName,
+        string? environmentUrl,
+        Func<IServiceProvider, CancellationToken, Task<T>> action,
+        CancellationToken cancellationToken,
+        [System.Runtime.CompilerServices.CallerMemberName] string callerName = "")
+        => WithWriteTargetAsync<T>(confirmation, profileName, environmentUrl, (sp, _, _, ct) => action(sp, ct), cancellationToken, callerName);
+
+    /// <inheritdoc cref="WithWriteTargetAsync{T}(WriteConfirmation, string?, string?, Func{IServiceProvider, CancellationToken, Task{T}}, CancellationToken, string)"/>
+    private Task<T> WithWriteTargetAsync<T>(
+        WriteConfirmation confirmation,
+        string? profileName,
+        string? environmentUrl,
+        Func<IServiceProvider, AuthProfile, PPDS.Auth.Profiles.EnvironmentInfo, CancellationToken, Task<T>> action,
+        CancellationToken cancellationToken,
+        [System.Runtime.CompilerServices.CallerMemberName] string callerName = "")
+        => WithProfileAndEnvironmentAsync(profileName, environmentUrl, action, cancellationToken, callerName,
+            beforeConnecting: (profile, url, connect) => confirmation.DryRun
+                ? Task.CompletedTask
+                : EnsureWriteConfirmedAsync(RequestName(callerName), profile, url, confirmation.Environment, connect, cancellationToken));
+
+    /// <summary>
+    /// Applies the rule of <see cref="IEnvironmentConfirmationService"/> to one request. The memory for confirmations is
+    /// new each time: the daemon lives as long as the editor, so a confirmation counts for its own request only.
+    /// </summary>
+    private async Task EnsureWriteConfirmedAsync(
+        string request, AuthProfile profile, string environmentUrl, string? confirmed,
+        Func<CancellationToken, Task<IServiceProvider>> connect, CancellationToken cancellationToken)
+    {
+        var confirmation = new EnvironmentConfirmationService(
+            _authServices.GetRequiredService<PPDS.Cli.Infrastructure.Safety.IShakedownGuard>(),
+            EnvironmentConfirmationContext.FromProfile(profile, environmentUrl),
+            _authServices.GetRequiredService<IEnvironmentConfigService>(),
+            new EnvironmentAcknowledgementStore(),
+            new DataverseEnvironmentTypeReader(
+                async ct => (await connect(ct)).GetService<IDataverseConnectionPool>(), _logger));
+        try
+        {
+            await confirmation.EnsureConfirmedAsync(request, confirmed, cancellationToken);
+        }
+        catch (PpdsException ex) when (ex.ErrorCode == EnvironmentConfirmationErrorCodes.Required)
+        {
+            var target = await confirmation.GetProtectionAsync(cancellationToken);
+            throw new RpcException(ex.ErrorCode, ex.Message, new RpcErrorData
+            {
+                Code = ex.ErrorCode,
+                Message = ex.Message,
+                ProtectedEnvironment = new ProtectedEnvironmentDto
+                {
+                    Url = target.EnvironmentUrl,
+                    Type = target.ReportedType ?? (target.Type == EnvironmentType.Unknown ? null : target.Type.ToString()),
+                },
+            });
+        }
+    }
+
+    /// <summary>The name a client calls the method by, for example <c>webResources/publish</c>.</summary>
+    private static string RequestName(string method)
+        => typeof(RpcMethodHandler).GetMethod(method)
+            ?.GetCustomAttributes(typeof(JsonRpcMethodAttribute), inherit: false)
+            .Cast<JsonRpcMethodAttribute>().FirstOrDefault()?.Name ?? method;
+
     /// <summary>
     /// Maps a PpdsException (or subclass) to an RpcException with structured error data.
     /// Preserves subclass-specific properties (RequiresReauthentication, RetryAfter, etc.).
+    /// The message includes Dataverse's reason when there is one (#2418).
     /// </summary>
     private static RpcException MapPpdsToRpcException(PpdsException ex)
     {
-        var data = new RpcErrorData { Code = ex.ErrorCode, Message = ex.UserMessage };
+        ex = ExceptionMapper.ForClient(ex);
+        var message = DataverseRefusal.Message(ex);
+        var data = new RpcErrorData { Code = ex.ErrorCode, Message = message };
 
         switch (ex)
         {
@@ -391,13 +496,16 @@ public partial class RpcMethodHandler : IDisposable
                     .Select(e => new RpcValidationError { Field = e.Field, Message = e.Message })
                     .ToList();
                 break;
+            case UnregisterException { InTheWay: { } inTheWay }:
+                data.Target = inTheWay;
+                break;
             case PpdsNotFoundException notFoundEx:
                 data.ResourceType = notFoundEx.ResourceType;
                 data.ResourceId = notFoundEx.ResourceId;
                 break;
         }
 
-        return new RpcException(ex.ErrorCode, ex.UserMessage, data);
+        return new RpcException(ex.ErrorCode, message, data);
     }
 
     /// <summary>
@@ -513,6 +621,21 @@ public partial class RpcMethodHandler : IDisposable
                 profilesEx.ErrorCode);
             throw ToRpcException(profilesEx);
         }
+        catch (Exception ex) when (ExceptionMapper.FindSignInRefusal(ex) is { ErrorCode: { } code } refusal)
+        {
+            // PPDS's own text that says how to sign in, or that another account signed in (#2155), so it is passed on.
+            // That last one names both users, which the log leaves out.
+            var isWrongAccount = code == ErrorCodes.Auth.WrongAccount;
+            _logger.LogWarning(
+                isWrongAccount ? null : ex,
+                "rpc.end method={Method} correlationId={CorrelationId} durationMs={DurationMs} outcome=refused code={Code} {Details}",
+                methodName,
+                correlationId,
+                Environment.TickCount64 - startTicks,
+                code,
+                isWrongAccount ? ex.ToString().Replace(refusal.Message, "Another account signed in.", StringComparison.Ordinal) : string.Empty);
+            throw new RpcException(code, refusal.Message);
+        }
         catch (PpdsNotFoundException notFoundEx)
         {
             // The message names only the kind of thing and the name or id the caller asked for, so it is passed on (#2295).
@@ -524,7 +647,19 @@ public partial class RpcMethodHandler : IDisposable
                 notFoundEx.ErrorCode);
             throw MapPpdsToRpcException(notFoundEx);
         }
-        catch (OperationCanceledException)
+        catch (PpdsException refusal)
+        {
+            // A PpdsException's message is written for the user, so it is passed on (#2418).
+            _logger.LogWarning(
+                refusal,
+                "rpc.end method={Method} correlationId={CorrelationId} durationMs={DurationMs} outcome=refused code={Code}",
+                methodName,
+                correlationId,
+                Environment.TickCount64 - startTicks,
+                refusal.ErrorCode);
+            throw MapPpdsToRpcException(refusal);
+        }
+        catch (OperationCanceledException ex) when (ex.InnerException is not TimeoutException)
         {
             // Cancellation is cooperative — surface as-is so StreamJsonRpc maps to the standard
             // cancellation response. Not a bug and not a daemon fault.
@@ -534,6 +669,19 @@ public partial class RpcMethodHandler : IDisposable
                 correlationId,
                 Environment.TickCount64 - startTicks);
             throw;
+        }
+        catch (Exception ex) when (DataverseRefusal.Find(ex) is { } fault)
+        {
+            // Dataverse answered and refused: its reason is passed on without ids (#2418, #2420). The log keeps it whole.
+            var code = DataverseRefusal.Code(fault);
+            _logger.LogWarning(
+                ex,
+                "rpc.end method={Method} correlationId={CorrelationId} durationMs={DurationMs} outcome=refused code={Code}",
+                methodName,
+                correlationId,
+                Environment.TickCount64 - startTicks,
+                code);
+            throw new RpcException(code, DataverseRefusal.Reason(fault));
         }
         catch (Exception ex)
         {
@@ -545,7 +693,9 @@ public partial class RpcMethodHandler : IDisposable
 
             // Redact the exception message to avoid leaking filesystem paths, connection strings,
             // or other operator-only details to the remote client. The correlationId is the join
-            // key between the thin client message and the detailed server log.
+            // key between the thin client message and the detailed server log. The code says what kind of failure it was (#1672).
+            if (ExceptionMapper.ForClient(ex) is { } known)
+                throw new RpcException(known.Code, $"{known.Message} CorrelationId: {correlationId}.");
             throw new RpcException(
                 ErrorCodes.Operation.Internal,
                 $"Internal error in {methodName}. CorrelationId: {correlationId}.");

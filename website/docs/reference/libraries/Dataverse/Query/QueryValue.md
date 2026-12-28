@@ -13,6 +13,15 @@ and its formatted display representation.
 
 ## Members
 
+### Constructors
+
+#### QueryValue()
+
+`QueryValue()`
+
+Documentation summary unavailable. This public member is included from assembly metadata.
+
+
 ### Methods
 
 #### Lookup
@@ -94,4 +103,3 @@ Creates a null value.
 
 The raw value. Can be null, a primitive (string, int, bool, etc.),
 a Guid, a DateTime, or for lookups an EntityReference.
-

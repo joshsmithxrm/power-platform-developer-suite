@@ -110,7 +110,6 @@ public sealed class FormBindingRepairTests
     }
 
     [Fact]
-    [Trait("AC", "AC-73")]
     public async Task Repair_RewritesOnlyMisCasedBindings_InSectionsHeaderAndFooter_AndReadsBack()
     {
         using var cts = new CancellationTokenSource();
@@ -166,7 +165,6 @@ public sealed class FormBindingRepairTests
     }
 
     [Fact]
-    [Trait("AC", "AC-73")]
     public async Task Repair_PreservesNonNormalisedStoredText_ExceptTheRepairedValues()
     {
         // Not pre-normalised: XML declaration, comment, CRLF and tab indentation, a CDATA section with CRLF inside, a
@@ -201,7 +199,6 @@ public sealed class FormBindingRepairTests
     }
 
     [Fact]
-    [Trait("AC", "AC-74")]
     public async Task Repair_BindingSpelledWithCharacterReference_IsReportedNotRewritten()
     {
         var raw = ContributorFormFixture.Build("base").Replace("datafieldname=\"name\"", "datafieldname=\"&#78;ame\"");
@@ -217,7 +214,6 @@ public sealed class FormBindingRepairTests
     // ── AC-74: reported, never rewritten ────────────────────────────────────
 
     [Fact]
-    [Trait("AC", "AC-74")]
     public async Task Repair_UnknownBinding_AndControlIdCase_AreReportedWithoutListingARepairedControlTwice()
     {
         using var cts = new CancellationTokenSource();
@@ -254,7 +250,6 @@ public sealed class FormBindingRepairTests
     }
 
     [Fact]
-    [Trait("AC", "AC-74")]
     public async Task Repair_ReportsButNeverRewrites_RelatedUnboundCustomParameterEventAndHiddenData()
     {
         using var cts = new CancellationTokenSource();
@@ -299,7 +294,6 @@ public sealed class FormBindingRepairTests
     }
 
     [Fact]
-    [Trait("AC", "AC-73")]
     public void Editor_DescribesTabHeaderAndFooterLocations()
     {
         var doc = XDocument.Parse(ContributorFormFixture.Build("base"));
@@ -313,7 +307,6 @@ public sealed class FormBindingRepairTests
     }
 
     [Theory]
-    [Trait("AC", "AC-74")]
     [InlineData("New_Field", "new_field", true)]
     [InlineData("new_field", "new_field", false)]
     [InlineData("New_Field1", "new_field", true)]
@@ -332,7 +325,6 @@ public sealed class FormBindingRepairTests
     // ── AC-75: nothing to repair ────────────────────────────────────────────
 
     [Fact]
-    [Trait("AC", "AC-75")]
     public async Task Repair_NothingToRepair_SucceedsWithoutUpdate_AndKeepsExplicitSideEffects()
     {
         using var cts = new CancellationTokenSource();
@@ -358,7 +350,6 @@ public sealed class FormBindingRepairTests
     }
 
     [Fact]
-    [Trait("AC", "AC-75")]
     public async Task Repair_EmptyColumnList_FailsWithoutWriting()
     {
         using var cts = new CancellationTokenSource();
@@ -371,7 +362,6 @@ public sealed class FormBindingRepairTests
     // ── AC-76: dry run ──────────────────────────────────────────────────────
 
     [Fact]
-    [Trait("AC", "AC-76")]
     public async Task DryRun_PlansTheSameRepair_WithoutAcknowledgementOrAnyWrite()
     {
         using var cts = new CancellationTokenSource();
@@ -399,7 +389,6 @@ public sealed class FormBindingRepairTests
     }
 
     [Theory]
-    [Trait("AC", "AC-76")]
     [InlineData(true, null)]
     [InlineData(false, "fixture_solution")]
     public async Task DryRun_WithPublishOrSolution_IsRejectedByTheService(bool publish, string? solution)
@@ -414,7 +403,6 @@ public sealed class FormBindingRepairTests
     }
 
     [Fact]
-    [Trait("AC", "AC-76")]
     public async Task DryRun_SuppliedTargetMustMatch_ButNeedsNoAcknowledgement()
     {
         using var cts = new CancellationTokenSource();
@@ -435,7 +423,6 @@ public sealed class FormBindingRepairTests
     // ── AC-77: guards ───────────────────────────────────────────────────────
 
     [Fact]
-    [Trait("AC", "AC-77")]
     public async Task DeniedConfirmation_NonCustomizable_NonMainForm_AndCancellation_DoNotWrite()
     {
         using var cts = new CancellationTokenSource();
@@ -467,7 +454,6 @@ public sealed class FormBindingRepairTests
     }
 
     [Fact]
-    [Trait("AC", "AC-77")]
     public async Task CancellationBetweenPlanAndWrite_DoesNotWrite()
     {
         using var cts = new CancellationTokenSource();
@@ -482,7 +468,6 @@ public sealed class FormBindingRepairTests
     }
 
     [Fact]
-    [Trait("AC", "AC-77")]
     public async Task ValidationFailure_PreventsTheWrite_OnDryRunAndRealRun()
     {
         foreach (var dryRun in new[] { true, false })
@@ -502,7 +487,6 @@ public sealed class FormBindingRepairTests
     }
 
     [Fact]
-    [Trait("AC", "AC-77")]
     public async Task ReadBackStillMisCased_FailsAsNotVerified_BeforeAssociationOrPublication()
     {
         using var cts = new CancellationTokenSource();
@@ -517,7 +501,6 @@ public sealed class FormBindingRepairTests
     }
 
     [Fact]
-    [Trait("AC", "AC-77")]
     public async Task LegacyImplementation_RejectsRepair_WithoutAnyFallback()
     {
         var legacy = new Mock<IFormService> { CallBase = true };

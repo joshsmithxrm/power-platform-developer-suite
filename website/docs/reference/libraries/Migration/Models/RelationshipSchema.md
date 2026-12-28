@@ -12,6 +12,24 @@ Schema definition for a relationship.
 
 ## Members
 
+### Constructors
+
+#### RelationshipSchema()
+
+`RelationshipSchema()`
+
+Documentation summary unavailable. This public member is included from assembly metadata.
+
+
+### Methods
+
+#### ToString
+
+`string ToString()`
+
+Documentation summary unavailable. This public member is included from assembly metadata.
+
+
 ### Properties
 
 #### Entity1
@@ -68,4 +86,3 @@ Gets or sets the relationship schema name.
 
 Gets or sets the target entity's primary key field name (e.g., "roleid").
 Required for CMT format compatibility.
-

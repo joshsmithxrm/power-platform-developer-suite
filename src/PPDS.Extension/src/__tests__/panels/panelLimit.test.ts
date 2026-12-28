@@ -18,6 +18,7 @@ import { WebResourcesPanel } from '../../panels/WebResourcesPanel.js';
 const host = vi.hoisted(() => ({ panels: [] as any[], warning: vi.fn() }));
 vi.mock('vscode', () => ({
     ViewColumn: { One: 1 },
+    ThemeIcon: class {},
     Uri: { joinPath: (...parts: unknown[]) => parts.join('/') },
     env: { clipboard: { writeText: vi.fn() }, openExternal: vi.fn() },
     window: {
@@ -36,14 +37,14 @@ vi.mock('vscode', () => ({
     },
     workspace: { getConfiguration: () => ({ get: (_key: string, fallback: unknown) => fallback }) },
 }));
-vi.mock('../../panels/environmentPicker.js', () => ({ getEnvironmentPickerHtml: () => '', showContextPicker: vi.fn() }));
+vi.mock('../../panels/environmentPicker.js', () => ({ getEnvironmentPickerHtml: () => '', getEnvironmentButtonHtml: () => '', showContextPicker: vi.fn() }));
 vi.mock('../../utils/errorNotify.js', () => ({ showErrorWithReport: vi.fn() }));
 vi.mock('../../commands/queryHistoryCommand.js', () => ({ showQueryHistory: vi.fn() }));
 
 const A = 'https://a.crm.dynamics.com';
 const B = 'https://b.crm.dynamics.com';
 const uri = 'test:' as unknown as vscode.Uri;
-const daemon = { onDidReconnect: vi.fn(() => ({ dispose: vi.fn() })) } as unknown as DaemonClient;
+const daemon = { onDidReconnect: vi.fn(() => ({ dispose: vi.fn() })), onDidChangeState: vi.fn(() => ({ dispose: vi.fn() })) } as unknown as DaemonClient;
 const context = { globalState: { get: (_key: string, fallback: unknown) => fallback, update: vi.fn() } } as unknown as vscode.ExtensionContext;
 
 type Show = (url?: string, name?: string, profile?: string) => { dispose(): void } | undefined;
@@ -65,6 +66,9 @@ afterEach(() => {
     host.panels.length = 0;
     vi.clearAllMocks();
 });
+
+const IDENTITY = 'a1'.repeat(32);
+const OTHER = 'b2'.repeat(32);
 
 const revealed = (): number[] => host.panels.flatMap((panel, i) => panel.reveal.mock.calls.length > 0 ? [i] : []);
 
@@ -95,5 +99,41 @@ describe.each(KINDS)('%s with the most panels open', (label, limit, show) => {
         expect(host.panels).toHaveLength(limit);
         expect(host.warning).toHaveBeenCalledExactlyOnceWith(
             `${limit} ${label} panels are open, which is the most at once${requested}. Close one of them, then try again.`);
+    });
+});
+
+describe('Data Explorer with the most panels open, some from the tree and some from a notebook', () => {
+    const fromTree = (name: string, identity: string) => ({ profileName: `${name}#${identity}` });
+    const fromNotebook = (name: string, identity: string) => ({ profileName: name, profileIdentity: identity });
+    const show = (url: string, profile: { profileName: string; profileIdentity?: string }) =>
+        QueryPanel.show(uri, daemon, undefined, url, 'Org', profile);
+
+    function fill(): void {
+        opened.push(show(A, fromTree('main', IDENTITY)), show(B, fromNotebook('main', IDENTITY)));
+        while (opened.length < 10) opened.push(show('https://c.crm.dynamics.com', fromTree('main', IDENTITY)));
+        for (const panel of host.panels) panel.reveal.mockClear();
+    }
+
+    it.each([
+        ['a notebook finds the panel from the tree', A, fromNotebook('main', IDENTITY), 0],
+        ['the tree finds the panel from a notebook', B, fromTree('main', IDENTITY), 1],
+        ['the tree finds the panel from a notebook after a rename', B, fromTree('renamed', IDENTITY), 1],
+        ['a notebook finds the panel from the tree after a rename', A, fromNotebook('renamed', IDENTITY), 0],
+    ])('%s', (_case, url, profile, index) => {
+        fill();
+        expect(show(url, profile)).toBe(opened[index]);
+        expect(revealed()).toEqual([index]);
+        expect(host.warning).not.toHaveBeenCalled();
+    });
+
+    it.each([
+        ['the tree', fromTree('main', OTHER)],
+        ['a notebook', fromNotebook('main', OTHER)],
+    ])('another account under the same name, from %s, gets no panel, and the message shows only the name', (_from, profile) => {
+        fill();
+        expect(show(A, profile)).toBeUndefined();
+        expect(revealed()).toEqual([]);
+        expect(host.warning).toHaveBeenCalledExactlyOnceWith(
+            '10 Data Explorer panels are open, which is the most at once, and none is on Org with profile "main". Close one of them, then try again.');
     });
 });

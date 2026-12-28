@@ -34,8 +34,18 @@ Each source's seed will be cloned to create pool members.
 
 `DataverseConnectionPool(IOptions<DataverseOptions> options, IThrottleTracker throttleTracker, ILogger<DataverseConnectionPool> logger)`
 
-Initializes a new connection pool from DataverseOptions configuration.
-This constructor maintains backward compatibility with existing DI registration.
+Initializes a new connection pool from `PPDS.Dataverse.DependencyInjection.DataverseOptions` configuration.
+This is the constructor that `AddDataverseConnectionPool` registers: one
+`PPDS.Dataverse.Pooling.ConnectionStringSource` is created for each entry in
+`PPDS.Dataverse.DependencyInjection.DataverseOptions.Connections`, and `PPDS.Dataverse.DependencyInjection.DataverseOptions.Pool`
+supplies the pool options. To build a pool from other connection sources, use the
+`PPDS.Dataverse.Pooling.IConnectionSource`-based constructor.
+
+- Param `options`: Dataverse options holding the connections and pool options.
+
+- Param `throttleTracker`: Throttle tracking service.
+
+- Param `logger`: Logger instance.
 
 
 ### Methods
@@ -195,4 +205,3 @@ This represents the number of Application Users/app registrations available.
 `PoolStatistics Statistics { get; }`
 
 Gets pool statistics and health information.
-

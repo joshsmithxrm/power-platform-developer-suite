@@ -8,7 +8,7 @@ using Microsoft.Xrm.Sdk;
 using Microsoft.Xrm.Sdk.Query;
 using Moq;
 using PPDS.Dataverse.Client;
-using PPDS.Dataverse.Generated;
+using PPDS.Migration.Constants;
 using PPDS.Dataverse.Pooling;
 using PPDS.Migration.UserMapping;
 using Xunit;
@@ -346,6 +346,8 @@ public class UserMappingGeneratorTests
 
         result.SourceUserCount.Should().Be(2);
         queries.Should().HaveCount(2);
+        queries.Should().OnlyContain(q => q.Orders.Count == 1 && q.Orders[0].AttributeName == SystemUser.Fields.SystemUserId,
+            "pages of a query without an order can overlap and miss a user");
         queries[0].PageInfo.PagingCookie.Should().BeNullOrEmpty();
         queries[1].PageInfo.PagingCookie.Should().Be("<cookie page='1'/>",
             "F2: the cookie from page N-1 must be forwarded to page N");
@@ -596,7 +598,7 @@ public class UserMappingGeneratorTests
 
             var text = await System.IO.File.ReadAllTextAsync(path);
             text.Should().Contain("Source: 2 users (1 disabled), Target: 1 enabled users");
-            text.Should().Contain("Not mapped: 1 source users; with useCurrentUserAsDefault=\"true\" their records are assigned to the user who runs the import");
+            text.Should().Contain("Not mapped: 1 source users; with useCurrentUserAsDefault=\"true\" their new records belong to the user who runs the import, and existing records keep their owner");
         }
         finally
         {

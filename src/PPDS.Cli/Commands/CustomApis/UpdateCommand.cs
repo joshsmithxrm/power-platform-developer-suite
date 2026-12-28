@@ -33,7 +33,7 @@ public static class UpdateCommand
 
         var isFunctionOption = new Option<bool?>("--is-function")
         {
-            Description = "Mark as function (returns a value)"
+            Description = "Accepted only with the value the Custom API already has: Dataverse sets this at registration. To change it, unregister and register again"
         };
 
         var isPrivateOption = new Option<bool?>("--is-private")
@@ -49,6 +49,7 @@ public static class UpdateCommand
             isFunctionOption,
             isPrivateOption,
             CustomApisCommandGroup.ProfileOption,
+            EnvironmentConfirmation.Option,
             CustomApisCommandGroup.EnvironmentOption
         };
 
@@ -103,6 +104,7 @@ public static class UpdateCommand
                 globalOptions.Debug,
                 ProfileServiceFactory.DefaultDeviceCodeCallback,
                 cancellationToken);
+            await EnvironmentConfirmation.EnsureAsync(serviceProvider, "custom-apis.update", globalOptions, cancellationToken);
 
             var customApiService = serviceProvider.GetRequiredService<ICustomApiService>();
 

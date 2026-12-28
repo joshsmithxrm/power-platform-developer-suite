@@ -37,4 +37,3 @@ Reads a schema from a file path.
 - Param `cancellationToken`: Cancellation token.
 
 - Returns: The parsed migration schema.
-

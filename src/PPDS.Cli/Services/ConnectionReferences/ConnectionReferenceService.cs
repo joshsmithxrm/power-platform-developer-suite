@@ -160,7 +160,7 @@ public class ConnectionReferenceService : IConnectionReferenceService
 
             return MapToInfo(entity);
         }
-        catch (Exception ex) when (ex.Message.Contains("does not exist"))
+        catch (Exception ex) when (MissingRecord.IsReportedBy(ex))
         {
             return null;
         }
@@ -261,7 +261,12 @@ public class ConnectionReferenceService : IConnectionReferenceService
             }
         }
 
-        var analysis = new FlowConnectionAnalysis { Relationships = relationships };
+        var analysis = new FlowConnectionAnalysis
+        {
+            Relationships = relationships,
+            ConnectionReferenceCount = connectionRefs.Count,
+            FlowCount = flows.Count
+        };
 
         _logger.LogDebug(
             "Analysis complete: {Valid} valid, {OrphanedFlows} orphaned flows, {OrphanedCRs} orphaned CRs",
@@ -305,12 +310,13 @@ public class ConnectionReferenceService : IConnectionReferenceService
         {
             await client.UpdateAsync(update, cancellationToken);
         }
-        catch (Exception ex) when (ex is not OperationCanceledException && ex is not PpdsException)
+        // Only Dataverse's own answer goes into the message; an unexpected error's text can hold anything (#2418).
+        catch (Exception ex) when (ex is not OperationCanceledException && ex is not PpdsException && DataverseRefusal.Find(ex) is { } fault)
         {
             _logger.LogError(ex, "Failed to bind connection '{ConnectionId}' to connection reference '{LogicalName}'", normalized, logicalName);
             throw new PpdsException(
                 ErrorCodes.External.ServiceUnavailable,
-                $"Failed to bind connection to '{logicalName}': {ex.Message}",
+                $"Failed to bind connection to '{logicalName}': {fault.Message}",
                 ex);
         }
 

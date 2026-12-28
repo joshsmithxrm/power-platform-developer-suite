@@ -19,8 +19,7 @@ namespace PPDS.Auth.Discovery;
 public sealed class GlobalDiscoveryService : IGlobalDiscoveryService, IDisposable
 {
     private readonly CloudEnvironment _cloud;
-    private readonly string? _tenantId;
-    private readonly string? _homeAccountId;
+    private ExpectedAccount Account { get; init; } = new(null, null, null);
     private readonly AuthMethod? _preferredAuthMethod;
     private readonly Action<DeviceCodeInfo>? _deviceCodeCallback;
 
@@ -45,8 +44,7 @@ public sealed class GlobalDiscoveryService : IGlobalDiscoveryService, IDisposabl
         Action<DeviceCodeInfo>? deviceCodeCallback = null)
     {
         _cloud = cloud;
-        _tenantId = tenantId;
-        _homeAccountId = homeAccountId;
+        Account = new ExpectedAccount(homeAccountId, tenantId, Username: null);
         _preferredAuthMethod = preferredAuthMethod;
         _deviceCodeCallback = deviceCodeCallback;
     }
@@ -84,7 +82,10 @@ public sealed class GlobalDiscoveryService : IGlobalDiscoveryService, IDisposabl
             profile.TenantId,
             profile.HomeAccountId,
             profile.AuthMethod,
-            deviceCodeCallback);
+            deviceCodeCallback)
+        {
+            Account = ExpectedAccount.Of(profile)
+        };
     }
 
     /// <summary>
@@ -216,7 +217,7 @@ public sealed class GlobalDiscoveryService : IGlobalDiscoveryService, IDisposabl
                 // Device code flow - user explicitly requested this
                 InteractiveSignInGuard.ThrowIfBlocked("device code");
                 AuthDebugLog.WriteLine("  Starting device code authentication...");
-                result = await _msalClient!
+                result = MsalAccountHelper.RequireAccount(await _msalClient!
                     .AcquireTokenWithDeviceCode(scopes, deviceCodeResult =>
                     {
                         if (_deviceCodeCallback != null)
@@ -240,7 +241,7 @@ public sealed class GlobalDiscoveryService : IGlobalDiscoveryService, IDisposabl
                         return Task.CompletedTask;
                     })
                     .ExecuteAsync(cancellationToken)
-                    .ConfigureAwait(false);
+                    .ConfigureAwait(false), Account);
             }
             else if (_preferredAuthMethod == AuthMethod.InteractiveBrowser)
             {
@@ -251,20 +252,17 @@ public sealed class GlobalDiscoveryService : IGlobalDiscoveryService, IDisposabl
                     throw new InvalidOperationException(
                         "Interactive browser authentication is not available in this environment " +
                         "(SSH session, CI/CD, container, or no display). " +
-                        "Create a profile with device code authentication using 'ppds auth create --deviceCode'.");
+                        "Create a profile with device code authentication using 'ppds auth create --deviceCode'.") { Data = { [ErrorCodeData.Key] = "Auth.InteractiveSignInBlocked" } };
                 }
 
                 InteractiveSignInGuard.ThrowIfBlocked("browser");
-                if (_deviceCodeCallback == null)
-                {
-                    AuthenticationOutput.WriteLine("Opening browser for authentication...");
-                }
-
-                result = await _msalClient!
+                var interactiveBuilder = _msalClient!
                     .AcquireTokenInteractive(scopes)
-                    .WithUseEmbeddedWebView(false)
-                    .ExecuteAsync(cancellationToken)
-                    .ConfigureAwait(false);
+                    .WithUseEmbeddedWebView(false);
+                if (!string.IsNullOrWhiteSpace(Account.Username))
+                    interactiveBuilder = interactiveBuilder.WithLoginHint(Account.Username);
+                result = MsalAccountHelper.RequireAccount(
+                    await BrowserSignIn.RunAsync(Account.Username, interactiveBuilder.ExecuteAsync, cancellationToken).ConfigureAwait(false), Account);
             }
             else
             {
@@ -273,7 +271,7 @@ public sealed class GlobalDiscoveryService : IGlobalDiscoveryService, IDisposabl
                 throw new InvalidOperationException(
                     $"No valid authentication method configured for Global Discovery. " +
                     $"Auth method '{_preferredAuthMethod}' is not supported. " +
-                    $"Use InteractiveBrowser or DeviceCode authentication.");
+                    $"Use InteractiveBrowser or DeviceCode authentication.") { Data = { [ErrorCodeData.Key] = "Operation.NotSupported" } };
             }
 
             if (_deviceCodeCallback == null)
@@ -294,7 +292,7 @@ public sealed class GlobalDiscoveryService : IGlobalDiscoveryService, IDisposabl
     /// Finds the correct cached account for this profile.
     /// </summary>
     private Task<IAccount?> FindAccountAsync()
-        => MsalAccountHelper.FindAccountAsync(_msalClient!, _homeAccountId, _tenantId);
+        => MsalAccountHelper.FindAccountAsync(_msalClient!, Account);
 
     /// <summary>
     /// Ensures the MSAL client is initialized with token cache.

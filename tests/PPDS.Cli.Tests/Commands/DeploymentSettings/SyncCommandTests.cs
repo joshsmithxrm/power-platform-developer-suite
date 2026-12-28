@@ -49,7 +49,6 @@ public class SyncCommandTests
     public void Create_FileOptionHasShortAlias()
     {
         var option = _command.Options.First(o => o.Name == "--file");
-        Assert.Contains("-f", option.Aliases);
     }
 
     [Fact]

@@ -105,6 +105,9 @@ function open(show: (daemon: DaemonClient) => unknown) {
     const posted = (): any[] => webviewPanel.webview.postMessage.mock.calls.map((call: any[]) => call[0]);
     return {
         panel, daemon, saves, posted,
+        /** The environments the toolbar named. It names each choice at once, and again with its colour. */
+        named: (): string[] => posted().filter(message => message.command === 'updateEnvironment').map(message => message.name)
+            .filter((name, index, names) => name !== names[index - 1]),
         toolbar: (): string[] => posted().filter(message => message.command === 'updateEnvironment').map(message => message.name),
         /** Everything a superseded choice could disturb: target, title, messages, results and daemon calls. */
         snapshot: () => ({
@@ -182,7 +185,7 @@ describe.each([
             await manual.done;
 
             expect(owner.snapshot()).toEqual(applied);
-            expect(owner.toolbar()).toEqual(['Env C']);
+            expect(owner.named()).toEqual(['Env C']);
             expect(owner.daemon.envConfigSet).toHaveBeenCalledTimes(1);
         });
 
@@ -195,7 +198,7 @@ describe.each([
             await Promise.all([manual.done, later.done]);
 
             expect(owner.snapshot()).toMatchObject({ url: ENV_C, name: 'Env C', type: 'Sandbox', color: 'Blue' });
-            expect(owner.toolbar()).toEqual(['Env C']);
+            expect(owner.named()).toEqual(['Env C']);
         });
 
         it('of two manual URLs the later one wins when its save is answered last', async () => {
@@ -210,7 +213,7 @@ describe.each([
             second.settle(outcome);
             await second.done;
             expect(owner.snapshot()).toMatchObject({ url: ENV_C, name: ENV_C, color: 'Blue' });
-            expect(owner.toolbar()).toEqual([ENV_C]);
+            expect(owner.named()).toEqual([ENV_C]);
             expect(owner.daemon.envConfigSet).toHaveBeenCalledTimes(2);
         });
 
@@ -248,12 +251,12 @@ describe.each([
             await later.done;
             // The save is still awaited before the choice is applied.
             expect(owner.panel.environmentUrl).toBe(ENV_A);
-            expect(owner.toolbar()).toEqual([]);
+            expect(owner.named()).toEqual([]);
 
             manual.settle(outcome);
             await manual.done;
             expect(owner.snapshot()).toMatchObject({ url: ENV_B, name: ENV_B, profile: 'p', color: 'Red' });
-            expect(owner.toolbar()).toEqual([ENV_B]);
+            expect(owner.named()).toEqual([ENV_B]);
             expect(owner.daemon.envConfigSet).toHaveBeenCalledTimes(1);
         });
 
@@ -267,7 +270,7 @@ describe.each([
             manual.settle(outcome);
             await manual.done;
             expect(owner.snapshot()).toMatchObject({ url: ENV_B, name: ENV_B });
-            expect(owner.toolbar()).toEqual([ENV_B]);
+            expect(owner.named()).toEqual([ENV_B]);
             expect(otherApplied).toMatchObject({ url: ENV_C, name: 'Env C' });
             expect(other.snapshot()).toEqual(otherApplied);
         });

@@ -55,6 +55,7 @@ public static class CreateCommand
             solutionOption,
             publishOption,
             WebResourcesCommandGroup.ProfileOption,
+            EnvironmentConfirmation.Option,
             WebResourcesCommandGroup.EnvironmentOption
         };
 
@@ -118,6 +119,7 @@ public static class CreateCommand
                 ProfileServiceFactory.DefaultDeviceCodeCallback,
                 cancellationToken)
                 : await serviceProviderFactory(cancellationToken);
+            await EnvironmentConfirmation.EnsureAsync(serviceProvider, "webresources.create", globalOptions, cancellationToken);
 
             if (!globalOptions.IsJsonMode)
             {

@@ -5,21 +5,22 @@ Usage:
   ppds data load [options]
 
 Options:
-  -e, --entity <entity>                  [Required] Target entity logical name
-  -f, --file <file>                      [Required] Path to CSV file
+  --entity <entity>                      [Required] Target entity logical name
+  --file <file>                          [Required] Path to the CSV file: UTF-8, with or without a byte order mark; comma-separated, RFC 4180 quoting
   -k, --key <key>                        Alternate key field(s) for upsert. Comma-separated for composite keys.
-  -m, --mapping <mapping>                Path to column mapping JSON file
+  -m, --mapping <mapping>                Path to column mapping JSON file. Names are case-sensitive; repeated or unknown entries are refused. A lookup with matchBy 'field' compares the key field's text ignoring case
   --generate-mapping <generate-mapping>  Generate mapping template to specified file
   --dry-run                              Validate without writing to Dataverse
   --batch-size <batch-size>              Records per batch (default: 100) [default: 100]
   --bypass-plugins <all|async|sync>      Bypass custom plugin execution: sync, async, or all (requires prvBypassCustomBusinessLogic privilege)
   --bypass-flows                         Bypass Power Automate flow triggers
-  --continue-on-error                    Continue loading on individual record failures
-  --force                                Force loading even when auto-mapping is incomplete (unmatched columns will be skipped)
+  --continue-on-error                    Go on with the other records when a record fails. By default the command stops at the first error
+  --skip-unmapped                        Load the file even if some columns match no column of the table, and leave those columns out
   --analyze                              Analyze mapping without loading data (preview which columns match)
   -p, --profile <profile>                Profile name(s). For high-throughput pooling, specify multiple Application User profiles comma-separated (e.g., app1,app2,app3) - each profile multiplies API quota.
-  -env, --environment <environment>      Override the environment URL. Takes precedence over profile's bound environment.
-  -o, --output-format <Text|Json>        Output format [default: Text]
+  -e, -env, --environment <environment>  Override the environment URL. Takes precedence over profile's bound environment.
+  --confirm-env <confirm-env>            Confirm writing to this environment, by its full URL. Not needed for a sandbox, developer or trial environment, unless it is saved as Production
+  -f, --output-format <Text|Json>        Output format [default: Text]
   -v, --verbose                          Enable verbose logging output
   --debug                                Enable diagnostic logging output
   -?, -h, --help                         Show help and usage information

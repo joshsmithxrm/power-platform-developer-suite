@@ -13,6 +13,7 @@ using PPDS.Cli.Services.ConnectionReferences;
 using PPDS.Cli.Services.Flows;
 using PPDS.Dataverse.Models;
 using PPDS.Dataverse.Pooling;
+using PPDS.Cli.Tests.TestHelpers;
 using Xunit;
 
 namespace PPDS.Cli.Tests.Commands.Serve.Handlers;
@@ -64,6 +65,21 @@ public sealed class ConnectionsTargetEnvironmentRpcTests
         var result = await fixture.Handler.ConnectionsListAsync(connectorId: "conn-x", environmentUrl: TargetUrl);
 
         Assert.Equal("target-1", Assert.Single(result.Connections).ConnectionId);
+        Assert.Equal(new[] { "env-target" }, fixture.CreatedFor);
+    }
+
+    /// <summary>The daemon connects over https when a request names the http address: the pool is asked for <see cref="TargetUrl"/> only.</summary>
+    [Fact]
+    public async Task ConnectionsList_ForAnHttpAddress_UsesTheHttpsAddress()
+    {
+        using var fixture = await Fixture.CreateAsync(discovered: BothDiscovered);
+        fixture.Connections.Setup(c => c.ListAsync("conn-x", It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new List<ConnectionInfo> { Connection("target-1") });
+
+        await fixture.Handler.ConnectionsListAsync(connectorId: "conn-x", environmentUrl: "http://target.crm.dynamics.com");
+
+        fixture.Pools.Verify(p => p.GetOrCreateCurrentServiceProviderAsync(It.IsAny<AuthProfile>(), TargetUrl,
+            It.IsAny<Action<DeviceCodeInfo>?>(), It.IsAny<CancellationToken>()));
         Assert.Equal(new[] { "env-target" }, fixture.CreatedFor);
     }
 
@@ -261,6 +277,50 @@ public sealed class ConnectionsTargetEnvironmentRpcTests
         Assert.Empty(fixture.CreatedFor);
     }
 
+    // #2633: the references are still listed, and the answer says that no status was read and why.
+    [Theory]
+    [InlineData(HttpStatusCode.Forbidden, "Service principals have limited access")]
+    [InlineData(HttpStatusCode.InternalServerError, "The Power Apps service answered with an error.")]
+    public async Task ListAndGet_ConnectionsRefused_SayThatTheStatusIsMissingAndWhy(HttpStatusCode status, string reason)
+    {
+        using var fixture = await Fixture.CreateAsync(discovered: BothDiscovered);
+        fixture.SetUpReferences();
+        fixture.UseRealConnectionService(status);
+
+        var list = await fixture.Handler.ConnectionReferencesListAsync(environmentUrl: TargetUrl);
+        var get = await fixture.Handler.ConnectionReferencesGetAsync("cr_test", TargetUrl);
+
+        Assert.Equal("N/A", Assert.Single(list.References).ConnectionStatus);
+        Assert.Contains(reason, list.ConnectionStatusError);
+        Assert.Equal(list.ConnectionStatusError, get.ConnectionStatusError);
+    }
+
+    [Fact]
+    public async Task ListAndGet_ConnectionsRead_SayNothingAboutAMissingStatus()
+    {
+        using var fixture = await Fixture.CreateAsync(discovered: BothDiscovered);
+        fixture.SetUpReferences();
+        fixture.Connections.Setup(c => c.ListAsync(null, It.IsAny<CancellationToken>())).ReturnsAsync(new List<ConnectionInfo>());
+        fixture.Connections.Setup(c => c.GetAsync("target-1", It.IsAny<CancellationToken>())).ReturnsAsync((ConnectionInfo?)null);
+
+        Assert.Null((await fixture.Handler.ConnectionReferencesListAsync(environmentUrl: TargetUrl)).ConnectionStatusError);
+        Assert.Null((await fixture.Handler.ConnectionReferencesGetAsync("cr_test", TargetUrl)).ConnectionStatusError);
+    }
+
+    /// <summary>A call that was cancelled ends. It is not a list without a status.</summary>
+    [Fact]
+    public async Task List_CancelledWhileConnectionsAreRead_Ends()
+    {
+        using var fixture = await Fixture.CreateAsync(discovered: BothDiscovered);
+        fixture.SetUpReferences();
+        using var cancel = new CancellationTokenSource();
+        fixture.Connections.Setup(c => c.ListAsync(null, It.IsAny<CancellationToken>()))
+            .Returns<string?, CancellationToken>((_, ct) => { cancel.Cancel(); return Task.FromCanceled<List<ConnectionInfo>>(cancel.Token); });
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(
+            () => fixture.Handler.ConnectionReferencesListAsync(environmentUrl: TargetUrl, cancellationToken: cancel.Token));
+    }
+
     [Fact]
     public async Task DiscoveryCache_ReusedNameOnlyReadsTheCurrentIdentitysResults()
     {
@@ -299,6 +359,27 @@ public sealed class ConnectionsTargetEnvironmentRpcTests
         Assert.Null(fixture.Handler.ReadDiscoveredEnvironments("dev", profile));
     }
 
+    [Theory]
+    [InlineData("Operation.Cancelled", 2)]
+    [InlineData("Auth.SignInTimedOut", 2)]
+    [InlineData("Auth.InteractiveSignInBlocked", 1)]
+    public async Task EnvList_AfterASignInThatWasStopped_AsksAgain(string code, int asked)
+    {
+        using var fixture = await Fixture.CreateAsync();
+        var calls = 0;
+        fixture.Handler.DiscoverEnvironments = (_, _, _) =>
+        {
+            calls++;
+            throw new AuthenticationException("The sign-in did not finish.", code);
+        };
+
+        await fixture.Handler.EnvListAsync();
+        await fixture.Handler.EnvListAsync();
+
+        // Any other failure is remembered for a while, so that a list does not repeat it.
+        Assert.Equal(asked, calls);
+    }
+
     private sealed class Fixture : IDisposable
     {
         private readonly string _directory;
@@ -316,7 +397,8 @@ public sealed class ConnectionsTargetEnvironmentRpcTests
         {
             _directory = directory;
             Collection = collection;
-            _authServices = new ServiceCollection().AddSingleton(store).BuildServiceProvider();
+            _authServices = new ServiceCollection().AddSingleton(store)
+                .AddSingleton(new EnvironmentConfigStore(Path.Combine(directory, "environments.json"))).AddUnprotectedEnvironments().BuildServiceProvider();
             if (manager is null)
             {
                 References.Setup(r => r.GetFlowsUsingAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))

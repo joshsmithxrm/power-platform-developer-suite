@@ -25,7 +25,7 @@ public sealed class WriteCommandGuardCoverageTests
         connection-references: analyze=read connections=read flows=read get=read list=read
         connections: get=read list=read
         custom-apis: add-parameter=customapi.parameter.add get=read list=read register=customapi.register remove-parameter=customapi.parameter.remove set-plugin=customapi.setPluginType unregister=customapi.unregister update=customapi.update update-parameter=customapi.parameter.update
-        data: analyze=read copy=data.copy delete=data.delete export=read import=data.import load=data.load schema=read truncate=data.truncate update=data.update users=read
+        data: analyze=read copy=data.copy create=data.create delete=data.delete export=read import=data.import load=data.load schema=read truncate=data.truncate update=data.update users=read
         data-providers: get=read list=read register=dataproviders.provider.register unregister=dataproviders.provider.unregister update=dataproviders.provider.update
         data-sources: get=read list=read register=dataproviders.dataSource.register unregister=dataproviders.dataSource.unregister update=read
         deployment-settings: generate=local sync=local validate=read
@@ -37,13 +37,10 @@ public sealed class WriteCommandGuardCoverageTests
         logs: dump=local tail=read
         metadata: attributes=read entities=read entity=read keys=read optionset=read optionsets=read publish=metadata.publish relationships=read
         metadata attribute: add-option=metadata.columnOption.add create=metadata.column.create delete=metadata.column.delete remove-option=metadata.columnOption.remove update=metadata.column.update update-option=metadata.columnOption.update
-        metadata choice: add-option=metadata.option.add create=metadata.globalChoice.create delete=metadata.globalChoice.delete remove-option=metadata.option.delete reorder=metadata.option.reorder update=metadata.globalChoice.update update-option=metadata.option.update
-        metadata column: create=metadata.column.create delete=metadata.column.delete update=metadata.column.update
         metadata entity: add-statusreason=metadata.statusReason.add create=metadata.table.create delete=metadata.table.delete list-statusreasons=read remove-statusreason=metadata.statusReason.remove update=metadata.table.update update-statusreason=metadata.statusReason.update
         metadata key: create=metadata.key.create delete=metadata.key.delete reactivate=metadata.key.reactivate
         metadata optionset: add-option=metadata.option.add create=metadata.globalChoice.create delete=metadata.globalChoice.delete remove-option=metadata.option.delete reorder=metadata.option.reorder update=metadata.globalChoice.update update-option=metadata.option.update
         metadata relationship: create=metadata.relationship.createOneToMany delete=metadata.relationship.delete update=metadata.relationship.update
-        metadata table: create=metadata.table.create delete=metadata.table.delete update=metadata.table.update
         model-driven-app: add-copilot=modeldrivenapps.modify add-table=modeldrivenapps.modify get=read inspect-app-assistant=read list=read list-copilots=read remove-copilot=modeldrivenapps.modify remove-table=modeldrivenapps.modify set-charts=modeldrivenapps.modify set-forms=modeldrivenapps.modify set-sitemap-xml=modeldrivenapps.modify set-views=modeldrivenapps.modify sitemap=read
         org: config=local list=read select=local type=local who=read
         plugin-traces: delete=plugintraces.delete get=read list=read related=read timeline=read
@@ -81,7 +78,7 @@ public sealed class WriteCommandGuardCoverageTests
         var source = Path.Combine(PathHelpers.RepoRoot(), "src", "PPDS.Cli");
         var guarded = Directory.EnumerateFiles(source, "*.cs", SearchOption.AllDirectories)
             .Where(f => !f.Split(Path.DirectorySeparatorChar).Any(part => part is "bin" or "obj"))
-            .SelectMany(f => Regex.Matches(File.ReadAllText(f), @"\.(?:EnsureCanMutate|EnsureConfirmedAsync)\(\s*""([^""]+)"""))
+            .SelectMany(f => Regex.Matches(File.ReadAllText(f), @"\.(?:EnsureCanMutate\(|EnsureConfirmedAsync\(|EnsureAsync\(\w+,)\s*""([^""]+)"""))
             .Select(m => m.Groups[1].Value)
             .ToHashSet();
 
@@ -89,6 +86,25 @@ public sealed class WriteCommandGuardCoverageTests
 
         Assert.Empty(missing);
     }
+
+    /// <summary>
+    /// What the option does is tested in <see cref="PPDS.Cli.Tests.Commands.WritingCommandConfirmationTests"/>.
+    /// </summary>
+    [Fact]
+    public void EveryWriteAndNothingElseTakesConfirmEnv()
+    {
+        var root = Program.CreateRootCommand(includeInternal: false);
+        var writes = Writes().Order(StringComparer.Ordinal);
+        var takesIt = Listed().Keys.Where(path => Find(root, path).Options.Any(o => o.Name == "--confirm-env")).Order(StringComparer.Ordinal);
+
+        Assert.Equal(string.Join('\n', writes), string.Join('\n', takesIt));
+    }
+
+    /// <summary>The commands that write to Dataverse, for example <c>roles assign</c>.</summary>
+    internal static IEnumerable<string> Writes() => Listed().Where(c => c.Value is not (Read or Local)).Select(c => c.Key);
+
+    internal static Command Find(Command root, string path)
+        => path.Split(' ').Aggregate(root, (parent, name) => parent.Subcommands.Single(c => c.Name == name));
 
     private static Dictionary<string, string> Listed()
         => Commands.Split('\n', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries)

@@ -25,7 +25,6 @@ namespace PPDS.Cli.Tests.Commands.Plugins;
 public sealed class DeployReconciliationVerificationTests
 {
     [Fact]
-    [Trait("AC", "AC-134")]
     public async Task Version2_SuppliedSecureConfiguration_DeploySucceedsAndVerificationIsComplete()
     {
         using var fixture = new CommandFixture("2.0");
@@ -47,7 +46,6 @@ public sealed class DeployReconciliationVerificationTests
     }
 
     [Fact]
-    [Trait("AC", "AC-136")]
     public async Task Version2_DryRunCleanText_ListsPlannedImageDeletionsWithPlannedCount()
     {
         using var fixture = new CommandFixture("2.0");
@@ -66,7 +64,6 @@ public sealed class DeployReconciliationVerificationTests
     }
 
     [Fact]
-    [Trait("AC", "AC-135")]
     public async Task Version1_AdvisoryFailure_NeverChangesWritesSuccessOrExit()
     {
         using var fixture = new CommandFixture("1.0");
@@ -97,12 +94,11 @@ public sealed class DeployReconciliationVerificationTests
     }
 
     [Fact]
-    [Trait("AC", "AC-135")]
     public async Task Version1_TextAndJson_ReportPreservedValuesThatVersion2WouldChange()
     {
         using var fixture = new CommandFixture("1.0");
         fixture.StoredStep.Description = "legacy-preserved-description";
-        fixture.StoredStep.CanBeBypassed = false;
+        fixture.StoredStep.CanBeBypassed = true;
 
         var (exit, error) = await fixture.RunTextAsync();
         Assert.Equal(0, exit);
@@ -122,7 +118,6 @@ public sealed class DeployReconciliationVerificationTests
     }
 
     [Fact]
-    [Trait("AC", "AC-138")]
     public async Task Version1_Notice_ListsDiffComparedValuesUnderTheirOwnHeadingWithoutChangingExit()
     {
         using var fixture = new CommandFixture("1.0");
@@ -347,7 +342,6 @@ public sealed class DeployReconciliationVerificationTests
     [InlineData("2.0", "empty-steps")]
     [InlineData("2.0", "empty-types")]
     [InlineData("1.0", "configured-step")]
-    [Trait("AC", "AC-137")]
     public async Task OrphanStepWarning_UsesCleanupGuidanceForTheSelectedFileVersion(string version, string shape)
     {
         using var fixture = new CommandFixture(version);
@@ -373,7 +367,7 @@ public sealed class DeployReconciliationVerificationTests
             Assert.Contains("separately", warning, StringComparison.OrdinalIgnoreCase);
             // The guidance names the real removal command and the orphan's own ID, and states the exit-code effect.
             Assert.Contains("'ppds plugins unregister step <step-id>'", warning, StringComparison.Ordinal);
-            Assert.Contains("--force", warning, StringComparison.Ordinal);
+            Assert.Contains("--cascade", warning, StringComparison.Ordinal);
             var orphanId = shape == "configured-step" ? fixture.AdditionalStoredSteps[0].Id : fixture.StoredStep.Id;
             Assert.Contains($"id {orphanId:D}", warning, StringComparison.Ordinal);
             Assert.Contains("reports drift and exits 1", warning, StringComparison.Ordinal);
@@ -434,7 +428,7 @@ public sealed class DeployReconciliationVerificationTests
 
     private static JsonElement SingleDeployment(JsonElement envelope)
     {
-        Assert.Equal("1.0", envelope.GetProperty("version").GetString());
+        Assert.Equal(JsonOutputWriter.SchemaVersion, envelope.GetProperty("version").GetString());
         var data = envelope.GetProperty("data");
         Assert.Equal(JsonValueKind.Array, data.ValueKind);
         return Assert.Single(data.EnumerateArray());
@@ -457,7 +451,7 @@ public sealed class DeployReconciliationVerificationTests
         {
             Id = Guid.NewGuid(), Name = "Update account", Message = "Update", PrimaryEntity = "account",
             Stage = "PostOperation", Mode = "Synchronous", ExecutionOrder = 1, IsEnabled = true,
-            Deployment = "ServerOnly", InvocationSource = "Parent", CanBeBypassed = true,
+            Deployment = "ServerOnly", InvocationSource = "Parent", CanBeBypassed = false,
             CanUseReadOnlyConnection = false
         };
 
@@ -553,7 +547,7 @@ public sealed class DeployReconciliationVerificationTests
             serviceProviderFactory: _ =>
             {
                 ProviderCalls++;
-                return Task.FromResult(new ServiceCollection()
+                return Task.FromResult(new ServiceCollection().AddEnvironmentConfirmation()
                     .AddSingleton(Service.Object)
                     .AddSingleton(new Mock<ICustomApiService>(MockBehavior.Strict).Object)
                     .AddSingleton(new ResolvedConnectionInfo

@@ -1,16 +1,5 @@
 @import './shared.css';
 
-/* ── Toolbar ─────────────────────────────────────────────────────── */
-
-/* In a narrow panel the toolbar goes on to more lines instead of being cut off. */
-.toolbar {
-    flex-wrap: wrap;
-}
-
-.toolbar vscode-button {
-    flex-shrink: 0;
-}
-
 /* ── Failed action ───────────────────────────────────────────────── */
 .action-error {
     display: flex;

@@ -6,6 +6,7 @@ using PPDS.Auth.Cloud;
 using PPDS.Auth.Credentials;
 using PPDS.Auth.Discovery;
 using PPDS.Auth.Profiles;
+using PPDS.Auth;
 using PPDS.Cli.Commands;
 using PPDS.Cli.Infrastructure;
 using PPDS.Cli.Infrastructure.Errors;
@@ -55,7 +56,7 @@ public static class AuthCommandGroup
         };
         AddProfileNameValidator(nameOption);
 
-        var environmentOption = new Option<string?>("--environment", "-env")
+        var environmentOption = new Option<string?>("--environment", "-e", "-env")
         {
             Description = "Default environment, named exactly: URL, unique name, display name or ID"
         };
@@ -66,7 +67,7 @@ public static class AuthCommandGroup
             DefaultValueFactory = _ => CloudEnvironment.Public
         };
 
-        var tenantOption = new Option<string?>("--tenant", "-t")
+        var tenantOption = new Option<string?>("--tenant")
         {
             Description = "Tenant ID if using application ID/client secret or application ID/client certificate"
         };
@@ -113,7 +114,7 @@ public static class AuthCommandGroup
             Description = "Optional: The username to authenticate with; shows a Microsoft Entra ID dialog if not specified"
         };
 
-        var passwordOption = new Option<string?>("--password", "-p")
+        var passwordOption = new Option<string?>("--password")
         {
             Description = "Optional: The password to authenticate with"
         };
@@ -132,7 +133,7 @@ public static class AuthCommandGroup
 
         var acceptCleartextOption = new Option<bool>("--accept-cleartext-caching")
         {
-            Description = "Accept cleartext credential storage on Linux when secure storage (libsecret) is unavailable",
+            Description = "On Linux, save the secret in a plain-text file instead of the keyring (libsecret)",
             DefaultValueFactory = _ => false,
             // Only show this option on Linux where it's relevant
             Hidden = !System.Runtime.InteropServices.RuntimeInformation.IsOSPlatform(
@@ -216,7 +217,6 @@ public static class AuthCommandGroup
         // Store secrets in secure credential store (not in profile), unless bypassed
         // Declared outside try block so finally can dispose it
         NativeCredentialStore? credentialStore = null;
-        string? storedCredentialKey = null;
 
         try
         {
@@ -225,7 +225,7 @@ public static class AuthCommandGroup
             if (validationError != null)
             {
                 Console.Error.WriteLine($"Error: {validationError}");
-                return ExitCodes.Failure;
+                return ErrorExitCodes.Of(ErrorCodes.Validation.InvalidArguments);
             }
 
             await using var localProvider = ProfileServiceFactory.CreateLocalProvider();
@@ -235,7 +235,7 @@ public static class AuthCommandGroup
             if (!string.IsNullOrWhiteSpace(options.Name) && collection.IsNameInUse(options.Name))
             {
                 Console.Error.WriteLine($"Error: Profile name '{options.Name}' is already in use.");
-                return ExitCodes.Failure;
+                return ErrorExitCodes.Of(ErrorCodes.Profile.NameInUse);
             }
 
             var profile = new AuthProfile
@@ -249,53 +249,6 @@ public static class AuthCommandGroup
                 CertificateThumbprint = options.CertificateThumbprint
             };
 
-            if (!bypassCredentialStore)
-            {
-                credentialStore = new NativeCredentialStore(allowCleartextFallback: options.AcceptCleartextCaching);
-
-                // Warn if using cleartext storage on Linux
-                if (credentialStore.IsCleartextCachingEnabled)
-                {
-                    Console.ForegroundColor = ConsoleColor.Yellow;
-                    Console.Error.WriteLine("Warning: Secure storage (libsecret) is unavailable. Credentials will be stored in cleartext.");
-                    Console.Error.WriteLine("         Install libsecret and a keyring (gnome-keyring or kwallet) for secure storage.");
-                    Console.ResetColor();
-                }
-
-                if (!string.IsNullOrWhiteSpace(options.ApplicationId))
-                {
-                    var storedCredential = new StoredCredential
-                    {
-                        ApplicationId = options.ApplicationId,
-                        ClientSecret = options.ClientSecret,
-                        CertificatePath = options.CertificatePath,
-                        CertificatePassword = options.CertificatePassword
-                    };
-                    await credentialStore.StoreAsync(storedCredential, cancellationToken);
-                    storedCredentialKey = options.ApplicationId;
-                }
-                else if (!string.IsNullOrWhiteSpace(options.Username) && !string.IsNullOrWhiteSpace(options.Password))
-                {
-                    // For username/password auth, key by username
-                    var storedCredential = new StoredCredential
-                    {
-                        ApplicationId = options.Username,
-                        Password = options.Password
-                    };
-                    await credentialStore.StoreAsync(storedCredential, cancellationToken);
-                    storedCredentialKey = options.Username;
-                }
-            }
-
-            // Helper to clean up stored credentials on failure
-            async Task CleanupCredentialsAsync()
-            {
-                if (storedCredentialKey != null && credentialStore != null)
-                {
-                    await credentialStore.RemoveAsync(storedCredentialKey, cancellationToken);
-                }
-            }
-
             // For service principals, we must authenticate directly to the environment URL
             // Global discovery doesn't work with client credentials flow
             var isServicePrincipal = authMethod is AuthMethod.ClientSecret or AuthMethod.CertificateFile
@@ -306,27 +259,25 @@ public static class AuthCommandGroup
             {
                 if (string.IsNullOrWhiteSpace(options.Environment))
                 {
-                    await CleanupCredentialsAsync();
                     ErrorOutput.WriteErrorLine($"--environment is required for {authMethod} authentication.");
                     ErrorOutput.WriteLine("Service principals must specify the full environment URL (e.g., https://org.crm.dynamics.com).");
-                    return ExitCodes.Failure;
+                    return ErrorExitCodes.Of(ErrorCodes.Validation.RequiredField);
                 }
 
                 // Service principals must provide a full URL - they can't use global discovery
                 // to resolve environment names like "Dev" or "Production"
                 if (!options.Environment.Contains("://"))
                 {
-                    await CleanupCredentialsAsync();
                     ErrorOutput.WriteErrorLine("Service principals require a full environment URL.");
                     ErrorOutput.WriteLine($"  Provided: {options.Environment}");
                     ErrorOutput.WriteLine($"  Expected: https://org.crm.dynamics.com");
                     Console.Error.WriteLine();
                     ErrorOutput.WriteLine("Service principals cannot access Global Discovery to resolve environment names.");
                     ErrorOutput.WriteLine("Use the full Dataverse URL for the environment.");
-                    return ExitCodes.Failure;
+                    return ErrorExitCodes.Of(ErrorCodes.Connection.InvalidEnvironmentUrl);
                 }
 
-                targetUrl = options.Environment;
+                targetUrl = EnvironmentAddress.Accept(options.Environment);
             }
             else
             {
@@ -406,7 +357,7 @@ public static class AuthCommandGroup
                         try
                         {
                             using var gds = new GlobalDiscoveryService(options.Cloud, options.Tenant,
-                                preferredAuthMethod: authMethod);
+                                profile.HomeAccountId, authMethod);
                             var environments = await gds.DiscoverEnvironmentsAsync(cancellationToken);
 
                             DiscoveredEnvironment? resolved;
@@ -417,7 +368,7 @@ public static class AuthCommandGroup
                             catch (AmbiguousMatchException ex)
                             {
                                 Console.Error.WriteLine($"Error: {ex.Message}");
-                                return ExitCodes.Failure;
+                                return ExceptionMapper.ToExitCode(ex);
                             }
 
                             if (resolved == null)
@@ -425,7 +376,7 @@ public static class AuthCommandGroup
                                 Console.Error.WriteLine($"Error: {EnvironmentResolver.DescribeNoMatch(environments, options.Environment)}");
                                 Console.Error.WriteLine();
                                 Console.Error.WriteLine("Use 'ppds env list' to see available environments.");
-                                return ExitCodes.Failure;
+                                return ErrorExitCodes.Of(ErrorCodes.Connection.EnvironmentNotFound);
                             }
 
                             // Validate we can actually connect to this environment before saving
@@ -442,7 +393,7 @@ public static class AuthCommandGroup
                                 Console.Error.WriteLine($"Error: Cannot access environment '{resolved.FriendlyName}': {validationEx.Message}");
                                 Console.Error.WriteLine();
                                 Console.Error.WriteLine("Profile was NOT created. Verify you have access to this environment.");
-                                return ExitCodes.Failure;
+                                return ExceptionMapper.ToExitCode(validationEx);
                             }
 
                             profile.Environment = new EnvironmentInfo
@@ -468,14 +419,51 @@ public static class AuthCommandGroup
             }
             catch (AuthenticationException ex)
             {
-                await CleanupCredentialsAsync();
                 if (ex.ErrorCode is ErrorCodes.Auth.InteractiveSignInBlocked or ErrorCodes.Auth.TokenCacheUnavailable)
                 {
                     Console.Error.WriteLine($"Error: {ex.ErrorCode}: {ex.Message}");
                     return ExitCodes.AuthError;
                 }
                 Console.Error.WriteLine($"Error: Authentication failed: {ex.Message}");
-                return ExitCodes.Failure;
+                return ExceptionMapper.ToExitCode(ex);
+            }
+
+            // Only now: the entry is keyed by application ID or user name alone, so another profile may already use it.
+            // A create that failed must leave that secret as it was.
+            if (!bypassCredentialStore)
+            {
+                credentialStore = new NativeCredentialStore(allowCleartextFallback: options.AcceptCleartextCaching);
+
+                // The option decides, whether or not there is a keyring.
+                if (credentialStore.IsCleartextCachingEnabled)
+                {
+                    Console.ForegroundColor = ConsoleColor.Yellow;
+                    Console.Error.WriteLine("Warning: --accept-cleartext-caching saves secrets in a plain-text file, not in the keyring.");
+                    Console.Error.WriteLine("         Leave it out to use the keyring. That needs libsecret and gnome-keyring or KWallet.");
+                    Console.ResetColor();
+                }
+
+                if (!string.IsNullOrWhiteSpace(options.ApplicationId))
+                {
+                    var storedCredential = new StoredCredential
+                    {
+                        ApplicationId = options.ApplicationId,
+                        ClientSecret = options.ClientSecret,
+                        CertificatePath = options.CertificatePath,
+                        CertificatePassword = options.CertificatePassword
+                    };
+                    await credentialStore.StoreAsync(storedCredential, cancellationToken);
+                }
+                else if (!string.IsNullOrWhiteSpace(options.Username) && !string.IsNullOrWhiteSpace(options.Password))
+                {
+                    // For username/password auth, key by username
+                    var storedCredential = new StoredCredential
+                    {
+                        ApplicationId = options.Username,
+                        Password = options.Password
+                    };
+                    await credentialStore.StoreAsync(storedCredential, cancellationToken);
+                }
             }
 
             // Add to collection (auto-selects if first profile)
@@ -510,7 +498,7 @@ public static class AuthCommandGroup
         catch (Exception ex)
         {
             Console.Error.WriteLine($"Error: {ex.Message}");
-            return ExitCodes.Failure;
+            return ExceptionMapper.ToExitCode(ex);
         }
         finally
         {
@@ -672,8 +660,8 @@ public static class AuthCommandGroup
         }
         catch (Exception ex)
         {
-            Console.Error.WriteLine($"Error: {ex.Message}");
-            return ExitCodes.Failure;
+            ServiceFactory.CreateOutputWriter(outputFormat).WriteError(ExceptionMapper.Map(ex));
+            return ExceptionMapper.ToExitCode(ex);
         }
     }
 
@@ -760,12 +748,7 @@ public static class AuthCommandGroup
             })
         };
 
-        var jsonOutput = System.Text.Json.JsonSerializer.Serialize(output, new System.Text.Json.JsonSerializerOptions
-        {
-            WriteIndented = true,
-            DefaultIgnoreCondition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull
-        });
-        Console.WriteLine(jsonOutput);
+        new JsonOutputWriter().WriteSuccess(output);
     }
 
     #endregion
@@ -807,13 +790,13 @@ public static class AuthCommandGroup
             if (index == null && string.IsNullOrWhiteSpace(name))
             {
                 Console.Error.WriteLine("Error: Must provide either --index or --name.");
-                return ExitCodes.Failure;
+                return ErrorExitCodes.Of(ErrorCodes.Validation.RequiredField);
             }
 
             if (index != null && !string.IsNullOrWhiteSpace(name))
             {
                 Console.Error.WriteLine("Error: Must provide either --index or --name but not both.");
-                return ExitCodes.Failure;
+                return ErrorExitCodes.Of(ErrorCodes.Validation.InvalidArguments);
             }
 
             await using var localProvider = ProfileServiceFactory.CreateLocalProvider();
@@ -829,18 +812,19 @@ public static class AuthCommandGroup
                     Console.Error.WriteLine($"Error: Profile with index {index} not found.");
                     Console.Error.WriteLine();
                     Console.Error.WriteLine("Use 'ppds auth list' to see available profiles.");
-                    return ExitCodes.Failure;
+                    return ErrorExitCodes.Of(ErrorCodes.Profile.NotFound);
                 }
             }
             else
             {
-                profile = collection.GetByNameOrIndex(name!);
+                // A name can be a number that is also the index of another profile; --index is there for indexes.
+                profile = collection.GetByName(name!) ?? collection.GetByNameOrIndex(name!);
                 if (profile == null)
                 {
                     Console.Error.WriteLine($"Error: Profile '{name}' not found.");
                     Console.Error.WriteLine();
                     Console.Error.WriteLine("Use 'ppds auth list' to see available profiles.");
-                    return ExitCodes.Failure;
+                    return ErrorExitCodes.Of(ErrorCodes.Profile.NotFound);
                 }
             }
 
@@ -861,7 +845,7 @@ public static class AuthCommandGroup
         catch (Exception ex)
         {
             Console.Error.WriteLine($"Error: {ex.Message}");
-            return ExitCodes.Failure;
+            return ExceptionMapper.ToExitCode(ex);
         }
     }
 
@@ -904,13 +888,13 @@ public static class AuthCommandGroup
             if (index == null && string.IsNullOrWhiteSpace(name))
             {
                 Console.Error.WriteLine("Error: Must provide either --index or --name.");
-                return ExitCodes.Failure;
+                return ErrorExitCodes.Of(ErrorCodes.Validation.RequiredField);
             }
 
             if (index != null && !string.IsNullOrWhiteSpace(name))
             {
                 Console.Error.WriteLine("Error: Must provide either --index or --name but not both.");
-                return ExitCodes.Failure;
+                return ErrorExitCodes.Of(ErrorCodes.Validation.InvalidArguments);
             }
 
             await using var localProvider = ProfileServiceFactory.CreateLocalProvider();
@@ -924,30 +908,32 @@ public static class AuthCommandGroup
                 if (profile == null)
                 {
                     Console.Error.WriteLine($"Error: Profile with index {index} not found.");
-                    return ExitCodes.Failure;
+                    return ErrorExitCodes.Of(ErrorCodes.Profile.NotFound);
                 }
             }
             else
             {
-                profile = collection.GetByNameOrIndex(name!);
+                // A name can be a number that is also the index of another profile; --index is there for indexes.
+                profile = collection.GetByName(name!) ?? collection.GetByNameOrIndex(name!);
                 if (profile == null)
                 {
                     Console.Error.WriteLine($"Error: Profile '{name}' not found.");
-                    return ExitCodes.Failure;
+                    return ErrorExitCodes.Of(ErrorCodes.Profile.NotFound);
                 }
             }
 
             collection.RemoveByIndex(profile.Index);
             await store.SaveAsync(collection, cancellationToken);
 
+            // Said before the secret is removed, because that can fail and the profile is gone by then.
+            Console.ForegroundColor = ConsoleColor.Green;
+            Console.Error.WriteLine($"Profile deleted: {profile.DisplayIdentifier}");
+            Console.ResetColor();
+
             // Only after the save succeeded: remove the stored secret unless a profile in the file as saved uses it.
             var saved = await store.LoadAsync(cancellationToken);
             await ProfileService.RemoveUnsharedCredentialAsync(
                 saved.All, profile, localProvider.GetRequiredService<ISecureCredentialStore>(), cancellationToken);
-
-            Console.ForegroundColor = ConsoleColor.Green;
-            Console.Error.WriteLine($"Profile deleted: {profile.DisplayIdentifier}");
-            Console.ResetColor();
 
             if (saved.ActiveProfile != null)
             {
@@ -963,7 +949,7 @@ public static class AuthCommandGroup
         catch (Exception ex)
         {
             Console.Error.WriteLine($"Error: {ex.Message}");
-            return ExitCodes.Failure;
+            return ExceptionMapper.ToExitCode(ex);
         }
     }
 
@@ -985,7 +971,7 @@ public static class AuthCommandGroup
         };
         AddProfileNameValidator(nameOption);
 
-        var envOption = new Option<string?>("--environment", "-env")
+        var envOption = new Option<string?>("--environment", "-e", "-env")
         {
             Description = "Default environment, named exactly: URL, unique name, display name or ID"
         };
@@ -1015,7 +1001,7 @@ public static class AuthCommandGroup
             if (string.IsNullOrWhiteSpace(newName) && string.IsNullOrWhiteSpace(newEnvironment))
             {
                 Console.Error.WriteLine("Error: At least one update option (--name or --environment) must be specified.");
-                return ExitCodes.Failure;
+                return ErrorExitCodes.Of(ErrorCodes.Validation.RequiredField);
             }
 
             await using var localProvider = ProfileServiceFactory.CreateLocalProvider();
@@ -1026,7 +1012,7 @@ public static class AuthCommandGroup
             if (profile == null)
             {
                 Console.Error.WriteLine($"Error: Profile with index {index} not found.");
-                return ExitCodes.Failure;
+                return ErrorExitCodes.Of(ErrorCodes.Profile.NotFound);
             }
 
             if (!string.IsNullOrWhiteSpace(newName))
@@ -1034,7 +1020,7 @@ public static class AuthCommandGroup
                 if (collection.IsNameInUse(newName, profile.Index))
                 {
                     Console.Error.WriteLine($"Error: Profile name '{newName}' is already in use.");
-                    return ExitCodes.Failure;
+                    return ErrorExitCodes.Of(ErrorCodes.Profile.NameInUse);
                 }
                 var oldName = profile.DisplayIdentifier;
                 profile.Name = newName;
@@ -1053,7 +1039,7 @@ public static class AuthCommandGroup
                 if (!result.Success)
                 {
                     Console.Error.WriteLine($"Error: {result.ErrorMessage}");
-                    return ExitCodes.Failure;
+                    return ExceptionMapper.ToExitCode(ProfileService.ResolutionFailure(result));
                 }
 
                 profile.Environment = result.Environment;
@@ -1076,7 +1062,7 @@ public static class AuthCommandGroup
         catch (Exception ex)
         {
             Console.Error.WriteLine($"Error: {ex.Message}");
-            return ExitCodes.Failure;
+            return ExceptionMapper.ToExitCode(ex);
         }
     }
 
@@ -1097,20 +1083,7 @@ public static class AuthCommandGroup
             Description = "The name you want to give to this authentication profile (maximum 30 characters)",
             Required = true
         };
-        nameOption.Validators.Add(result =>
-        {
-            var name = result.GetValue(nameOption);
-            if (string.IsNullOrEmpty(name)) return;
-
-            if (name.Length > 30)
-            {
-                result.AddError("Profile name cannot exceed 30 characters");
-            }
-            else if (!ProfileNamePattern.IsMatch(name))
-            {
-                result.AddError("Profile name must start with a letter or number and contain only letters, numbers, spaces, hyphens, or underscores");
-            }
-        });
+        AddProfileNameValidator(nameOption!);
 
         var command = new Command("name", "Name or rename an existing authentication profile")
         {
@@ -1140,13 +1113,13 @@ public static class AuthCommandGroup
             if (profile == null)
             {
                 Console.Error.WriteLine($"Error: Profile with index {index} not found.");
-                return ExitCodes.Failure;
+                return ErrorExitCodes.Of(ErrorCodes.Profile.NotFound);
             }
 
             if (collection.IsNameInUse(newName, profile.Index))
             {
                 Console.Error.WriteLine($"Error: Profile name '{newName}' is already in use.");
-                return ExitCodes.Failure;
+                return ErrorExitCodes.Of(ErrorCodes.Profile.NameInUse);
             }
 
             var oldName = profile.DisplayIdentifier;
@@ -1162,7 +1135,7 @@ public static class AuthCommandGroup
         catch (Exception ex)
         {
             Console.Error.WriteLine($"Error: {ex.Message}");
-            return ExitCodes.Failure;
+            return ExceptionMapper.ToExitCode(ex);
         }
     }
 
@@ -1187,33 +1160,45 @@ public static class AuthCommandGroup
         try
         {
             await using var localProvider = ProfileServiceFactory.CreateLocalProvider();
-            var store = localProvider.GetRequiredService<ProfileStore>();
-            var collection = await store.LoadAsync(cancellationToken);
-
-            if (collection.Count == 0)
-            {
-                Console.Error.WriteLine("No profiles to clear.");
-                return ExitCodes.Success;
-            }
-
-            store.Delete();
-
-            // Clear all MSAL token caches (file + platform-specific secure storage)
-            await TokenCacheManager.ClearAllCachesAsync();
-
-            // Clear secure credential store
-            var credentialStore = localProvider.GetRequiredService<ISecureCredentialStore>();
-            await credentialStore.ClearAsync(cancellationToken);
-
-            Console.Error.WriteLine("Authentication profiles, token cache, and stored credentials removed");
-
-            return ExitCodes.Success;
+            var result = await localProvider.GetRequiredService<IProfileService>().ClearAllAsync(cancellationToken);
+            return ReportClear(result, Console.Error);
         }
         catch (Exception ex)
         {
             Console.Error.WriteLine($"Error: {ex.Message}");
-            return ExitCodes.Failure;
+            return ExceptionMapper.ToExitCode(ex);
         }
+    }
+
+    internal static int ReportClear(ClearAllResult result, TextWriter status)
+    {
+        var tokensCleared = result.TokenCacheError == null;
+        var credentialsCleared = result.CredentialStoreError == null;
+        if (result.HadProfiles)
+        {
+            status.WriteLine(tokensCleared ? "Authentication profiles and token cache removed" : "Authentication profiles removed");
+            if (credentialsCleared)
+                status.WriteLine("Stored credentials removed");
+        }
+        else
+        {
+            status.WriteLine("No profiles to clear.");
+            if (tokensCleared && credentialsCleared)
+                status.WriteLine("No saved sign-in tokens or stored credentials are left.");
+        }
+
+        // Without a profile or a token cache file nothing shows that something was saved, for example in a container
+        // that has no usable keyring. The command says so and still succeeds there, as it always did.
+        var failed = result.HadProfiles || result.HadTokenCache;
+        var exitCode = ExitCodes.Success;
+        foreach (var error in new[] { result.TokenCacheError, result.CredentialStoreError }.OfType<Exception>())
+        {
+            status.WriteLine($"{(failed ? "Error" : "Warning")}: {error.Message}");
+            if (failed && exitCode == ExitCodes.Success)
+                exitCode = ExceptionMapper.ToExitCode(error);
+        }
+
+        return exitCode;
     }
 
     #endregion
@@ -1260,7 +1245,7 @@ public static class AuthCommandGroup
             {
                 if (outputFormat == OutputFormat.Json)
                 {
-                    Console.WriteLine("{\"active\": null}");
+                    new JsonOutputWriter().WriteSuccess(new { });
                 }
                 else
                 {
@@ -1329,12 +1314,7 @@ public static class AuthCommandGroup
                     }
                 };
 
-                var jsonOutput = System.Text.Json.JsonSerializer.Serialize(output, new System.Text.Json.JsonSerializerOptions
-                {
-                    WriteIndented = true,
-                    DefaultIgnoreCondition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull
-                });
-                Console.WriteLine(jsonOutput);
+                new JsonOutputWriter().WriteSuccess(output);
             }
             else
             {
@@ -1451,8 +1431,8 @@ public static class AuthCommandGroup
         }
         catch (Exception ex)
         {
-            Console.Error.WriteLine($"Error: {ex.Message}");
-            return ExitCodes.Failure;
+            ServiceFactory.CreateOutputWriter(outputFormat).WriteError(ExceptionMapper.Map(ex));
+            return ExceptionMapper.ToExitCode(ex);
         }
     }
 
@@ -1468,9 +1448,13 @@ public static class AuthCommandGroup
         nameOption.Validators.Add(result =>
         {
             var name = result.GetValue(nameOption);
-            if (string.IsNullOrEmpty(name)) return;
+            if (name is null) return;
 
-            if (name.Length > 30)
+            if (string.IsNullOrWhiteSpace(name))
+            {
+                result.AddError("Profile name cannot be blank");
+            }
+            else if (name.Length > 30)
             {
                 result.AddError("Profile name cannot exceed 30 characters");
             }

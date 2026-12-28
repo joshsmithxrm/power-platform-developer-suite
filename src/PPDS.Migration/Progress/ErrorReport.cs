@@ -7,7 +7,7 @@ namespace PPDS.Migration.Progress
     /// <summary>
     /// Comprehensive error report for import operations.
     /// </summary>
-    public class ImportErrorReport
+    internal class ImportErrorReport
     {
         /// <summary>
         /// Gets or sets the schema version of this report.
@@ -109,7 +109,7 @@ namespace PPDS.Migration.Progress
     /// <summary>
     /// Summary statistics for an import operation.
     /// </summary>
-    public class ImportErrorSummary
+    internal class ImportErrorSummary
     {
         /// <summary>
         /// Gets or sets the total number of records attempted.
@@ -122,9 +122,19 @@ namespace PPDS.Migration.Progress
         public int SuccessCount { get; set; }
 
         /// <summary>
-        /// Gets or sets the number of failed records.
+        /// Gets or sets the number of records with a failure, each counted once:
+        /// <see cref="RecordsFailed"/> plus <see cref="RecordsIncomplete"/>.
         /// </summary>
         public int FailureCount { get; set; }
+
+        /// <summary>Records whose own write was rejected.</summary>
+        public int RecordsFailed { get; set; }
+
+        /// <summary>
+        /// Records that were written, and are counted in <see cref="RecordsImported"/>, but missed a deferred lookup,
+        /// file upload, state or status change or duplicate rule publication.
+        /// </summary>
+        public int? RecordsIncomplete { get; set; }
 
         /// <summary>
         /// Gets or sets writes known not to have run, excluded from the attempted total.
@@ -173,7 +183,7 @@ namespace PPDS.Migration.Progress
     /// <summary>
     /// Per-entity error summary.
     /// </summary>
-    public class EntityErrorSummary
+    internal class EntityErrorSummary
     {
         /// <summary>
         /// Gets or sets the entity logical name.
@@ -186,7 +196,7 @@ namespace PPDS.Migration.Progress
         public int TotalRecords { get; set; }
 
         /// <summary>
-        /// Gets or sets the failure count for this entity.
+        /// Gets or sets the number of records of this entity with a failure, each counted once.
         /// </summary>
         public int FailureCount { get; set; }
 
@@ -199,8 +209,13 @@ namespace PPDS.Migration.Progress
     /// <summary>
     /// Detailed error information for a single record.
     /// </summary>
-    public class DetailedError
+    internal class DetailedError
     {
+        /// <summary>
+        /// Gets or sets the import phase that failed, by the name of its <see cref="MigrationPhase"/>.
+        /// </summary>
+        public string Phase { get; set; } = string.Empty;
+
         /// <summary>
         /// Gets or sets the entity logical name.
         /// </summary>
@@ -249,13 +264,20 @@ namespace PPDS.Migration.Progress
         /// A match alone does not establish why a write failed.
         /// </summary>
         public IReadOnlyList<BatchFailureDiagnostic>? Diagnostics { get; set; }
+
+        /// <summary>
+        /// Gets or sets the batch that Dataverse refused as a whole with this one error; null when the error is about this
+        /// record alone.
+        /// </summary>
+        [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+        public RefusedBatch? RefusedBatch { get; set; }
     }
 
     /// <summary>
     /// Manifest of failed records for retry operations.
     /// Can be used as input filter for subsequent import.
     /// </summary>
-    public class RetryManifest
+    internal class RetryManifest
     {
         /// <summary>
         /// Gets or sets the schema version of this manifest.

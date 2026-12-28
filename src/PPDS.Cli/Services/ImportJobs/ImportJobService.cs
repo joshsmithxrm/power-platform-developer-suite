@@ -6,6 +6,7 @@ using System.Threading.Tasks;
 using Microsoft.Extensions.Logging;
 using Microsoft.Xrm.Sdk;
 using Microsoft.Xrm.Sdk.Query;
+using PPDS.Cli.Infrastructure.Errors;
 using PPDS.Dataverse.Generated;
 using PPDS.Dataverse.Models;
 using PPDS.Dataverse.Pooling;
@@ -168,7 +169,7 @@ public class ImportJobService : IImportJobService
 
             if (job == null)
             {
-                throw new InvalidOperationException($"Import job {importJobId} not found.");
+                throw new PpdsException(ErrorCodes.Operation.NotFound, $"Import job {importJobId} not found.");
             }
 
             onProgress?.Invoke(job);

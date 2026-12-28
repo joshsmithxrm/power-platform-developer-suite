@@ -11,6 +11,12 @@ public static class FormErrorCodes
     /// <summary>No form matching the given name and entity was found.</summary>
     public const string FormNotFound = "Forms.FormNotFound";
 
+    /// <summary>More than one form has the name; use the form's id.</summary>
+    public const string AmbiguousForm = "Forms.AmbiguousForm";
+
+    /// <summary>More than one tab or section has the label; use its id.</summary>
+    public const string AmbiguousElement = "Forms.AmbiguousElement";
+
     /// <summary>The draft could not be updated with its original row version.</summary>
     public const string StaleDraft = "Forms.StaleDraft";
 
@@ -73,9 +79,6 @@ public static class FormErrorCodes
 
     /// <summary>An explicitly requested publication failed after the form XML step (the form XML may already have been written; the message says).</summary>
     public const string PublicationFailed = "Forms.PublicationFailed";
-
-    /// <summary>A table publication could not be prepared (reading or checking the form failed); nothing was written or published.</summary>
-    public const string PublicationPreparationFailed = "Forms.PublicationPreparationFailed";
 
     /// <summary>A tab with the same generated name already exists in the form.</summary>
     public const string DuplicateTabName = "Forms.DuplicateTabName";

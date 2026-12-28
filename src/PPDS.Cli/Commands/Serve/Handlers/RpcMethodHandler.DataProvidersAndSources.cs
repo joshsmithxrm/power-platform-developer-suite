@@ -38,8 +38,8 @@ using PPDS.Cli.Services.WebResources;
 using PPDS.Cli.Services;
 using PPDS.Cli.Services.Query;
 using PPDS.Dataverse.Sql.Intellisense;
-using PPDS.Query.Intellisense;
-using PPDS.Query.Parsing;
+using PPDS.Cli.Services.Query.Intellisense;
+using PPDS.Cli.Services.Query.Parsing;
 using System.Threading;
 using StreamJsonRpc;
 
@@ -71,13 +71,7 @@ public partial class RpcMethodHandler
         string? profileName = null,
         CancellationToken cancellationToken = default)
     {
-        Guid? dataSourceGuid = null;
-        if (!string.IsNullOrWhiteSpace(dataSourceId))
-        {
-            if (!Guid.TryParse(dataSourceId, out var dsGuid))
-                throw new RpcException(ErrorCodes.Validation.RequiredField, "The 'dataSourceId' parameter must be a valid GUID");
-            dataSourceGuid = dsGuid;
-        }
+        var dataSourceGuid = ReadOptionalRecordId(dataSourceId, nameof(dataSourceId));
 
         return await WithProfileAndEnvironmentAsync(profileName, environmentUrl, async (sp, ct) =>
         {
@@ -104,6 +98,7 @@ public partial class RpcMethodHandler
     {
         if (string.IsNullOrWhiteSpace(nameOrId))
             throw new RpcException(ErrorCodes.Validation.RequiredField, "The 'nameOrId' parameter is required");
+        RefuseDamagedRecordId(nameOrId, nameof(nameOrId));
 
         return await WithProfileAndEnvironmentAsync(profileName, environmentUrl, async (sp, ct) =>
         {
@@ -115,133 +110,6 @@ public partial class RpcMethodHandler
             {
                 Provider = MapDataProviderToDto(provider)
             };
-        }, cancellationToken);
-    }
-
-    /// <summary>
-    /// Registers a new data provider with plugin operation bindings.
-    /// Maps to: ppds data-providers register --json
-    /// </summary>
-    [JsonRpcMethod("dataProviders/register")]
-    public async Task<DataProvidersRegisterResponse> DataProvidersRegisterAsync(
-        string name,
-        string dataSourceId,
-        string? retrievePlugin = null,
-        string? retrieveMultiplePlugin = null,
-        string? createPlugin = null,
-        string? updatePlugin = null,
-        string? deletePlugin = null,
-        string? environmentUrl = null,
-        string? profileName = null,
-        CancellationToken cancellationToken = default)
-    {
-        if (string.IsNullOrWhiteSpace(name))
-            throw new RpcException(ErrorCodes.Validation.RequiredField, "The 'name' parameter is required");
-        if (string.IsNullOrWhiteSpace(dataSourceId) || !Guid.TryParse(dataSourceId, out var dataSourceGuid))
-            throw new RpcException(ErrorCodes.Validation.RequiredField, "The 'dataSourceId' parameter must be a valid GUID");
-
-        static Guid? ParseOptionalGuid(string? value, string paramName)
-        {
-            if (string.IsNullOrWhiteSpace(value)) return null;
-            if (!Guid.TryParse(value, out var g))
-                throw new RpcException(ErrorCodes.Validation.RequiredField, $"The '{paramName}' parameter must be a valid GUID");
-            return g;
-        }
-
-        var retrieveGuid = ParseOptionalGuid(retrievePlugin, "retrievePlugin");
-        var retrieveMultipleGuid = ParseOptionalGuid(retrieveMultiplePlugin, "retrieveMultiplePlugin");
-        var createGuid = ParseOptionalGuid(createPlugin, "createPlugin");
-        var updateGuid = ParseOptionalGuid(updatePlugin, "updatePlugin");
-        var deleteGuid = ParseOptionalGuid(deletePlugin, "deletePlugin");
-
-        return await WithProfileAndEnvironmentAsync(profileName, environmentUrl, async (sp, ct) =>
-        {
-            var service = sp.GetRequiredService<IDataProviderService>();
-            var newId = await service.RegisterDataProviderAsync(
-                new DataProviderRegistration(
-                    name,
-                    dataSourceGuid,
-                    retrieveGuid,
-                    retrieveMultipleGuid,
-                    createGuid,
-                    updateGuid,
-                    deleteGuid),
-                ct);
-
-            return new DataProvidersRegisterResponse { Id = newId.ToString() };
-        }, cancellationToken);
-    }
-
-    /// <summary>
-    /// Updates plugin bindings on an existing data provider.
-    /// Maps to: ppds data-providers update --json
-    /// </summary>
-    [JsonRpcMethod("dataProviders/update")]
-    public async Task<DataProvidersUpdateResponse> DataProvidersUpdateAsync(
-        string id,
-        string? retrievePlugin = null,
-        string? retrieveMultiplePlugin = null,
-        string? createPlugin = null,
-        string? updatePlugin = null,
-        string? deletePlugin = null,
-        string? environmentUrl = null,
-        string? profileName = null,
-        CancellationToken cancellationToken = default)
-    {
-        if (string.IsNullOrWhiteSpace(id) || !Guid.TryParse(id, out var providerId))
-            throw new RpcException(ErrorCodes.Validation.RequiredField, "The 'id' parameter must be a valid GUID");
-
-        static Guid? ParseOptionalGuid(string? value, string paramName)
-        {
-            if (string.IsNullOrWhiteSpace(value)) return null;
-            if (!Guid.TryParse(value, out var g))
-                throw new RpcException(ErrorCodes.Validation.RequiredField, $"The '{paramName}' parameter must be a valid GUID");
-            return g;
-        }
-
-        var retrieveGuid = ParseOptionalGuid(retrievePlugin, "retrievePlugin");
-        var retrieveMultipleGuid = ParseOptionalGuid(retrieveMultiplePlugin, "retrieveMultiplePlugin");
-        var createGuid = ParseOptionalGuid(createPlugin, "createPlugin");
-        var updateGuid = ParseOptionalGuid(updatePlugin, "updatePlugin");
-        var deleteGuid = ParseOptionalGuid(deletePlugin, "deletePlugin");
-
-        return await WithProfileAndEnvironmentAsync(profileName, environmentUrl, async (sp, ct) =>
-        {
-            var service = sp.GetRequiredService<IDataProviderService>();
-            await service.UpdateDataProviderAsync(
-                providerId,
-                new DataProviderUpdateRequest(
-                    retrieveGuid,
-                    retrieveMultipleGuid,
-                    createGuid,
-                    updateGuid,
-                    deleteGuid),
-                ct);
-
-            return new DataProvidersUpdateResponse { Success = true };
-        }, cancellationToken);
-    }
-
-    /// <summary>
-    /// Unregisters a data provider.
-    /// Maps to: ppds data-providers unregister --json
-    /// </summary>
-    [JsonRpcMethod("dataProviders/unregister")]
-    public async Task<DataProvidersUnregisterResponse> DataProvidersUnregisterAsync(
-        string id,
-        string? environmentUrl = null,
-        string? profileName = null,
-        CancellationToken cancellationToken = default)
-    {
-        if (string.IsNullOrWhiteSpace(id) || !Guid.TryParse(id, out var providerId))
-            throw new RpcException(ErrorCodes.Validation.RequiredField, "The 'id' parameter must be a valid GUID");
-
-        return await WithProfileAndEnvironmentAsync(profileName, environmentUrl, async (sp, ct) =>
-        {
-            var service = sp.GetRequiredService<IDataProviderService>();
-            await service.UnregisterDataProviderAsync(providerId, ct);
-
-            return new DataProvidersUnregisterResponse { Success = true };
         }, cancellationToken);
     }
 
@@ -296,6 +164,7 @@ public partial class RpcMethodHandler
     {
         if (string.IsNullOrWhiteSpace(nameOrId))
             throw new RpcException(ErrorCodes.Validation.RequiredField, "The 'nameOrId' parameter is required");
+        RefuseDamagedRecordId(nameOrId, nameof(nameOrId));
 
         return await WithProfileAndEnvironmentAsync(profileName, environmentUrl, async (sp, ct) =>
         {
@@ -307,71 +176,6 @@ public partial class RpcMethodHandler
             {
                 DataSource = MapDataSourceToDto(source)
             };
-        }, cancellationToken);
-    }
-
-    /// <summary>
-    /// Registers a new data source entity.
-    /// Maps to: ppds data-sources register --json
-    /// </summary>
-    [JsonRpcMethod("dataSources/register")]
-    public async Task<DataSourcesRegisterResponse> DataSourcesRegisterAsync(
-        string name,
-        string? environmentUrl = null,
-        string? profileName = null,
-        CancellationToken cancellationToken = default)
-    {
-        if (string.IsNullOrWhiteSpace(name))
-            throw new RpcException(ErrorCodes.Validation.RequiredField, "The 'name' parameter is required");
-
-        return await WithProfileAndEnvironmentAsync(profileName, environmentUrl, async (sp, ct) =>
-        {
-            var service = sp.GetRequiredService<IDataProviderService>();
-            var newId = await service.RegisterDataSourceAsync(
-                new DataSourceRegistration(name),
-                ct);
-
-            return new DataSourcesRegisterResponse { Id = newId.ToString() };
-        }, cancellationToken);
-    }
-
-    /// <summary>
-    /// Rejects updates — entitydatasource has no mutable attributes.
-    /// The logical name is assigned at creation time and cannot be changed.
-    /// </summary>
-    [JsonRpcMethod("dataSources/update")]
-    public Task<DataSourcesUpdateResponse> DataSourcesUpdateAsync(
-        string id,
-        string? environmentUrl = null,
-        string? profileName = null,
-        CancellationToken cancellationToken = default)
-    {
-        throw new RpcException(
-            ErrorCodes.Validation.InvalidArguments,
-            "Data sources have no mutable attributes. To rename, unregister and re-register.");
-    }
-
-    /// <summary>
-    /// Unregisters a data source and cascade-deletes all child data providers.
-    /// Maps to: ppds data-sources unregister --json
-    /// </summary>
-    [JsonRpcMethod("dataSources/unregister")]
-    public async Task<DataSourcesUnregisterResponse> DataSourcesUnregisterAsync(
-        string id,
-        bool force = false,
-        string? environmentUrl = null,
-        string? profileName = null,
-        CancellationToken cancellationToken = default)
-    {
-        if (string.IsNullOrWhiteSpace(id) || !Guid.TryParse(id, out var sourceId))
-            throw new RpcException(ErrorCodes.Validation.RequiredField, "The 'id' parameter must be a valid GUID");
-
-        return await WithProfileAndEnvironmentAsync(profileName, environmentUrl, async (sp, ct) =>
-        {
-            var service = sp.GetRequiredService<IDataProviderService>();
-            await PassOnPpdsErrorsAsync(() => service.UnregisterDataSourceAsync(sourceId, force, ct));
-
-            return new DataSourcesUnregisterResponse { Success = true };
         }, cancellationToken);
     }
 
@@ -433,24 +237,6 @@ public class DataProviderDto
     public bool IsManaged { get; set; }
 }
 
-public class DataProvidersRegisterResponse
-{
-    [JsonPropertyName("id")]
-    public string Id { get; set; } = "";
-}
-
-public class DataProvidersUpdateResponse
-{
-    [JsonPropertyName("success")]
-    public bool Success { get; set; }
-}
-
-public class DataProvidersUnregisterResponse
-{
-    [JsonPropertyName("success")]
-    public bool Success { get; set; }
-}
-
 // ── Data Sources DTOs ─────────────────────────────────────────────────────────
 
 public class DataSourcesListResponse
@@ -472,22 +258,4 @@ public class DataSourceDto
 
     [JsonPropertyName("name")]
     public string Name { get; set; } = "";
-}
-
-public class DataSourcesRegisterResponse
-{
-    [JsonPropertyName("id")]
-    public string Id { get; set; } = "";
-}
-
-public class DataSourcesUpdateResponse
-{
-    [JsonPropertyName("success")]
-    public bool Success { get; set; }
-}
-
-public class DataSourcesUnregisterResponse
-{
-    [JsonPropertyName("success")]
-    public bool Success { get; set; }
 }

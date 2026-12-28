@@ -1,12 +1,13 @@
 using System.CommandLine;
-using System.Text.Json;
+using System.Text.Json.Serialization;
 using Microsoft.Extensions.DependencyInjection;
 using PPDS.Cli.Infrastructure;
 using PPDS.Cli.Infrastructure.Errors;
+using PPDS.Cli.Infrastructure.Output;
 using PPDS.Cli.Infrastructure.Progress;
-using PPDS.Cli.Infrastructure.Safety;
 using PPDS.Cli.Services.Data;
 using PPDS.Dataverse.BulkOperations;
+using PPDS.Dataverse.Security;
 
 namespace PPDS.Cli.Commands.Data;
 
@@ -16,19 +17,13 @@ namespace PPDS.Cli.Commands.Data;
 /// </summary>
 public static class TruncateCommand
 {
-    private static readonly JsonSerializerOptions JsonOptions = new()
-    {
-        WriteIndented = true,
-        PropertyNamingPolicy = JsonNamingPolicy.CamelCase
-    };
-
     public static Command Create() => Create(null);
 
     /// <summary>Creates the command; tests pass <paramref name="providerFactory"/> to supply the services.</summary>
     internal static Command Create(
         Func<string?, string?, GlobalOptionValues, CancellationToken, Task<ServiceProvider>>? providerFactory)
     {
-        var entityOption = new Option<string>("--entity", "-e")
+        var entityOption = new Option<string>("--entity")
         {
             Description = "Entity logical name to truncate (delete ALL records)",
             Required = true
@@ -60,8 +55,8 @@ public static class TruncateCommand
 
         var batchSizeOption = new Option<int>("--batch-size")
         {
-            Description = "Records per delete batch (default: 1000)",
-            DefaultValueFactory = _ => 1000
+            Description = "Records per delete batch (default: 100)",
+            DefaultValueFactory = _ => 100
         };
         batchSizeOption.Validators.Add(result =>
         {
@@ -84,11 +79,7 @@ public static class TruncateCommand
             DefaultValueFactory = _ => false
         };
 
-        var continueOnErrorOption = new Option<bool>("--continue-on-error")
-        {
-            Description = "Continue deleting on individual record failures (a record that fails is not retried in the same run)",
-            DefaultValueFactory = _ => true
-        };
+        var continueOnErrorOption = DataWriteOutcome.CreateContinueOnErrorOption();
 
         var command = new Command("truncate", "Delete ALL records from an entity (DANGEROUS - use with caution)")
         {
@@ -100,7 +91,8 @@ public static class TruncateCommand
             bypassFlowsOption,
             continueOnErrorOption,
             DataCommandGroup.ProfileOption,
-            DataCommandGroup.EnvironmentOption
+            DataCommandGroup.EnvironmentOption,
+            EnvironmentConfirmation.Option
         };
 
         GlobalOptions.AddToCommand(command);
@@ -162,11 +154,16 @@ public static class TruncateCommand
                     cancellationToken)
                 : await providerFactory(profileName, environment, globalOptions, cancellationToken);
 
+            // --force only skips the question about the records.
+            if (!dryRun)
+                await EnvironmentConfirmation.EnsureAsync(serviceProvider, "data.truncate", globalOptions, cancellationToken);
+
             var connectionInfo = serviceProvider.GetRequiredService<ResolvedConnectionInfo>();
             var truncateService = serviceProvider.GetRequiredService<IDataTruncateService>();
 
             // Count records
-            var count = await truncateService.CountRecordsAsync(entity, cancellationToken);
+            var count = await truncateService.CountRecordsAsync(
+                entity, globalOptions.IsJsonMode ? null : new ConsoleTruncateProgress(), cancellationToken);
 
             if (count == 0)
             {
@@ -198,29 +195,30 @@ public static class TruncateCommand
             // Dry-run mode: show what would be deleted and exit
             if (dryRun)
             {
+                var previewed = await EnvironmentConfirmation.DescribeAsync(serviceProvider, cancellationToken);
                 if (globalOptions.IsJsonMode)
                 {
                     WriteJsonResult(new TruncateResult
                     {
                         Success = true,
                         DryRun = true,
+                        Environment = previewed,
                         Entity = entity,
                         RecordCount = count
                     });
                 }
                 else
                 {
+                    previewed.Write();
                     Console.Error.WriteLine("[Dry-Run] No records deleted.");
                 }
                 return ExitCodes.Success;
             }
 
-            serviceProvider.GetRequiredService<IShakedownGuard>().EnsureCanMutate("data.truncate");
-
             // Confirmation prompt (unless --force)
             if (!force)
             {
-                if (!Console.IsInputRedirected)
+                if (!DataCommandGroup.IsInputRedirected())
                 {
                     Console.ForegroundColor = ConsoleColor.Yellow;
                     Console.Error.WriteLine($"WARNING: This will permanently delete ALL {count:N0} records from '{entity}'.");
@@ -241,9 +239,9 @@ public static class TruncateCommand
                 }
                 else
                 {
-                    WriteError(globalOptions, "CONFIRMATION_REQUIRED",
+                    WriteError(globalOptions, ErrorCodes.Operation.ConfirmationRequired,
                         "Use --force to skip confirmation in non-interactive mode");
-                    return ExitCodes.InvalidArguments;
+                    return ExitCodes.ConfirmationRequired;
                 }
             }
 
@@ -256,6 +254,7 @@ public static class TruncateCommand
 
             // Each record is attempted at most once: the run ends when no record is left that it has not attempted, or
             // when a pass deletes nothing (#1922).
+            using var writing = CommandCancellation.Writing();
             var result = await truncateService.TruncateAsync(
                 entity,
                 new DataTruncateOptions
@@ -281,7 +280,18 @@ public static class TruncateCommand
                 WriteJsonResult(new TruncateResult
                 {
                     Success = result.IsSuccess,
+                    Error = CodeOf(result) is { } code ? StructuredError.Create(code, DescribeFailure(result), debug: globalOptions.Debug) : null,
+                    Errors = result.Errors.Take(MaxFailedIdsInOutput).Select(e => new TruncateError
+                    {
+                        RecordId = e.RecordId,
+                        IsUnconfirmed = e.IsUnconfirmed,
+                        ErrorCode = DataWriteOutcome.CodeOf(e),
+                        Message = ConnectionStringRedactor.RedactExceptionMessage(e.Message),
+                        RefusedBatch = e.RefusedBatch
+                    }).ToList(),
+                    ErrorsOmitted = Math.Max(0, result.Errors.Count - MaxFailedIdsInOutput),
                     Entity = entity,
+                    RecordCount = count,
                     DeletedCount = result.DeletedCount,
                     FailedCount = result.FailedCount,
                     NotAttemptedCount = result.NotAttemptedCount,
@@ -304,48 +314,58 @@ public static class TruncateCommand
 
             return ToExitCode(result);
         }
-        catch (OperationCanceledException)
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
             if (!globalOptions.IsJsonMode)
             {
                 Console.Error.WriteLine();
                 Console.Error.WriteLine("Truncate cancelled.");
             }
-            return ExitCodes.Failure;
-        }
-        catch (Exception ex)
-        {
-            var error = ExceptionMapper.Map(ex, context: "truncating entity", debug: globalOptions.Debug);
-            if (globalOptions.IsJsonMode)
-            {
-                Console.WriteLine(JsonSerializer.Serialize(new { success = false, error }, JsonOptions));
-            }
             else
             {
-                Console.Error.WriteLine($"Error: {error.Message}");
-                if (globalOptions.Debug && !string.IsNullOrEmpty(error.Details))
-                {
-                    Console.Error.WriteLine(error.Details);
-                }
+                WriteError(globalOptions, ErrorCodes.Operation.Cancelled, "Truncate cancelled.");
             }
+            return ExitCodes.Failure;
+        }
+        catch (Exception stop)
+        {
+            // Nothing was deleted yet: from the first pass on, the service returns what it did.
+            var ex = DataCommandFailure.Name(stop, "Truncate", cancellationToken);
+            var error = ExceptionMapper.Map(ex, context: "truncating entity", debug: globalOptions.Debug);
+            ServiceFactory.CreateOutputWriter(globalOptions).WriteError(error);
             return ExceptionMapper.ToExitCode(ex);
         }
     }
 
-    /// <summary>
-    /// 0 when the table was emptied with no failure; 2 when the counts are not certain; otherwise 1 (records failed or
-    /// were not attempted).
-    /// </summary>
     /// <summary>The most failed ids the JSON output lists; <c>failedIdsOmitted</c> counts the rest.</summary>
     internal const int MaxFailedIdsInOutput = 100;
 
-    internal static int ToExitCode(DataTruncateResult result) => result switch
+    /// <summary>
+    /// The error code of a run that returned its counts, or null when the table was emptied. The exit code follows it, as
+    /// for the other data commands: 2 when it was cancelled, 12 when Dataverse did not answer for a delete, the exit code
+    /// of what broke the run off, and otherwise 1.
+    /// </summary>
+    internal static string? CodeOf(DataTruncateResult result) => result switch
     {
-        { IsSuccess: true } => ExitCodes.Success,
-        { StopReason: DataTruncateStopReason.DeletedRecordReadAgain or DataTruncateStopReason.Cancelled
-            or DataTruncateStopReason.Interrupted } => ExitCodes.Failure,
-        _ => ExitCodes.PartialSuccess
+        { IsSuccess: true } => null,
+        { StopReason: DataTruncateStopReason.Cancelled } => ErrorCodes.Operation.Cancelled,
+        { UnconfirmedCount: > 0 } => ErrorCodes.Data.WriteUnconfirmed,
+        { StopReason: DataTruncateStopReason.Interrupted } => DataCommandFailure.AfterWrites(result.InterruptionCode ?? ErrorCodes.Operation.Internal),
+        { StopReason: DataTruncateStopReason.DeletedRecordReadAgain } => ErrorCodes.Query.ExecutionFailed,
+        _ => ErrorCodes.Operation.PartialFailure
     };
+
+    /// <summary>The exit code of <see cref="CodeOf"/>.</summary>
+    internal static int ToExitCode(DataTruncateResult result) =>
+        CodeOf(result) is { } code ? ErrorExitCodes.Of(code) : ExitCodes.Success;
+
+    private static string DescribeFailure(DataTruncateResult result)
+    {
+        var stop = DescribeStop(result) ?? "Records remain.";
+        return result.Errors.FirstOrDefault(e => !e.IsUnconfirmed && !string.IsNullOrWhiteSpace(e.Message)) is { } first
+            ? $"{stop} First error: {first.Message}"
+            : stop;
+    }
 
     internal static string? DescribeStop(DataTruncateResult result)
     {
@@ -366,20 +386,23 @@ public static class TruncateCommand
             "Some records were never attempted.",
         DataTruncateStopReason.Completed when result.FailedCount > 0 =>
             "Every record of the table was attempted once; the records that failed were not retried and remain.",
+        DataTruncateStopReason.Completed when result.RemainingCount is null =>
+            "Every record that was found was deleted, but the records left could not be counted. Look at the table to see " +
+            "whether it is empty.",
         DataTruncateStopReason.Completed =>
             "Every record of the table was attempted once, but records remain (for example, created during the run). " +
             "Run the command again to delete them.",
         DataTruncateStopReason.Cancelled =>
-            "Cancelled: the counts above are what was deleted before the cancellation; the records after it were not " +
+            "Cancelled: the counts are what was deleted before the cancellation; any records after it were not " +
             "attempted and remain.",
         DataTruncateStopReason.Interrupted =>
-            $"Stopped: a read or a delete failed ({result.InterruptionCode}); the counts above are what was deleted " +
-            "before it, and the records after it were not attempted and remain.",
+            $"Stopped: a read or a delete failed ({result.InterruptionCode}); the counts are what was deleted " +
+            "before it, and any records after it were not attempted and remain.",
         DataTruncateStopReason.StoppedOnError =>
-            "Stopped at the first pass with a failure (--continue-on-error false); the records after it were not " +
-            "attempted and remain.",
+            "Stopped at the first error; the records not attempted by then remain. Use --continue-on-error " +
+            "to go on with the other records.",
         DataTruncateStopReason.DeletedRecordReadAgain =>
-            "Stopped: a record already attempted was read again, so the counts above are not certain. Records remain.",
+            "Stopped: a record already attempted was read again, so the counts are not certain. Records remain.",
         DataTruncateStopReason.PagingUnavailable =>
             "Stopped: Dataverse returned no way to read past the last page, so records that were not attempted may " +
             "remain. Run the command again.",
@@ -389,15 +412,26 @@ public static class TruncateCommand
     /// <summary>Renders the truncate progress on stderr.</summary>
     private sealed class ConsoleTruncateProgress : IProgressReporter
     {
+        private bool _lineOpen;
+
         public void ReportProgress(ProgressSnapshot snapshot)
-            => Console.Error.Write(
+        {
+            _lineOpen = true;
+            Console.Error.Write(
                 $"\r  Processed: {snapshot.CurrentItem:N0} of {snapshot.TotalItems:N0} | {snapshot.RecordsPerSecond ?? 0:F0}/s");
+        }
 
         public void ReportPhase(string phase, string? detail = null) { }
 
         public void ReportWarning(string message) => Console.Error.WriteLine(message);
 
-        public void ReportInfo(string message) => Console.Error.WriteLine(message);
+        public void ReportInfo(string message)
+        {
+            // The count of what is left can report after the progress line.
+            if (_lineOpen) Console.Error.WriteLine();
+            _lineOpen = false;
+            Console.Error.WriteLine(message);
+        }
     }
 
     /// <summary>
@@ -452,13 +486,14 @@ public static class TruncateCommand
             Console.Error.WriteLine();
             Console.Error.WriteLine("Errors:");
 
+            // By Dataverse's number too, so that each reason is shown
             var groupedErrors = result.Errors
-                .GroupBy(e => e.ErrorCode)
+                .GroupBy(e => (Code: DataWriteOutcome.CodeOf(e), e.ErrorCode))
                 .OrderByDescending(g => g.Count());
 
             foreach (var group in groupedErrors.Take(5))
             {
-                Console.Error.WriteLine($"  {group.Key}: {group.Count()} occurrence(s)");
+                Console.Error.WriteLine($"  {group.Key.Code}: {group.Count()} occurrence(s)");
                 foreach (var error in group.Take(3))
                 {
                     Console.Error.WriteLine($"    [{error.RecordId}] {error.Message}");
@@ -476,31 +511,22 @@ public static class TruncateCommand
         }
     }
 
-    private static void WriteJsonResult(TruncateResult result)
-    {
-        Console.WriteLine(JsonSerializer.Serialize(result, JsonOptions));
-    }
+    private static void WriteJsonResult(TruncateResult result) =>
+        new JsonOutputWriter().WriteResult(new CommandResult<TruncateResult> { Success = result.Success, Data = result, Error = result.Error });
 
-    private static void WriteError(GlobalOptionValues globalOptions, string code, string message)
-    {
-        if (globalOptions.IsJsonMode)
-        {
-            Console.WriteLine(JsonSerializer.Serialize(new
-            {
-                success = false,
-                error = new { code, message }
-            }, JsonOptions));
-        }
-        else
-        {
-            Console.Error.WriteLine($"Error: {message}");
-        }
-    }
+    private static void WriteError(GlobalOptionValues globalOptions, string code, string message) =>
+        ServiceFactory.CreateOutputWriter(globalOptions).WriteError(StructuredError.Create(code, message));
 
     private sealed class TruncateResult
     {
+        /// <summary>Written in the envelope, not in its data.</summary>
+        [JsonIgnore]
         public bool Success { get; init; }
+        /// <summary>Written in the envelope, not in its data.</summary>
+        [JsonIgnore]
+        public StructuredError? Error { get; init; }
         public bool DryRun { get; init; }
+        public PreviewedEnvironment? Environment { get; init; }
         public string? Entity { get; init; }
         public int RecordCount { get; init; }
         public int DeletedCount { get; init; }
@@ -511,10 +537,21 @@ public static class TruncateCommand
         public int UnconfirmedIdsOmitted { get; init; }
         public List<Guid>? FailedIds { get; init; }
         public int FailedIdsOmitted { get; init; }
+        public List<TruncateError>? Errors { get; init; }
+        public int ErrorsOmitted { get; init; }
         public int? RemainingCount { get; init; }
         public int? ConfirmedCount { get; init; }
         public int Passes { get; init; }
         public string? StopReason { get; init; }
         public double DurationMs { get; init; }
+    }
+
+    private sealed class TruncateError
+    {
+        public Guid? RecordId { get; init; }
+        public bool IsUnconfirmed { get; init; }
+        public string ErrorCode { get; init; } = "";
+        public string Message { get; init; } = "";
+        public RefusedBatch? RefusedBatch { get; init; }
     }
 }

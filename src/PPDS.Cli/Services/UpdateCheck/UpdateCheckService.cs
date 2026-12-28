@@ -53,6 +53,10 @@ public sealed class UpdateCheckService : IUpdateCheckService
 
     /// <summary>The version a stored check is compared with: the running one, whichever version stored the check.</summary>
     internal string RunningVersion { get; init; } = ErrorOutput.Version;
+
+    /// <summary>How the running CLI is installed. Only a global tool can update itself.</summary>
+    internal InstallLocation Install { get; init; } = InstallLocation.Current(InstallLocation.CliPackageId);
+
     internal Task BackgroundRefreshTask { get; private set; } = Task.CompletedTask;
 
     /// <summary>
@@ -174,8 +178,16 @@ public sealed class UpdateCheckService : IUpdateCheckService
         };
     }
 
+    /// <summary>Whether an answer from nuget.org is recent enough. One from the future, after a clock change, is not.</summary>
+    internal static bool IsFresh(DateTimeOffset checkedAt, DateTimeOffset now) =>
+        checkedAt <= now && now - checkedAt <= CacheTtl;
+
     /// <inheritdoc/>
-    public UpdateCheckResult? GetCachedResult()
+    public UpdateCheckResult? GetCachedResult() =>
+        GetLastKnownResult() is { } result && IsFresh(result.CheckedAt, Clock.GetUtcNow()) ? result : null;
+
+    /// <inheritdoc/>
+    public UpdateCheckResult? GetLastKnownResult()
     {
         try
         {
@@ -186,10 +198,6 @@ public sealed class UpdateCheckService : IUpdateCheckService
             var result = JsonSerializer.Deserialize<UpdateCheckResult>(json, JsonOptions);
 
             if (result is null)
-                return null;
-
-            // Honour TTL
-            if (Clock.GetUtcNow() - result.CheckedAt > CacheTtl)
                 return null;
 
             // Another version may have stored this check, so its own comparison is not used
@@ -287,13 +295,13 @@ public sealed class UpdateCheckService : IUpdateCheckService
         }
 
         // Step 2: Detect install type
-        if (!IsGlobalToolInstall())
+        if (Install.Kind != InstallKind.GlobalTool)
         {
+            var howTo = Install.HowToUpdate(target.Version ?? cached.CurrentVersion, target.UsePreRelease ? "--prerelease" : null);
             return new UpdateResult
             {
                 IsNonGlobalInstall = true,
-                ManualCommand = "dotnet tool update PPDS.Cli",
-                ErrorMessage = "PPDS is installed as a local tool. Update your tool manifest manually."
+                ErrorMessage = $"This PPDS is not the global .NET tool, so it can't update itself. To update, {howTo}"
             };
         }
 
@@ -311,7 +319,7 @@ public sealed class UpdateCheckService : IUpdateCheckService
         {
             throw new PpdsException(
                 ErrorCodes.UpdateCheck.DotnetNotFound,
-                "Cannot locate the dotnet runtime. Run manually: dotnet tool update PPDS.Cli -g");
+                "Cannot locate the dotnet runtime. Run in your home folder: dotnet tool update PPDS.Cli -g");
         }
 
         // Step 5: Spawn detached update via wrapper script
@@ -414,19 +422,6 @@ public sealed class UpdateCheckService : IUpdateCheckService
     }
 
     /// <summary>
-    /// Determines whether the CLI is running as a global dotnet tool by checking
-    /// if <see cref="AppContext.BaseDirectory"/> resides under <c>~/.dotnet/tools</c>.
-    /// </summary>
-    internal static bool IsGlobalToolInstall()
-    {
-        var baseDir = AppContext.BaseDirectory;
-        var dotnetToolsDir = Path.Combine(
-            System.Environment.GetFolderPath(System.Environment.SpecialFolder.UserProfile),
-            ".dotnet", "tools");
-        return baseDir.StartsWith(dotnetToolsDir, StringComparison.OrdinalIgnoreCase);
-    }
-
-    /// <summary>
     /// Resolves the full path to the <c>dotnet</c> executable.
     /// Uses <see cref="System.Runtime.InteropServices.RuntimeEnvironment.GetRuntimeDirectory"/>
     /// and navigates up 3 levels (avoiding <c>Process.MainModule</c> which returns the apphost shim).
@@ -478,6 +473,20 @@ public sealed class UpdateCheckService : IUpdateCheckService
         return null;
     }
 
+    /// <summary>How the update script is started. dotnet inherits the folder from it.</summary>
+    internal static ProcessStartInfo UpdateStartInfo(string scriptPath) => new()
+    {
+        FileName = SystemPrograms.Shell,
+        Arguments = OperatingSystem.IsWindows()
+            ? $"/c \"{scriptPath}\""
+            : scriptPath,
+        WorkingDirectory = SystemPrograms.DotnetWorkingFolder,
+        UseShellExecute = false,
+        CreateNoWindow = true,
+        RedirectStandardOutput = false,
+        RedirectStandardError = false
+    };
+
     /// <summary>
     /// Writes a platform-specific wrapper script and spawns it as a detached process.
     /// The script waits for the parent PID to exit, then runs dotnet tool update.
@@ -493,17 +502,7 @@ public sealed class UpdateCheckService : IUpdateCheckService
         var scriptPath = UpdateScriptWriter.WriteScript(
             dotnetPath, updateArgs, targetVersion, parentPid, _statusPath, _lockPath);
 
-        var psi = new ProcessStartInfo
-        {
-            FileName = OperatingSystem.IsWindows() ? "cmd.exe" : "/bin/sh",
-            Arguments = OperatingSystem.IsWindows()
-                ? $"/c \"{scriptPath}\""
-                : scriptPath,
-            UseShellExecute = false,
-            CreateNoWindow = true,
-            RedirectStandardOutput = false,
-            RedirectStandardError = false
-        };
+        var psi = UpdateStartInfo(scriptPath);
 
         // Write placeholder lock BEFORE Process.Start so a failure between
         // Start and PID-write does not leave an orphaned updater process

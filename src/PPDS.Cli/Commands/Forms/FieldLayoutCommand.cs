@@ -46,18 +46,19 @@ internal static class FieldLayoutCommand
                 await FormsCommandGroup.ConfirmEnvironmentAsync(provider, parsed.GetValue(FormsCommandGroup.ConfirmEnvironmentOption), ct);
                 if (!options.IsJsonMode) ConsoleHeader.WriteConnectedAs(provider.GetRequiredService<ResolvedConnectionInfo>());
                 var service = provider.GetRequiredService<IFormService>();
+                var warnings = new FormWarnings();
                 if (move)
                     await service.MoveFieldAsync(new(parsed.GetValue(entity)!, parsed.GetValue(form)!, parsed.GetValue(field)!,
-                        parsed.GetValue(from)!, parsed.GetValue(to)!, parsed.GetValue(before), parsed.GetValue(solution), parsed.GetValue(publish)), ct: ct);
+                        parsed.GetValue(from)!, parsed.GetValue(to)!, parsed.GetValue(before), parsed.GetValue(solution), parsed.GetValue(publish)), warnings, ct);
                 else
                     await service.ReorderFieldsStrictAsync(new(parsed.GetValue(entity)!, parsed.GetValue(form)!, parsed.GetValue(section)!,
-                        names, parsed.GetValue(solution), parsed.GetValue(publish)), ct: ct);
+                        names, parsed.GetValue(solution), parsed.GetValue(publish)), warnings, ct);
                 // Completion does not invent a write count: already-satisfied layouts may be no-ops.
                 var message = move ? "Field move request completed." : "Strict field reorder request completed.";
                 if (options.IsJsonMode)
                 {
-                    if (move) writer.WriteSuccess(new { field = parsed.GetValue(field), fromSection = parsed.GetValue(from), toSection = parsed.GetValue(to), beforeField = parsed.GetValue(before), message });
-                    else writer.WriteSuccess(new { section = parsed.GetValue(section), fields = names, message });
+                    if (move) writer.WriteSuccess(new { field = parsed.GetValue(field), fromSection = parsed.GetValue(from), toSection = parsed.GetValue(to), beforeField = parsed.GetValue(before), message, warnings = warnings.ForJson });
+                    else writer.WriteSuccess(new { section = parsed.GetValue(section), fields = names, message, warnings = warnings.ForJson });
                 }
                 else Console.Error.WriteLine(message);
                 return ExitCodes.Success;

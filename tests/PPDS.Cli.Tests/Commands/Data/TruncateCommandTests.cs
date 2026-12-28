@@ -34,7 +34,6 @@ public class TruncateCommandTests
         var option = _command.Options.FirstOrDefault(o => o.Name == "--entity");
         Assert.NotNull(option);
         Assert.True(option.Required);
-        Assert.Contains("-e", option.Aliases);
     }
 
     [Fact]
@@ -99,7 +98,7 @@ public class TruncateCommandTests
     [Fact]
     public void Parse_WithShortEntityAlias_Succeeds()
     {
-        var result = _command.Parse("-e account");
+        var result = _command.Parse("--entity account");
         Assert.Empty(result.Errors);
     }
 
@@ -113,35 +112,35 @@ public class TruncateCommandTests
     [Fact]
     public void Parse_WithDryRun_Succeeds()
     {
-        var result = _command.Parse("-e account --dry-run");
+        var result = _command.Parse("--entity account --dry-run");
         Assert.Empty(result.Errors);
     }
 
     [Fact]
     public void Parse_WithForce_Succeeds()
     {
-        var result = _command.Parse("-e account --force");
+        var result = _command.Parse("--entity account --force");
         Assert.Empty(result.Errors);
     }
 
     [Fact]
     public void Parse_WithValidBatchSize_Succeeds()
     {
-        var result = _command.Parse("-e account --batch-size 500");
+        var result = _command.Parse("--entity account --batch-size 500");
         Assert.Empty(result.Errors);
     }
 
     [Fact]
     public void Parse_WithBatchSizeTooLow_HasError()
     {
-        var result = _command.Parse("-e account --batch-size 0");
+        var result = _command.Parse("--entity account --batch-size 0");
         Assert.NotEmpty(result.Errors);
     }
 
     [Fact]
     public void Parse_WithBatchSizeTooHigh_HasError()
     {
-        var result = _command.Parse("-e account --batch-size 1001");
+        var result = _command.Parse("--entity account --batch-size 1001");
         Assert.NotEmpty(result.Errors);
     }
 
@@ -151,28 +150,28 @@ public class TruncateCommandTests
     [InlineData("all")]
     public void Parse_WithBypassPlugins_ValidValues_Succeeds(string value)
     {
-        var result = _command.Parse($"-e account --bypass-plugins {value}");
+        var result = _command.Parse($"--entity account --bypass-plugins {value}");
         Assert.Empty(result.Errors);
     }
 
     [Fact]
     public void Parse_WithBypassPlugins_InvalidValue_HasError()
     {
-        var result = _command.Parse("-e account --bypass-plugins invalid");
+        var result = _command.Parse("--entity account --bypass-plugins invalid");
         Assert.NotEmpty(result.Errors);
     }
 
     [Fact]
     public void Parse_WithBypassFlows_Succeeds()
     {
-        var result = _command.Parse("-e account --bypass-flows");
+        var result = _command.Parse("--entity account --bypass-flows");
         Assert.Empty(result.Errors);
     }
 
     [Fact]
     public void Parse_WithContinueOnError_Succeeds()
     {
-        var result = _command.Parse("-e account --continue-on-error");
+        var result = _command.Parse("--entity account --continue-on-error");
         Assert.Empty(result.Errors);
     }
 
@@ -180,7 +179,7 @@ public class TruncateCommandTests
     public void Parse_WithAllOptions_Succeeds()
     {
         var result = _command.Parse(
-            "-e account --dry-run --force --batch-size 500 " +
+            "--entity account --dry-run --force --batch-size 500 " +
             "--bypass-plugins all --bypass-flows --continue-on-error");
         Assert.Empty(result.Errors);
     }
@@ -193,7 +192,7 @@ public class TruncateCommandTests
     public void Parse_WithEmptyEntityValue_HasError()
     {
         // Entity option with empty string should fail validation
-        var result = _command.Parse("-e \"\"");
+        var result = _command.Parse("--entity \"\"");
         Assert.NotEmpty(result.Errors);
     }
 
@@ -201,14 +200,14 @@ public class TruncateCommandTests
     public void Parse_WithEntityContainingSpaces_HasError()
     {
         // Entity names cannot have spaces
-        var result = _command.Parse("-e \"my entity\"");
+        var result = _command.Parse("--entity \"my entity\"");
         Assert.NotEmpty(result.Errors);
     }
 
     [Fact]
     public void Parse_WithValidEntityLogicalName_Succeeds()
     {
-        var result = _command.Parse("-e new_customentity");
+        var result = _command.Parse("--entity new_customentity");
         Assert.Empty(result.Errors);
     }
 

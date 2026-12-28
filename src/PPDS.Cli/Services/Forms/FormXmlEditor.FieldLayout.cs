@@ -119,7 +119,8 @@ internal static partial class FormXmlEditor
         return result;
     }
 
-    private static string? Binding(XElement cell) => (string?)cell.Element("control")?.Attribute("datafieldname") is { Length: > 0 } value ? value : null;
+    private static string? Binding(XElement cell) => cell.Element("control") is { } control && !IsQuickView(control)
+        && (string?)control.Attribute("datafieldname") is { Length: > 0 } value ? value : null;
     private static bool IsBinding(XElement cell, string field) => string.Equals(Binding(cell), field, StringComparison.OrdinalIgnoreCase);
     private static void RequireUnitSpan(XElement cell)
     {

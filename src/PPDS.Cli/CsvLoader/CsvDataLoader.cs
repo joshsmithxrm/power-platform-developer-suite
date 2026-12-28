@@ -1,3 +1,4 @@
+using PPDS.Cli.Infrastructure.Errors;
 using System.Diagnostics;
 using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
@@ -12,6 +13,7 @@ using PPDS.Cli.Infrastructure.InputRules;
 using PPDS.Cli.Services.Data;
 using PPDS.Dataverse.BulkOperations;
 using PPDS.Dataverse.Metadata;
+using PPDS.Migration.Import;
 using PPDS.Dataverse.Pooling;
 using PPDS.Dataverse.Progress;
 
@@ -302,7 +304,7 @@ public sealed class CsvDataLoader
             warnings.AddRange(autoMappingResult.Warnings);
 
             // Check if auto-mapping is incomplete
-            if (!autoMappingResult.IsComplete && !options.Force)
+            if (!autoMappingResult.IsComplete && !options.SkipUnmapped)
             {
                 throw new MappingIncompleteException(
                     autoMappingResult.MatchedColumns,
@@ -357,9 +359,16 @@ public sealed class CsvDataLoader
 
         _logger?.LogInformation("Built {Count} entities from CSV", entities.Count);
 
+        var defaultsWarning = CreateDefaultsWarning(headers, mappings, attributesByName, entities);
+
         // 8. Dry-run mode - just return validation results
         if (options.DryRun)
         {
+            if (defaultsWarning != null)
+            {
+                warnings.Insert(0, defaultsWarning); // first: only the first ten warnings are printed
+            }
+
             stopwatch.Stop();
             return new LoadResult
             {
@@ -396,7 +405,8 @@ public sealed class CsvDataLoader
                 BatchSize = options.BatchSize,
                 BypassCustomLogic = options.BypassPlugins,
                 BypassPowerAutomateFlows = options.BypassFlows,
-                ContinueOnError = options.ContinueOnError
+                ContinueOnError = options.ContinueOnError,
+                SingleWritesWithoutBulkMessage = true
             },
             progress: progress,
             cancellationToken: cancellationToken);
@@ -409,10 +419,19 @@ public sealed class CsvDataLoader
             RowNumber = bulkError.Index >= 0 && bulkError.Index < entities.Count
                 ? bulkError.Index + 1 // 1-based row number, excluding the header
                 : 0, // Position unknown: LoadError treats 0 as "no row"
-            ErrorCode = bulkError.IsUnconfirmed ? LoadErrorCodes.UnconfirmedWrite : LoadErrorCodes.DataverseError,
+            ErrorCode = bulkError.IsUnconfirmed ? ErrorCodes.Data.WriteUnconfirmed : ErrorCodes.Data.RowRefused,
             IsUnconfirmed = bulkError.IsUnconfirmed,
-            Message = bulkError.Message
+            Message = bulkError.Message,
+            RefusedBatch = bulkError.RefusedBatch
         }).ToList();
+
+        // A default is only filled in when a record is created, so the warning is left out when it is certain that none was.
+        var noneCreated = unconfirmed == 0
+            && (bulkResult.SuccessCount == 0 || (bulkResult.CreatedCount == 0 && bulkResult.UpdatedCount == bulkResult.SuccessCount));
+        if (defaultsWarning != null && !noneCreated)
+        {
+            warnings.Insert(0, defaultsWarning); // first: only the first ten warnings are printed
+        }
 
         stopwatch.Stop();
 
@@ -431,6 +450,25 @@ public sealed class CsvDataLoader
             Errors = errors,
             Warnings = warnings
         };
+    }
+
+    /// <summary>
+    /// An empty cell is not sent, and Dataverse then fills a choice or yes/no column that has a default in a new record.
+    /// Says for how many rows and in which columns, or null if there are none.
+    /// </summary>
+    private static string? CreateDefaultsWarning(
+        string[] headers,
+        Dictionary<string, ColumnMappingEntry> mappings,
+        Dictionary<string, AttributeMetadata> attributesByName,
+        List<Entity> entities)
+    {
+        var filled = headers
+            .Select(h => TryGetMappedColumn(mappings, h, out _, out var field) ? attributesByName.GetValueOrDefault(field) : null)
+            .OfType<AttributeMetadata>()
+            .Where(ColumnDefaults.FillsOnCreate)
+            .Select(a => a.LogicalName);
+        var (records, columns) = ColumnDefaults.Missing(filled, entities);
+        return records == 0 ? null : $"{records:N0} of {entities.Count:N0} row(s) {ColumnDefaults.Describe(columns)}";
     }
 
     private async Task<EntityMetadata> RetrieveEntityMetadataAsync(
@@ -733,7 +771,7 @@ public sealed class CsvDataLoader
     private static string[] KeyFields(string? alternateKeyFields) =>
         alternateKeyFields?.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries) ?? [];
 
-    private static string? PrimaryIdOf(EntityMetadata table) => !string.IsNullOrEmpty(table.PrimaryIdAttribute)
+    internal static string? PrimaryIdOf(EntityMetadata table) => !string.IsNullOrEmpty(table.PrimaryIdAttribute)
         ? table.PrimaryIdAttribute
         : table.Attributes?.FirstOrDefault(a => a.IsPrimaryId == true)?.LogicalName;
 
@@ -770,6 +808,7 @@ public sealed class CsvDataLoader
         // CheckMappings has refused the primary id together with --key.
         var idHeader = primaryId == null ? null : FindHeaderForField(headers, mappings, primaryId);
         var rowOfId = new Dictionary<Guid, int>();
+        var rowOfKey = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase); // Dataverse compares text ignoring case
         // The record's currency is read first: it decides how many places the row's amounts may have.
         var currencyHeader = FindHeaderForField(headers, mappings, CurrencyPlaces.RecordCurrencyColumn);
         var valueHeaders = headers.OrderBy(h => h == currencyHeader ? 0 : 1).ToArray();
@@ -838,7 +877,7 @@ public sealed class CsvDataLoader
                     var entityRef = lookupResolver.Resolve(keyValue, mapping.Lookup, rowNumber, keyHeader);
                     if (entityRef != null)
                     {
-                        entity.KeyAttributes[keyField] = entityRef;
+                        entity.KeyAttributes[keyAttr.LogicalName] = entityRef;
                     }
                     else
                     {
@@ -852,13 +891,23 @@ public sealed class CsvDataLoader
                 var (keyConverted, coercedKey, keyRefusal) = parser.TryCoerceValue(keyValue, keyAttr, mappings.GetValueOrDefault(keyHeader));
                 if (keyConverted && coercedKey != null)
                 {
-                    entity.KeyAttributes[keyField] = coercedKey;
+                    entity.KeyAttributes[keyAttr.LogicalName] = coercedKey;
                 }
                 else
                 {
                     problems.Add(new DataValueProblem(rowNumber, keyHeader, $"Alternate key '{keyField}': {keyRefusal}"));
                     hasError = true;
                 }
+            }
+
+            // Batches run in parallel, so of two rows with one key either could be the one that stays.
+            if (keyFields.Length > 0 && !hasError && !rowOfKey.TryAdd(KeyText(entity.KeyAttributes), rowNumber))
+            {
+                var keyHeaders = keyFields.Select(k => FindHeaderForField(headers, mappings, k)!).Distinct().ToList();
+                problems.Add(new DataValueProblem(rowNumber, keyHeaders is [var single] ? single : null,
+                    $"The alternate key ({string.Join(", ", keyHeaders)}) of this row is also on row " +
+                    $"{rowOfKey[KeyText(entity.KeyAttributes)]}, and only one of the rows could stay in the record. Leave one of them out."));
+                hasError = true;
             }
 
             Guid? rowCurrency = null;
@@ -881,13 +930,17 @@ public sealed class CsvDataLoader
                     continue;
                 }
 
+                // CheckMappings has refused a mapped field that is not a column. The value is written under the metadata's
+                // name: Dataverse drops a value sent under another spelling (Name for name) without an error.
+                var attrMetadata = attributesByName[field];
+
                 // Handle lookups
                 if (mapping.Lookup != null)
                 {
                     var entityRef = lookupResolver.Resolve(rawValue, mapping.Lookup, rowNumber, header);
                     if (entityRef != null)
                     {
-                        entity[field] = entityRef;
+                        entity[attrMetadata.LogicalName] = entityRef;
                         if (header == currencyHeader)
                         {
                             rowCurrency = entityRef.Id;
@@ -902,8 +955,6 @@ public sealed class CsvDataLoader
                     continue;
                 }
 
-                // CheckMappings has refused a mapped field that is not a column.
-                var attrMetadata = attributesByName[field];
                 var (success, value, errorMessage) = parser.TryCoerceValue(rawValue, attrMetadata, mapping, currencyPlaces, rowCurrency);
                 if (!success)
                 {
@@ -914,7 +965,7 @@ public sealed class CsvDataLoader
 
                 if (value != null)
                 {
-                    entity[field] = value;
+                    entity[attrMetadata.LogicalName] = value;
                 }
             }
 
@@ -935,6 +986,20 @@ public sealed class CsvDataLoader
 
         return entities;
     }
+
+    /// <summary>The converted key values as one text that is equal, ignoring case, when they name the same record.</summary>
+    private static string KeyText(KeyAttributeCollection key) => string.Concat(key.OrderBy(k => k.Key, StringComparer.Ordinal).Select(k =>
+    {
+        var text = k.Value switch
+        {
+            EntityReference reference => $"{reference.LogicalName}:{reference.Id}",
+            OptionSetValue option => option.Value.ToString(CultureInfo.InvariantCulture),
+            decimal number => number.ToString("G29", CultureInfo.InvariantCulture), // 1.5 and 1.50 are one value
+            DateTime time => time.Ticks.ToString(CultureInfo.InvariantCulture),
+            var other => Convert.ToString(other, CultureInfo.InvariantCulture) ?? ""
+        };
+        return $"{text.Length}:{text}";
+    }));
 
     /// <summary>Whether the header is mapped to a column and not skipped; if so, its mapping and that column's name.</summary>
     private static bool TryGetMappedColumn(

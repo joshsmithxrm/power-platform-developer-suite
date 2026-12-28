@@ -6,7 +6,7 @@ using Microsoft.SqlServer.TransactSql.ScriptDom;
 using PPDS.Cli.Infrastructure.Errors;
 using PPDS.Dataverse.Metadata;
 using PPDS.Dataverse.Metadata.Models;
-using PPDS.Query.Parsing;
+using PPDS.Cli.Services.Query.Parsing;
 
 namespace PPDS.Cli.Services.Data;
 
@@ -68,6 +68,12 @@ public static class FilterTranspiler
                 $"The filter for '{entityName}' is empty. Give a condition, or leave out --filter for this table to export all its records.");
         }
 
+        return SqlTextThread.Run(expression, $"The filter for '{entityName}'", ErrorCodes.Validation.InvalidValue,
+            () => TranspileCore(entityName, expression), "Split the work into several commands.");
+    }
+
+    private static string TranspileCore(string entityName, string expression)
+    {
         var condition = Parse(entityName, expression);
         var translated = new Translator(entityName).Translate(condition, negate: false);
 
@@ -105,7 +111,7 @@ public static class FilterTranspiler
     /// <exception cref="PpdsException">
     /// A filter names a column the table does not have, or a value does not suit its date and time or number column
     /// (<see cref="ErrorCodes.Validation.InvalidValue"/>); or the table's columns could not be read
-    /// (<see cref="ErrorCodes.Query.ExecutionFailed"/>).
+    /// (<see cref="ErrorCodes.Query.ExecutionFailed"/>, or the code of a connection or sign-in that failed).
     /// </exception>
     public static async Task CheckColumnsAsync(
         IMetadataQueryService metadata,
@@ -126,7 +132,7 @@ public static class FilterTranspiler
             catch (Exception ex) when (ex is not OperationCanceledException and not PpdsException)
             {
                 throw new PpdsException(
-                    ErrorCodes.Query.ExecutionFailed,
+                    ExceptionMapper.CodeOfFailedRead(ex),
                     $"The columns of '{entityName}' could not be read, so its --filter cannot be checked: {ex.Message} " +
                     "No record was read and the schema file was not written.",
                     ex);
@@ -648,8 +654,13 @@ public static class FilterTranspiler
         /// <summary>Builds a filter of <paramref name="type"/>, merging child filters of the same type.</summary>
         private static XElement Group(string type, params XElement[] parts)
         {
-            var filter = new XElement("filter", new XAttribute("type", type));
-            foreach (var part in parts)
+            // A chain of ANDs or ORs has all its earlier conditions in the first part: they stay where they are, so a
+            // long chain is not copied once per condition.
+            var first = parts[0];
+            var filter = first.Name == "filter" && (string?)first.Attribute("type") == type
+                ? first
+                : new XElement("filter", new XAttribute("type", type), first);
+            foreach (var part in parts.Skip(1))
             {
                 if (part.Name == "filter" && (string?)part.Attribute("type") == type)
                     filter.Add(part.Elements());

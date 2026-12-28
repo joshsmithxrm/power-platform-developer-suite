@@ -2,14 +2,19 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import type * as vscode from 'vscode';
 
 import type { DaemonClient } from '../../daemonClient.js';
+import { ConnectionReferencesPanel } from '../../panels/ConnectionReferencesPanel.js';
 import { EnvironmentVariablesPanel } from '../../panels/EnvironmentVariablesPanel.js';
 import { ImportJobsPanel } from '../../panels/ImportJobsPanel.js';
+import { MetadataBrowserPanel } from '../../panels/MetadataBrowserPanel.js';
+import { PluginTracesPanel } from '../../panels/PluginTracesPanel.js';
 import { SolutionsPanel } from '../../panels/SolutionsPanel.js';
 import { showContextPicker } from '../../panels/environmentPicker.js';
 
 const host = vi.hoisted(() => ({ panels: [] as any[] }));
 vi.mock('vscode', () => ({
     ViewColumn: { One: 1 },
+    ThemeIcon: class {},
+    CancellationTokenSource: class { token = {}; cancel = vi.fn(); dispose = vi.fn(); },
     Uri: { joinPath: (...parts: unknown[]) => parts.join('/') },
     env: { clipboard: { writeText: vi.fn() }, openExternal: vi.fn() },
     window: {
@@ -27,7 +32,7 @@ vi.mock('vscode', () => ({
         }),
     },
 }));
-vi.mock('../../panels/environmentPicker.js', () => ({ getEnvironmentPickerHtml: () => '', showContextPicker: vi.fn() }));
+vi.mock('../../panels/environmentPicker.js', () => ({ getEnvironmentPickerHtml: () => '', getEnvironmentButtonHtml: () => '', showContextPicker: vi.fn() }));
 vi.mock('../../utils/errorNotify.js', () => ({ showErrorWithReport: vi.fn() }));
 
 const ENV_A = 'https://a.crm.dynamics.com';
@@ -64,7 +69,8 @@ afterEach(() => {
 function baseDaemon<T extends Record<string, unknown>>(extra: T) {
     return {
         onDidReconnect: vi.fn(() => ({ dispose: vi.fn() })),
-        authList: vi.fn().mockResolvedValue({ profiles: [] }),
+        onDidChangeState: vi.fn(() => ({ dispose: vi.fn() })),
+        authList: vi.fn().mockResolvedValue({ profiles: [{ index: 1, name: 'main', isActive: true, environment: null }] }),
         envList: vi.fn().mockResolvedValue({ environments: [] }),
         envConfigGet: vi.fn().mockResolvedValue({}),
         ...extra,
@@ -212,6 +218,7 @@ describe('WebviewPanelBase environment picker: two quick picks (#2076)', () => {
         await vi.waitFor(() => expect(daemon.envConfigGet).toHaveBeenCalledWith(ENV_B));
         await panel.handleMessage({ command: 'requestEnvironmentList' });
         const loadsAfterSecond = daemon.importJobsList.mock.calls.length;
+        const postedAfterSecond = posted().length;
         configB.resolve({ resolvedColor: 'Red', resolvedType: 'Development' });
         await first;
 
@@ -221,7 +228,7 @@ describe('WebviewPanelBase environment picker: two quick picks (#2076)', () => {
         expect(host.panels.at(-1).title).toContain(ENV_C);
         const toolbar = posted().filter((m: any) => m.command === 'updateEnvironment');
         expect(toolbar.at(-1)).toMatchObject({ name: ENV_C, envType: null, envColor: 'Blue' });
-        expect(toolbar.map((m: any) => m.name)).not.toContain(ENV_B);
+        expect(posted()).toHaveLength(postedAfterSecond);
         // The stale pick does not reload the panel's data either.
         expect(daemon.importJobsList.mock.calls.length).toBe(loadsAfterSecond);
     });
@@ -239,10 +246,13 @@ describe('WebviewPanelBase environment picker: two quick picks (#2076)', () => {
         await first;
 
         expect(panel.environmentId).toBe('id-c');
-        expect(posted().filter((m: any) => m.command === 'updateEnvironment').map((m: any) => m.name)).toEqual([ENV_C]);
+        expect(posted().filter((m: any) => m.command === 'updateEnvironment').map((m: any) => m.name)).toEqual([ENV_B, ENV_C, ENV_C]);
     });
 
     describe('of the same environment', () => {
+        /** Each pick is named at once, without the colour and type that the daemon still has to send. */
+        const pickedTwice = [[null, null], [null, null]];
+
         /** Picks the panel's own environment twice; both config answers are held until the test releases them. */
         async function pickTwice() {
             const configs = [deferred(), deferred()];
@@ -265,7 +275,7 @@ describe('WebviewPanelBase environment picker: two quick picks (#2076)', () => {
             configs[0].resolve({ resolvedColor: 'Red', resolvedType: 'Development' });
             await first;
 
-            expect(toolbar()).toEqual([[null, 'Blue']]);
+            expect(toolbar()).toEqual([...pickedTwice, [null, 'Blue']]);
             expect(panel.environmentType).toBeNull();
             expect(panel.environmentColor).toBe('Blue');
             expect(daemon.importJobsList).toHaveBeenCalledTimes(1);
@@ -278,7 +288,7 @@ describe('WebviewPanelBase environment picker: two quick picks (#2076)', () => {
             configs[0].reject(new Error('late failure'));
             await first;
 
-            expect(toolbar()).toEqual([['Production', 'Blue']]);
+            expect(toolbar()).toEqual([...pickedTwice, ['Production', 'Blue']]);
             expect(panel.environmentType).toBe('Production');
             expect(panel.environmentColor).toBe('Blue');
             expect(daemon.importJobsList).toHaveBeenCalledTimes(1);
@@ -288,12 +298,12 @@ describe('WebviewPanelBase environment picker: two quick picks (#2076)', () => {
             const { panel, daemon, configs, first, second, toolbar } = await pickTwice();
             configs[1].reject(new Error('current failure'));
             await second;
-            expect(toolbar()).toEqual([[null, null]]);
+            expect(toolbar()).toEqual([...pickedTwice, [null, null]]);
             expect(daemon.importJobsList).toHaveBeenCalledTimes(1);
             configs[0].resolve({ resolvedColor: 'Red', resolvedType: 'Development' });
             await first;
 
-            expect(toolbar()).toEqual([[null, null]]);
+            expect(toolbar()).toEqual([...pickedTwice, [null, null]]);
             expect(panel.environmentType).toBeNull();
             expect(panel.environmentColor).toBeNull();
             expect(daemon.importJobsList).toHaveBeenCalledTimes(1);
@@ -343,7 +353,79 @@ describe('per-item scopes', () => {
         await panel.handleMessage({ command: 'saveVariable', schemaName: 'ppds_secret', value: 'new-value' });
 
         expect(posted().filter((m: any) => m.command === 'editVariableDialog')).toEqual([]);
-        expect(environmentVariablesSet).toHaveBeenCalledWith('ppds_secret', 'new-value', ENV_B, 'p');
+        expect(environmentVariablesSet).toHaveBeenCalledWith('ppds_secret', 'new-value', ENV_B, 'p', undefined);
         expect(posted().some((m: any) => m.command === 'variableSaved')).toBe(true);
+    });
+});
+
+describe('what the page shows now', () => {
+    const show = (Panel: any, extra: Record<string, unknown>) => {
+        const panel = Panel.show({}, baseDaemon(extra), ENV_A, 'A');
+        panels.push(panel);
+        return { panel, posted: messagesOf() };
+    };
+    const commands = (posted: () => any[], ...names: string[]) => posted().map(m => m.command).filter(c => names.includes(c));
+
+    it.each([
+        ['a table', 'a choice', { command: 'selectEntity', logicalName: 'account' }, { command: 'selectGlobalChoice', name: 'color' }, 'globalChoiceDetailLoaded'],
+        ['a choice', 'a table', { command: 'selectGlobalChoice', name: 'color' }, { command: 'selectEntity', logicalName: 'account' }, 'entityDetailLoaded'],
+    ])('a slow answer for %s does not replace %s that was selected after it', async (_first, _second, first, second, shown) => {
+        const table = deferred();
+        const choice = deferred();
+        const { panel, posted } = show(MetadataBrowserPanel, { metadataEntity: () => table.promise, metadataGlobalOptionSet: () => choice.promise });
+
+        void panel.handleMessage(first);
+        void panel.handleMessage(second);
+        const [early, late] = first.command === 'selectEntity' ? [choice, table] : [table, choice];
+        early.resolve({ entity: {}, optionSet: {} });
+        await flush();
+        late.resolve({ entity: {}, optionSet: {} });
+        await flush();
+
+        expect(commands(posted, 'entityDetailLoaded', 'globalChoiceDetailLoaded')).toEqual([shown]);
+    });
+
+    it('the traces of a slow operation do not land in the trace that was opened after it', async () => {
+        const timeline = deferred();
+        const { panel, posted } = show(PluginTracesPanel, { pluginTracesGet: async (id: string) => ({ trace: { id, correlationId: id === '1' ? 'c1' : undefined } }), pluginTracesTimeline: () => timeline.promise });
+
+        await panel.handleMessage({ command: 'selectTrace', id: '1' });
+        await panel.handleMessage({ command: 'selectTrace', id: '2' });
+        timeline.resolve({ nodes: [] });
+        await flush();
+
+        expect(commands(posted, 'traceDetailLoaded', 'operationLoaded')).toEqual(['traceDetailLoaded', 'traceDetailLoaded']);
+    });
+
+    it.each([
+        ['analysis', 'refresh', ['analyze', 'refresh'], 'connectionReferencesLoaded'],
+        ['refresh', 'analysis', ['refresh', 'analyze'], 'analyzeResult'],
+    ])('a slow %s does not replace the %s of connection references that was asked for after it', async (_first, _second, [first, second], shown) => {
+        const list = deferred();
+        const analysis = deferred();
+        const { panel, posted } = show(ConnectionReferencesPanel, { connectionReferencesList: () => list.promise, connectionReferencesAnalyze: () => analysis.promise });
+        const answerList = () => list.resolve({ references: [], totalCount: 0 });
+        const answerAnalysis = () => analysis.resolve({ orphanedReferences: [], orphanedFlows: [], totalReferences: 0, totalFlows: 0 });
+
+        void panel.handleMessage({ command: first });
+        void panel.handleMessage({ command: second });
+        for (const answer of first === 'analyze' ? [answerList, answerAnalysis] : [answerAnalysis, answerList]) {
+            answer();
+            await flush();
+        }
+
+        expect(commands(posted, 'connectionReferencesLoaded', 'analyzeResult')).toEqual([shown]);
+    });
+
+    it('shows the details of every opened connection reference, not only the last one', async () => {
+        const answers: Record<string, Deferred<any>> = { a: deferred(), b: deferred() };
+        const { panel, posted } = show(ConnectionReferencesPanel, { connectionReferencesGet: (name: string) => answers[name].promise });
+
+        void panel.handleMessage({ command: 'getDetail', logicalName: 'a' });
+        void panel.handleMessage({ command: 'getDetail', logicalName: 'b' });
+        for (const name of ['b', 'a']) answers[name].resolve({ reference: { logicalName: name, flows: [] } });
+        await flush();
+
+        expect(posted().filter((m: any) => m.command === 'connectionReferenceDetailLoaded').map((m: any) => m.detail.logicalName).sort()).toEqual(['a', 'b']);
     });
 });

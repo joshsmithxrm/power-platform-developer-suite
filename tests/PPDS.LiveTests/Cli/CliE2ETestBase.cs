@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Text;
 using System.Text.Json;
+using PPDS.Auth.Profiles;
 using PPDS.LiveTests.Infrastructure;
 using FluentAssertions;
 using Xunit;
@@ -157,6 +158,10 @@ public abstract class CliE2ETestBase : IAsyncLifetime
         CancellationToken cancellationToken,
         string[] args)
     {
+        // The configuration folder of the test does not isolate the credential store or the keyring.
+        if (args is ["auth", "clear", ..] && !CliE2EAuthClearFactAttribute.IsThrowawayComputer)
+            throw new InvalidOperationException("'ppds auth clear' would remove the user's own secrets. Use [CliE2EAuthClearFact].");
+
         EnsureCommandMayStart();
         cancellationToken.ThrowIfCancellationRequested();
         var startInfo = new ProcessStartInfo
@@ -395,9 +400,18 @@ public abstract class CliE2ETestBase : IAsyncLifetime
     /// <summary>
     /// Async initialization called before each test.
     /// </summary>
-    public virtual Task InitializeAsync()
+    public virtual async Task InitializeAsync()
     {
-        return Task.CompletedTask;
+        // The configured environment is a test environment. Without a saved type, every command that writes
+        // would ask it for its type, and need --confirm-env if that is not a sandbox, developer or trial type (#1015).
+        if (string.IsNullOrWhiteSpace(Configuration.DataverseUrl))
+            return;
+        using var store = new EnvironmentConfigStore(Path.Combine(IsolatedConfigDir, "environments.json"));
+        await store.UpdateAsync(collection =>
+        {
+            collection.Environments.Add(new EnvironmentConfig { Url = Configuration.DataverseUrl, Type = EnvironmentType.Development });
+            return true;
+        });
     }
 
     /// <summary>

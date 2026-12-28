@@ -11,18 +11,11 @@ namespace PPDS.Auth.Internal.CredentialStore
     internal static class CredentialManager
     {
         /// <summary>
-        /// Creates an <see cref="ICredentialStore"/> appropriate for the current OS.
-        /// Mirrors the public surface of Devlooped.CredentialManager's CredentialManager.Create(...).
-        /// On Linux, plaintext fallback requires BOTH <paramref name="allowPlaintextFallback"/>
-        /// to be <c>true</c> AND the <c>GCM_CREDENTIAL_STORE=plaintext</c> environment variable
-        /// to be set — this double-gate prevents accidental activation.
+        /// Creates the secure <see cref="ICredentialStore"/> of the current OS. On Linux that is always
+        /// libsecret. <c>NativeCredentialStore</c> opens the plaintext store itself.
         /// </summary>
         /// <param name="namespace">Credential namespace (used as prefix for service names).</param>
-        /// <param name="allowPlaintextFallback">
-        /// Caller opt-in for Linux plaintext fallback. Must be combined with the
-        /// <c>GCM_CREDENTIAL_STORE=plaintext</c> environment variable to take effect.
-        /// </param>
-        public static ICredentialStore Create(string @namespace, bool allowPlaintextFallback = false)
+        public static ICredentialStore Create(string @namespace)
         {
             EnsureArgument.NotNullOrWhiteSpace(@namespace, nameof(@namespace));
 
@@ -38,12 +31,6 @@ namespace PPDS.Auth.Internal.CredentialStore
 
             if (PlatformUtils.IsLinux())
             {
-                var backend = Environment.GetEnvironmentVariable("GCM_CREDENTIAL_STORE");
-                bool envRequests = string.Equals(backend, "plaintext", StringComparison.OrdinalIgnoreCase);
-                if (envRequests && allowPlaintextFallback)
-                {
-                    return new PlaintextCredentialStore(@namespace);
-                }
                 return new SecretServiceCollection(@namespace);
             }
 

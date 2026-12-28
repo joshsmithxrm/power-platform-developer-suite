@@ -10,6 +10,7 @@
 /* ── DataTable ──────────────────────────────────────────────────────────── */
 
 .data-table {
+    min-width: 800px; /* Scrolls sideways in a narrow panel, so that the headings do not overlap. */
     width: 100%;
     border-collapse: collapse;
     font-size: 12px;
@@ -100,6 +101,16 @@ a.solution-link:hover {
 .status-inprogress {
     background: color-mix(in srgb, var(--vscode-textLink-foreground, #3794ff) 20%, transparent);
     color: var(--vscode-textLink-foreground, #3794ff);
+}
+
+.status-neutral {
+    background: color-mix(in srgb, var(--vscode-foreground) 12%, transparent);
+    color: var(--vscode-foreground);
+}
+
+.status-ended-early {
+    background: color-mix(in srgb, var(--vscode-editorWarning-foreground, #cca700) 20%, transparent);
+    color: var(--vscode-editorWarning-foreground, #cca700);
 }
 
 /* IJ-15: Additional badge styles for Cancelled, Queued, Completed with Errors */

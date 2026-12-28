@@ -34,6 +34,7 @@ public static class RemoveParameterCommand
             paramNameArgument,
             directionOption,
             CustomApisCommandGroup.ProfileOption,
+            EnvironmentConfirmation.Option,
             CustomApisCommandGroup.EnvironmentOption
         };
 
@@ -74,6 +75,7 @@ public static class RemoveParameterCommand
                 globalOptions.Debug,
                 ProfileServiceFactory.DefaultDeviceCodeCallback,
                 cancellationToken);
+            await EnvironmentConfirmation.EnsureAsync(serviceProvider, "custom-apis.remove-parameter", globalOptions, cancellationToken);
 
             var customApiService = serviceProvider.GetRequiredService<ICustomApiService>();
 

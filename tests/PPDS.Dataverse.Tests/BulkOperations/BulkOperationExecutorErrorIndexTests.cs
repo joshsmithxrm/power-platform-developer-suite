@@ -60,7 +60,7 @@ public class BulkOperationExecutorErrorIndexTests
             ? new System.Net.Sockets.SocketException((int)System.Net.Sockets.SocketError.ConnectionRefused)
             : new HttpIOException(HttpRequestError.ResponseEnded);
         var failure = new System.ServiceModel.CommunicationException("Write failed",
-            new HttpRequestException(HttpRequestError.ConnectionError, "Connection interrupted", cause));
+            new HttpRequestException(refused ? HttpRequestError.ConnectionError : HttpRequestError.ResponseEnded, "Connection interrupted", cause));
         var fake = new FakeBulkDataverse
         {
             BeforeAnswer = (_, attempt) => attempt == 1 ? throw failure : Task.CompletedTask

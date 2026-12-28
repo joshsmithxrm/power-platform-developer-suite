@@ -69,7 +69,7 @@ public sealed class DeleteFileCommandTests : IDisposable
         metadata.Setup(m => m.GetEntityAsync("account", false, false, false, false, It.IsAny<CancellationToken>()))
             .ReturnsAsync(new EntityMetadataDto { LogicalName = "account", SchemaName = "Account", DisplayName = "Account", PrimaryIdAttribute = "accountid" });
         _providers++;
-        return Task.FromResult(new ServiceCollection()
+        return Task.FromResult(new ServiceCollection().AddEnvironmentConfirmation()
             .AddSingleton(_query.Object)
             .AddSingleton(_bulk.Object)
             .AddSingleton(_shakedown)
@@ -119,12 +119,15 @@ public sealed class DeleteFileCommandTests : IDisposable
     public async Task DuringAShakedown_ADeleteIsRefused_AndADryRunStillWorks()
     {
         _shakedown = new ActiveFakeShakedownGuard();
+        _query.Setup(q => q.PreviewChangeAsync(It.IsAny<DataChange>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync((DataChange change, CancellationToken _) => new DataChangePreview(
+                change, change.Records.Select(r => new UpdatePreviewRecord(r.Id, null, true, [])).ToList(), "delete-code", null));
         var content = $"accountid\n{Child1}\n";
 
         var (refused, output) = await Run(content, ".csv");
         var (dryRun, _) = await Run(content, ".csv", "--dry-run");
 
-        Assert.Equal(ExitCodes.Failure, refused);
+        Assert.Equal(ExitCodes.Forbidden, refused);
         Assert.Contains("shakedown", output.RootElement.ToString(), StringComparison.OrdinalIgnoreCase);
         Assert.Equal(ExitCodes.Success, dryRun);
         Assert.Empty(_deleteCalls);

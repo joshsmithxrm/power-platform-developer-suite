@@ -378,6 +378,26 @@ public interface IPluginRegistrationService
         string? solutionName = null,
         CancellationToken cancellationToken = default);
 
+    /// <summary>
+    /// Works out, without writing, how a package would be registered for the first time in a solution. Its name starts
+    /// with the publisher's prefix and cannot be changed later. A package that is already registered is refused with
+    /// <c>Operation.Duplicate</c>. The same package under another publisher is not refused, but named.
+    /// </summary>
+    /// <param name="nupkgContent">The raw .nupkg file content.</param>
+    /// <param name="solutionName">The unique name of the unmanaged solution the package goes into.</param>
+    /// <param name="cancellationToken">Cancellation token.</param>
+    Task<NewPackagePlan> ResolveNewPackageAsync(byte[] nupkgContent, string solutionName, CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Registers a plugin package for the first time. It never changes an existing package: one that is already
+    /// registered is refused with <c>Operation.Duplicate</c>.
+    /// </summary>
+    /// <param name="nupkgContent">The raw .nupkg file content.</param>
+    /// <param name="solutionName">The unique name of the unmanaged solution the package goes into.</param>
+    /// <param name="registeredName">The name from <see cref="ResolveNewPackageAsync"/>. When the package would get another one, nothing is uploaded.</param>
+    /// <param name="cancellationToken">Cancellation token.</param>
+    Task<NewPackageRegistration> RegisterNewPackageAsync(byte[] nupkgContent, string solutionName, string registeredName, CancellationToken cancellationToken = default);
+
     /// <summary>Resolves the inspected artifact to one existing package or a verified new identity without writes.</summary>
     /// <param name="nupkgContent">Exact incoming package bytes.</param>
     /// <param name="solutionName">Optional solution unique name; required for creation.</param>
@@ -505,6 +525,13 @@ public interface IPluginRegistrationService
     Task DeleteStepAsync(Guid stepId, CancellationToken cancellationToken = default);
 
     /// <summary>
+    /// The names of the data providers that use a plugin type, by the type's ID. Dataverse deletes a type that belongs to
+    /// a package even when a data provider uses it, so check this before <see cref="DeletePluginTypeAsync"/>.
+    /// </summary>
+    /// <param name="cancellationToken">Cancellation token.</param>
+    Task<IReadOnlyDictionary<Guid, string>> ListDataProvidersByPluginTypeAsync(CancellationToken cancellationToken = default);
+
+    /// <summary>
     /// Deletes a plugin type (only if it has no steps).
     /// </summary>
     /// <param name="pluginTypeId">The plugin type ID.</param>
@@ -547,10 +574,10 @@ public interface IPluginRegistrationService
     Task<UnregisterResult> UnregisterAssemblyAsync(Guid assemblyId, bool force = false, CancellationToken cancellationToken = default);
 
     /// <summary>
-    /// Unregisters a plugin package and optionally all its assemblies, types, steps, and images.
+    /// Unregisters a plugin package with its assemblies and types, and optionally their steps and images.
     /// </summary>
     /// <param name="packageId">The package ID.</param>
-    /// <param name="force">If true, cascade delete all child entities. If false, fails when assemblies exist.</param>
+    /// <param name="force">If true, also deletes steps and images. If false, fails when types with steps exist, before anything is deleted.</param>
     /// <param name="cancellationToken">Cancellation token.</param>
     /// <returns>Result containing counts of deleted entities.</returns>
     Task<UnregisterResult> UnregisterPackageAsync(Guid packageId, bool force = false, CancellationToken cancellationToken = default);
@@ -602,7 +629,6 @@ public interface IPluginRegistrationService
     /// <param name="stepId">The step ID.</param>
     /// <param name="request">The update request containing properties to change.</param>
     /// <param name="cancellationToken">Cancellation token.</param>
-    /// <exception cref="InvalidOperationException">Thrown when the step is managed and not customizable.</exception>
     Task UpdateStepAsync(
         Guid stepId,
         StepUpdateRequest request,

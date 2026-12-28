@@ -28,7 +28,6 @@ public class LoadCommandTests
         var option = _command.Options.FirstOrDefault(o => o.Name == "--entity");
         Assert.NotNull(option);
         Assert.True(option.Required);
-        Assert.Contains("-e", option.Aliases);
     }
 
     [Fact]
@@ -37,7 +36,6 @@ public class LoadCommandTests
         var option = _command.Options.FirstOrDefault(o => o.Name == "--file");
         Assert.NotNull(option);
         Assert.True(option.Required);
-        Assert.Contains("-f", option.Aliases);
     }
 
     [Fact]

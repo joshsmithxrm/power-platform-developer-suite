@@ -53,13 +53,8 @@ public static class GetCommand
 
         try
         {
-            await using var serviceProvider = await ProfileServiceFactory.CreateFromProfilesAsync(
-                profile,
-                environment,
-                globalOptions.Verbose,
-                globalOptions.Debug,
-                ProfileServiceFactory.DefaultDeviceCodeCallback,
-                cancellationToken);
+            await using var serviceProvider = await ConnectionsCommandGroup.ConnectAsync(
+                profile, environment, globalOptions, cancellationToken);
 
             var connectionService = serviceProvider.GetRequiredService<IConnectionService>();
 
@@ -123,13 +118,6 @@ public static class GetCommand
             }
 
             return ExitCodes.Success;
-        }
-        catch (InvalidOperationException ex) when (ex.Message.Contains("Service principals"))
-        {
-            writer.WriteError(new StructuredError(
-                ErrorCodes.Auth.InsufficientPermissions,
-                ex.Message));
-            return ExitCodes.AuthError;
         }
         catch (Exception ex)
         {

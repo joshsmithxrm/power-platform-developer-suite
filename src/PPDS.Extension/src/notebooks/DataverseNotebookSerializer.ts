@@ -26,21 +26,19 @@ export class DataverseNotebookSerializer implements vscode.NotebookSerializer {
             return Promise.resolve(this.createEmptyNotebook());
         }
 
+        // Throwing makes VS Code show the error and leave the file alone. Any notebook returned here instead
+        // would be written over the file by the next save.
+        let data: unknown;
         try {
-            const data: unknown = JSON.parse(text);
-            if (!data || typeof data !== 'object' || !('cells' in data) || !Array.isArray((data as NotebookFileData).cells)) {
-                vscode.window.showWarningMessage(
-                    'Could not parse notebook file. Starting with empty notebook.'
-                );
-                return Promise.resolve(this.createEmptyNotebook());
-            }
-            return Promise.resolve(this.parseNotebookData(data as NotebookFileData));
-        } catch {
-            vscode.window.showWarningMessage(
-                'Could not parse notebook file. Starting with empty notebook.'
-            );
-            return Promise.resolve(this.createEmptyNotebook());
+            data = JSON.parse(text);
+        } catch (error) {
+            const reason = error instanceof Error ? error.message : String(error);
+            return Promise.reject(new Error(`Could not read the notebook because it is not valid JSON. Open it as text to repair it. ${reason}`));
         }
+        if (!data || typeof data !== 'object' || !('cells' in data) || !Array.isArray((data as NotebookFileData).cells)) {
+            return Promise.reject(new Error('Could not read the notebook because it has no list of cells. Open it as text to repair it.'));
+        }
+        return Promise.resolve(this.parseNotebookData(data as NotebookFileData));
     }
 
     serializeNotebook(data: vscode.NotebookData, _token: vscode.CancellationToken): Promise<Uint8Array> {

@@ -414,7 +414,6 @@ public class MetadataGlobalOptionServiceTests
     }
 
     [Fact]
-    [Trait("AC", "AC-146")]
     public async Task ColorThatDataverseDidNotStore_FailsWithWriteNotConfirmed()
     {
         SetupGlobalOptions((100000000, "Draft"));
@@ -433,7 +432,6 @@ public class MetadataGlobalOptionServiceTests
     [Theory]
     [InlineData("")]
     [InlineData(" ")]
-    [Trait("AC", "AC-146")]
     public async Task EmptySolution_IsSentAsNoSolution(string solution)
     {
         SetupGlobalOptions((100000000, "Draft"));

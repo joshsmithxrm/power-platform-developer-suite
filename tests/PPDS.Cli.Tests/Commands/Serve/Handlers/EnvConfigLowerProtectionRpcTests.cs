@@ -164,14 +164,25 @@ public sealed class EnvConfigLowerProtectionRpcTests : IDisposable
     private static void AssertEveryWriterIsProduction(EnvironmentConfig? config)
     {
         WriteProtectionResolver.ResolveForConfirmation(config).Should().Be(ProtectionLevel.Production);
-        WriteProtectionResolver.ResolveForSqlDml(config).Should().Be(ProtectionLevel.Production);
-        WriteProtectionResolver.ResolveForCrossEnvironmentTarget(config).Should().Be(ProtectionLevel.Production);
     }
 
     [Fact]
-    public async Task Remove_GoesThroughTheServiceAndNeedsNoConfirmation()
+    public async Task Remove_OfASavedProductionType_NeedsTheConfirmation()
     {
         await _store.SaveConfigAsync(Url, type: EnvironmentType.Production);
+
+        var refusal = (await FluentActions.Awaiting(() => _handler.EnvConfigRemoveAsync(Url)).Should().ThrowAsync<RpcException>()).Which;
+        refusal.StructuredErrorCode.Should().Be(EnvironmentConfirmationErrorCodes.ProtectionLoweringConfirmationRequired);
+        (await _store.GetConfigAsync(Url))!.Type.Should().Be(EnvironmentType.Production);
+
+        (await _handler.EnvConfigRemoveAsync(Url, confirmLowerProtection: Url)).Removed.Should().BeTrue();
+        (await _store.GetConfigAsync(Url)).Should().BeNull();
+    }
+
+    [Fact]
+    public async Task Remove_OfAnEntryThatDoesNotProtect_NeedsNoConfirmation()
+    {
+        await _store.SaveConfigAsync(Url, type: EnvironmentType.Development);
 
         var response = await _handler.EnvConfigRemoveAsync(Url);
 

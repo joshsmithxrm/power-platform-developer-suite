@@ -1,7 +1,8 @@
 import type * as vscode from 'vscode';
 
 import type { DaemonClient } from '../daemonClient.js';
-import { profileSelector } from '../utils/profileSelector.js';
+import { acceptEnvironmentUrl } from '../utils/environmentAddress.js';
+import { profileSelector, selectorLabel, selects } from '../utils/profileSelector.js';
 import type { ProfileInfo, EnvironmentInfo } from '../types.js';
 
 /**
@@ -17,6 +18,19 @@ export function getEnvironmentPickerHtml(): string {
             <span>&#9662;</span>
         </button>
     </div>`;
+}
+
+/**
+ * The environment button of the new design: the first thing in a panel, with the environment's name in bold, its type
+ * and profile, and a bar in its colour. `shared/environment-button.ts` fills it in.
+ */
+export function getEnvironmentButtonHtml(): string {
+    return `<button type="button" class="environment-button" id="env-picker-btn">
+        <span class="codicon codicon-server-environment" aria-hidden="true"></span>
+        <b id="env-picker-name">Loading…</b>
+        <span id="env-picker-about" class="dim"></span>
+        <span class="codicon codicon-chevron-down dim" aria-hidden="true"></span>
+    </button>`;
 }
 
 /**
@@ -96,7 +110,7 @@ export async function showContextPicker(
 
         for (const env of bucket.environments) {
             const friendly = env.friendlyName || env.apiUrl;
-            const isCurrent = currentProfileName === selector && currentUrl != null && env.apiUrl === currentUrl;
+            const isCurrent = selects(currentProfileName, bucket.profile) && currentUrl != null && env.apiUrl === currentUrl;
             items.push({
                 label: isCurrent ? `$(check) ${friendly}` : friendly,
                 description: isCurrent ? 'current' : undefined,
@@ -172,8 +186,8 @@ async function loadEnvironmentsForProfiles(
 }
 
 function profileLabel(profile: ProfileInfo): string {
-    const selector = profileSelector(profile);
-    return profile.name?.trim() && selector !== profile.name ? `${selector} ${profile.name}` : selector;
+    const label = selectorLabel(profileSelector(profile));
+    return profile.name?.trim() && label !== profile.name ? `${label} ${profile.name}` : label;
 }
 
 async function promptManualUrl(
@@ -194,7 +208,7 @@ async function promptManualUrl(
         },
     });
     if (!url) return undefined;
-    const trimmed = url.trim();
+    const trimmed = acceptEnvironmentUrl(url.trim(), vscode.window);
 
     const profileItems = profiles.map(p => ({
         label: profileLabel(p),

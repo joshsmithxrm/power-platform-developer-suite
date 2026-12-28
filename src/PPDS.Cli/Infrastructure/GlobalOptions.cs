@@ -23,12 +23,12 @@ public static class GlobalOptions
     /// <summary>
     /// Show only warnings and errors. Mutually exclusive with --verbose and --debug.
     /// </summary>
-    public static readonly Option<bool> Quiet = CreateQuietOption();
+    public static readonly Option<bool> Quiet = new Option<bool>("--quiet", "-q") { Description = "Show only warnings and errors" };
 
     /// <summary>
     /// Show debug-level messages. Mutually exclusive with --quiet and --debug.
     /// </summary>
-    public static readonly Option<bool> Verbose = CreateVerboseOption();
+    public static readonly Option<bool> Verbose = new Option<bool>("--verbose", "-v") { Description = "Show detailed output including debug messages" };
 
     /// <summary>
     /// Show trace-level diagnostic output. Mutually exclusive with --quiet and --verbose.
@@ -54,20 +54,16 @@ public static class GlobalOptions
     /// <summary>
     /// Correlation ID for distributed tracing. Auto-generated if not provided.
     /// </summary>
-    public static readonly Option<string?> CorrelationId = new("--correlation-id")
-    {
-        Description = "Correlation ID for distributed tracing"
-    };
+    public static readonly Option<string?> CorrelationId = CreateCorrelationIdOption("Correlation ID for distributed tracing");
 
-    private static Option<bool> CreateQuietOption(bool withShortAlias = true) =>
-        withShortAlias
-            ? new Option<bool>("--quiet", "-q") { Description = "Show only warnings and errors" }
-            : new Option<bool>("--quiet") { Description = "Show only warnings and errors" };
+    /// <summary>
+    /// Creates a tracing <c>--correlation-id</c> with its own description, for a command on which the shared one could
+    /// be taken for a filter. Add it before <see cref="AddToCommand"/>.
+    /// </summary>
+    internal static Option<string?> CreateCorrelationIdOption(string description) => new TracingIdOption { Description = description };
 
-    private static Option<bool> CreateVerboseOption(bool withShortAlias = true) =>
-        withShortAlias
-            ? new Option<bool>("--verbose", "-v") { Description = "Show detailed output including debug messages" }
-            : new Option<bool>("--verbose") { Description = "Show detailed output including debug messages" };
+    // The type tells the tracing ID from a command's own --correlation-id, which filters plug-in traces.
+    private sealed class TracingIdOption() : Option<string?>("--correlation-id");
 
     /// <summary>
     /// Creates an --output-format option with a clean parse error for invalid values (#1076)
@@ -75,18 +71,14 @@ public static class GlobalOptions
     /// Help usage label and shell completions advertise only the instance's valid set (#1336).
     /// </summary>
     /// <param name="supportsCsv">Whether the owning command implements CSV rendering.</param>
-    /// <param name="shortAlias">Short alias — "-f" everywhere except data load, where -f belongs to --file.
-    /// <c>null</c> registers the long name only (used when a command-specific option owns the alias).</param>
-    public static Option<OutputFormat> CreateOutputFormatOption(bool supportsCsv = false, string? shortAlias = "-f")
+    public static Option<OutputFormat> CreateOutputFormatOption(bool supportsCsv = false)
     {
         string[] validValueNames = supportsCsv
             ? [nameof(Commands.OutputFormat.Text), nameof(Commands.OutputFormat.Json), nameof(Commands.OutputFormat.Csv)]
             : [nameof(Commands.OutputFormat.Text), nameof(Commands.OutputFormat.Json)];
         var validValues = string.Join(", ", validValueNames);
 
-        var option = shortAlias is null
-            ? new Option<OutputFormat>("--output-format") { Description = "Output format" }
-            : new Option<OutputFormat>("--output-format", shortAlias) { Description = "Output format" };
+        var option = new Option<OutputFormat>("--output-format", "-f") { Description = "Output format" };
         // Without an explicit HelpName, System.CommandLine derives the usage label from the
         // enum type and advertises <Csv|Json|Text> even where the validator below rejects
         // Csv (#1336). Pin the label to this instance's actual valid set instead.
@@ -164,28 +156,28 @@ public static class GlobalOptions
     }
 
     /// <summary>
-    /// Adds the global options to a command.
+    /// Adds the global options to a command, except those whose name the command already uses for an option of its
+    /// own. Call it after the command's own options were added.
     /// </summary>
     /// <param name="command">The command to add options to.</param>
     /// <param name="includeOutputFormat">Whether to include --output-format (skip if command has its own).</param>
     /// <param name="supportsCsv">Whether the command implements CSV rendering for --output-format Csv.</param>
     public static void AddToCommand(Command command, bool includeOutputFormat = true, bool supportsCsv = false)
     {
-        command.Options.Add(Quiet);
-        command.Options.Add(Verbose);
-        command.Options.Add(Debug);
-        command.Options.Add(CorrelationId);
+        AddUnlessDeclared(command, Quiet);
+        AddUnlessDeclared(command, Verbose);
+        AddUnlessDeclared(command, Debug);
+        AddUnlessDeclared(command, CorrelationId);
 
         if (includeOutputFormat)
         {
-            command.Options.Add(supportsCsv ? CsvCapableOutputFormat : OutputFormat);
+            AddUnlessDeclared(command, supportsCsv ? CsvCapableOutputFormat : OutputFormat);
         }
 
         // Add validator for mutually exclusive verbosity options
         command.Validators.Add(result =>
         {
-            // Resolve through the command's own instances: ShortAliasShadowPolicy may have swapped a
-            // shared option for an alias-less per-command twin.
+            // Resolve through the command's own instances: it may declare one of these options itself.
             var quiet = result.GetValue(Resolve(result.Command, Quiet));
             var verbose = result.GetValue(Resolve(result.Command, Verbose));
             var debug = result.GetValue(Resolve(result.Command, Debug));
@@ -196,6 +188,14 @@ public static class GlobalOptions
                 result.AddError("Options --quiet, --verbose, and --debug are mutually exclusive.");
             }
         });
+    }
+
+    private static void AddUnlessDeclared(Command command, Option option)
+    {
+        if (command.Options.All(own => own.Name != option.Name))
+        {
+            command.Options.Add(option);
+        }
     }
 
     /// <summary>
@@ -211,14 +211,15 @@ public static class GlobalOptions
             Verbose = parseResult.GetValue(Resolve(parseResult.CommandResult.Command, Verbose)),
             Debug = parseResult.GetValue(Resolve(parseResult.CommandResult.Command, Debug)),
             OutputFormat = GetOutputFormatValue(parseResult),
-            CorrelationId = parseResult.GetValue(Resolve(parseResult.CommandResult.Command, CorrelationId))
+            CorrelationId = parseResult.GetValue(
+                parseResult.CommandResult.Command.Options.OfType<TracingIdOption>().FirstOrDefault() ?? CorrelationId),
+            ConfirmEnvironment = parseResult.GetValue(EnvironmentConfirmation.Option)
         };
     }
 
     /// <summary>
     /// Returns the instance of a shared option that <paramref name="command"/> actually carries:
-    /// the shared static itself, or the alias-less per-command twin installed by
-    /// <see cref="ShortAliasShadowPolicy"/> (matched by long name).
+    /// the shared static itself, or one the command declares itself (matched by long name).
     /// </summary>
     private static Option<T> Resolve<T>(Command command, Option<T> shared)
     {
@@ -232,34 +233,14 @@ public static class GlobalOptions
 
         foreach (var option in command.Options)
         {
-            if (option is Option<T> twin && option.Name == shared.Name)
+            if (option is Option<T> own && option.Name == shared.Name)
             {
-                return twin;
+                return own;
             }
         }
 
         return shared;
     }
-
-    /// <summary>
-    /// Builds a fresh twin of a shared option without the given short aliases, or <c>null</c> if
-    /// <paramref name="shared"/> cannot be rebuilt.
-    /// </summary>
-    internal static Option? CreateTwinWithoutAliases(Option shared, ISet<string> droppedAliases)
-    {
-        var kept = shared.Aliases.FirstOrDefault(a => !droppedAliases.Contains(a));
-        if (ReferenceEquals(shared, Quiet)) return CreateQuietOption(kept is not null);
-        if (ReferenceEquals(shared, Verbose)) return CreateVerboseOption(kept is not null);
-        if (ReferenceEquals(shared, OutputFormat)) return CreateOutputFormatOption(false, kept);
-        if (ReferenceEquals(shared, CsvCapableOutputFormat)) return CreateOutputFormatOption(true, kept);
-        return null;
-    }
-
-    /// <summary>True if <paramref name="option"/> is one of the shared static instances.</summary>
-    internal static bool IsShared(Option option) =>
-        ReferenceEquals(option, Quiet) || ReferenceEquals(option, Verbose) || ReferenceEquals(option, Debug)
-        || ReferenceEquals(option, OutputFormat) || ReferenceEquals(option, CsvCapableOutputFormat)
-        || ReferenceEquals(option, CorrelationId);
 
     /// <summary>
     /// Reads the output format from whichever --output-format instance the command carries:
@@ -268,8 +249,8 @@ public static class GlobalOptions
     /// </summary>
     private static OutputFormat GetOutputFormatValue(System.CommandLine.ParseResult parseResult)
     {
-        // Leaf-first: the selected command's own --output-format (shared static, per-command twin made by
-        // ShortAliasShadowPolicy, or a command-local instance) wins over anything an ancestor carries.
+        // Leaf-first: the selected command's own --output-format (shared static or a command-local
+        // instance) wins over anything an ancestor carries.
         foreach (var option in parseResult.CommandResult.Command.Options)
         {
             if (option.Name == "--output-format" && parseResult.GetResult(option) is { } localResult)
@@ -293,11 +274,11 @@ public static class GlobalOptions
     }
 
     /// <summary>
-    /// Returns the effective <c>--output-format</c> for a command result, twin-aware: reads whichever
-    /// <c>--output-format</c> instance the command carries (shared static, per-command twin, or local).
+    /// Returns the effective <c>--output-format</c> for a command result: reads whichever
+    /// <c>--output-format</c> instance the command carries (shared static or local).
     /// Throws <see cref="InvalidOperationException"/> if that option failed to parse, like
     /// <c>GetValue</c>. Use instead of <c>GetValue(GlobalOptions.OutputFormat)</c>, which silently reads the
-    /// default when the command carries a twin.
+    /// default when the command carries its own.
     /// </summary>
     public static OutputFormat GetOutputFormat(CommandResult commandResult)
     {
@@ -318,6 +299,9 @@ public static class GlobalOptions
 /// </summary>
 public sealed class GlobalOptionValues
 {
+    /// <summary>The address given with <c>--confirm-env</c>. Null when it was not given, or the command does not write.</summary>
+    public string? ConfirmEnvironment { get; init; }
+
     /// <summary>
     /// Whether --quiet was specified.
     /// </summary>

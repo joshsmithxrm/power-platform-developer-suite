@@ -30,8 +30,11 @@ internal static class CurrencyPlacesReader
         }
         catch (Exception ex) when (ex is not OperationCanceledException and not PpdsException)
         {
-            throw new PpdsException(ErrorCodes.Query.ExecutionFailed,
-                "The decimal places of the organization and its currencies could not be read, so the amounts cannot be checked. Nothing was written.",
+            var code = ExceptionMapper.CodeOfFailedRead(ex);
+            throw new PpdsException(code,
+                code == ErrorCodes.Query.ExecutionFailed
+                    ? "The decimal places of the organization and its currencies could not be read, so the amounts cannot be checked. Nothing was written."
+                    : $"The decimal places of the organization and its currencies could not be read: {ex.Message.TrimEnd('.')}. Nothing was written.",
                 ex);
         }
     }

@@ -20,7 +20,7 @@ public static class ModelDrivenAppCommandGroup
     };
 
     /// <summary>Shared --environment option.</summary>
-    public static readonly Option<string?> EnvironmentOption = new("--environment", "-e")
+    public static readonly Option<string?> EnvironmentOption = new("--environment", "-e", "-env")
     {
         Description = "Environment URL override"
     };
@@ -35,12 +35,6 @@ public static class ModelDrivenAppCommandGroup
     public static readonly Option<bool> PublishOption = new("--publish")
     {
         Description = "Publish the app after modification"
-    };
-
-    /// <summary>Shared --confirm flag. Bypasses production write protection (issue #1195).</summary>
-    public static readonly Option<bool> ConfirmOption = new("--confirm")
-    {
-        Description = "Bypass write protection on production-flagged environments"
     };
 
     /// <summary>

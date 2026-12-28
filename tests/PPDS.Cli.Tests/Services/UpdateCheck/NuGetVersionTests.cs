@@ -96,25 +96,6 @@ public class NuGetVersionTests
 
     #endregion
 
-    #region IsOddMinor
-
-    [Theory]
-    [InlineData("1.0.0", false)]
-    [InlineData("1.1.0", true)]
-    [InlineData("1.2.0", false)]
-    [InlineData("1.3.0", true)]
-    [InlineData("2.0.0", false)]
-    [InlineData("2.1.0", true)]
-    [InlineData("0.1.0", true)]
-    [InlineData("0.0.0", false)]
-    public void IsOddMinor_ReturnsCorrectValue(string version, bool expected)
-    {
-        var v = NuGetVersion.Parse(version);
-        v.IsOddMinor.Should().Be(expected);
-    }
-
-    #endregion
-
     #region TryParse
 
     [Fact]

@@ -8,11 +8,12 @@ Arguments:
   <url>  Environment URL to configure
 
 Options:
-  -l, --label <label>                                                                                                 Short display label for status bar and tabs
-  -t, --type <Development|Production|Sandbox|Test|Trial|Unknown>                                                      Environment type (Production, Sandbox, Development, Test, Trial)
-  -c, --color <Blue|BrightBlue|BrightCyan|BrightGreen|BrightRed|BrightYellow|Brown|Cyan|Gray|Green|Red|White|Yellow>  Status bar color. Valid values: Red, Green, Yellow, Cyan, Blue, Gray, Brown, BrightRed, BrightGreen, BrightYellow, BrightCyan, BrightBlue, White
-  -s, --show                                                                                                          Show current configuration for the environment
-  --list                                                                                                              List all configured environments
-  --remove                                                                                                            Remove configuration for the environment
-  -?, -h, --help                                                                                                      Show help and usage information
+  -l, --label <label>                                                                                             Short display label for status bar and tabs
+  -t, --type <Production|Sandbox|Development|Test|Trial>                                                          Environment type (Production, Sandbox, Development, Test, Trial)
+  --color <Blue|BrightBlue|BrightCyan|BrightGreen|BrightRed|BrightYellow|Brown|Cyan|Gray|Green|Red|White|Yellow>  Status bar color. Valid values: Red, Green, Yellow, Cyan, Blue, Gray, Brown, BrightRed, BrightGreen, BrightYellow, BrightCyan, BrightBlue, White
+  --show                                                                                                          Show current configuration for the environment
+  --list                                                                                                          List all configured environments
+  --remove                                                                                                        Remove configuration for the environment
+  --confirm-lower-protection <confirm-lower-protection>                                                           Acknowledge, for a non-interactive run, a --type change or a --remove that lowers this environment's write protection (for example Production to Development). The value must be the environment URL being configured.
+  -?, -h, --help                                                                                                  Show help and usage information
 

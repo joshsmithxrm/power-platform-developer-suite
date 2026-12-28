@@ -2,7 +2,7 @@
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
 [![Agent Skills](https://img.shields.io/badge/Agent%20Skills-Claude%20Code%20%7C%20Copilot%20CLI-8A2BE2)](https://agentskills.io)
-[![Docs](https://img.shields.io/badge/docs-ppds--docs-blue)](https://joshsmithxrm.github.io/ppds-docs/)
+[![Docs](https://img.shields.io/badge/docs-PPDS-blue)](https://joshsmithxrm.github.io/power-platform-developer-suite/)
 
 PPDS Skills teaches coding agents to use the [Power Platform Developer
 Suite](https://github.com/joshsmithxrm/power-platform-developer-suite)
@@ -10,10 +10,15 @@ CLI and MCP server with Microsoft Dataverse. Each `SKILL.md` describes
 workflows and safety rules. The reference tables come directly from
 captured `ppds <command> --help` output.
 
+> [!IMPORTANT]
+> **Not published for PPDS 2.0.** The skills in this folder are work in progress.
+> [PPDS Skills 0.1.2](https://github.com/joshsmithxrm/ppds-skills) and earlier are for
+> PPDS 1.x: don't use them with 2.0. [Use PPDS with an AI
+> agent](https://joshsmithxrm.github.io/power-platform-developer-suite/docs/getting-started/ai-agent-skills)
+> says how an agent works without them.
+
 [Contribute changes](CONTRIBUTING.md) under `skills/` in the product
-repository. The installation commands below cover **0.1.2** from
-[joshsmithxrm/ppds-skills](https://github.com/joshsmithxrm/ppds-skills),
-which is frozen for retirement. Future packages will come from the product repository.
+repository.
 
 The package contains Markdown and reference files.
 
@@ -23,76 +28,21 @@ How prompts and results are processed depends on the agent host you choose.
 
 | Skill | Covers |
 |-------|--------|
-| `ppds-core` | Install, auth profiles (browser / device code / service principal / managed identity / federated), environment selection, **the safety model** (environment types, dry-run-first, MCP `--read-only` / `--allowed-env`, multi-environment confirmation), error/exit-code interpretation, CLI↔MCP routing |
-| `ppds-query` | SQL→FetchXML engine (joins, CTEs, aggregates, window functions), guarded DML, FetchXML fallback, explain/history, TDS routing |
+| `ppds-core` | Install, auth profiles (browser / device code / service principal / managed identity / federated), environment selection, **the safety model** (environment types, dry-run-first, multi-environment confirmation), the read-only MCP server, error/exit-code interpretation, CLI↔MCP routing |
+| `ppds-query` | One read-only SQL SELECT that Dataverse runs itself (joins, subqueries, aggregates, window functions), FetchXML, history |
 | `ppds-plugins` | Declarative plugin registration (attributes → extract → diff → deploy), Custom APIs, plugin trace debugging recipe (list/get/timeline) |
 | `ppds-solutions-alm` | Solution export/import, import jobs, environment variables, connection references, deployment settings |
 | `ppds-metadata` | Browse + author tables, columns, relationships, keys, choices; schema compare; views and forms |
 | `ppds-data` | Schema-driven bulk export/import/copy, CSV load, bulk update/delete/truncate, user mapping |
 | `ppds-webresources` | Pull/edit/push/publish loop with conflict detection |
 
-Skills **0.1.2** captures the published CLI **1.4.2** and MCP **1.2.2**
-packages from release commit `60dbd696d28c79447fe6490924a462c91f9b2d35`
-(271 CLI command nodes, 41 MCP tools). The exact versions are in each skill's
+The flag tables were captured from the published CLI **2.0.0-rc.1** and MCP
+**2.0.0-rc.1** packages, release commit `e848c371410b193e5bfe119f21315d25d09d1ae5`
+(257 CLI command nodes, 15 MCP tools). The exact versions are in each skill's
 frontmatter and enforced by the eval suite.
 [Capture provenance](skills/ppds-core/references/candidate-provenance.json)
 records public package URLs, package and installed binary hashes, the verified
 source commit, and the isolated offline recapture procedure.
-
-## Prerequisite
-
-```bash
-dotnet tool install -g PPDS.Cli    # the `ppds` CLI
-dotnet tool install -g PPDS.Mcp    # optional: `ppds-mcp-server`
-```
-
-Update later with `dotnet tool update -g PPDS.Cli`. These commands install the
-published tools. Prefer the installed tool's live `--help` when versions differ.
-
-## Install — Claude Code
-
-As a plugin (recommended):
-
-```
-/plugin marketplace add joshsmithxrm/ppds-skills
-/plugin install ppds@ppds-skills
-```
-
-Or without the plugin system, copy the skill directories:
-
-```bash
-git clone https://github.com/joshsmithxrm/ppds-skills
-mkdir -p ~/.claude/skills
-cp -r ppds-skills/skills/* ~/.claude/skills/          # personal, all projects
-# or into a repo:  cp -r ppds-skills/skills/* <your-repo>/.claude/skills/
-```
-
-## Install — GitHub Copilot CLI
-
-Copilot CLI reads Agent Skills from `~/.copilot/skills/` (personal) or, per
-repo, from `.github/skills/`, `.claude/skills/`, or `.agents/skills/`:
-
-```bash
-git clone https://github.com/joshsmithxrm/ppds-skills
-mkdir -p ~/.copilot/skills && cp -r ppds-skills/skills/* ~/.copilot/skills/
-```
-
-Then in a Copilot session: `/skills list` should show the seven `ppds-*`
-skills (`/skills reload` after copying mid-session).
-
-Copy all seven folders, including their `references/` files. The core skill
-contains the capture provenance, so it remains available after a copy-only
-installation; the other skills refer to core and to one another by name.
-
-## Smoke test
-
-1. Create an auth profile once: `ppds auth create`
-2. Ask your agent: **"List my Dataverse environments."**
-
-The agent should load `ppds-core` and run `ppds env list` or the
-`ppds_env_list` MCP tool. Follow up with "How many accounts are in
-this environment?" and it should route to
-`ppds query sql` with a `COUNT(*)`.
 
 ## Verification
 
@@ -117,8 +67,8 @@ use a separate, optional billed model run.
 
 | Project | Description |
 |---------|-------------|
-| [power-platform-developer-suite](https://github.com/joshsmithxrm/power-platform-developer-suite) | The PPDS CLI, MCP server, TUI, VS Code extension, and NuGet libraries these skills drive |
-| [ppds-docs](https://joshsmithxrm.github.io/ppds-docs/) | PPDS documentation site |
+| [power-platform-developer-suite](https://github.com/joshsmithxrm/power-platform-developer-suite) | The PPDS CLI, MCP server, VS Code extension, and NuGet libraries these skills drive |
+| [PPDS documentation](https://joshsmithxrm.github.io/power-platform-developer-suite/) | Guides and reference |
 | [VS Code extension](https://marketplace.visualstudio.com/items?itemName=JoshSmithXRM.power-platform-developer-suite) | PPDS in the editor — profiles, solutions browser, `.ppdsnb` notebooks |
 
 ## Contributing

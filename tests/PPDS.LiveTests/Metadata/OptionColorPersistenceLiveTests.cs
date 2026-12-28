@@ -13,7 +13,7 @@ namespace PPDS.LiveTests.Metadata;
 
 /// <summary>
 /// Live verification of the Dataverse option-colour contract on a throwaway global choice, with raw SDK requests and
-/// one variable changed per step (specs/metadata-authoring.md "Option colours", AC-146). It asserts:
+/// one variable changed per step. It asserts:
 ///  1. the create path honours <see cref="OptionMetadata.Color"/> and an option description;
 ///  2. <see cref="OptionMetadata.Color"/> re-sent through <c>UpdateOptionSet</c> is ignored, with and without
 ///     <c>MergeLabels</c>, and still after <c>PublishXml</c> (published and draft reads);

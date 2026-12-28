@@ -104,7 +104,7 @@ public class ProductHandlerTests
     public void ReturnsNullForDraftProduct()
     {
         var record = new Entity("product") { Id = Guid.NewGuid() };
-        record["statecode"] = new OptionSetValue(0);
+        record["statecode"] = new OptionSetValue(2);
         record["statuscode"] = new OptionSetValue(0);
 
         var result = _handler.GetTransition(record, _context);
@@ -113,11 +113,23 @@ public class ProductHandlerTests
     }
 
     [Fact]
-    public void ReturnsSetStateForNonDraftProduct()
+    public void ReturnsNullForProductWithoutState()
     {
         var record = new Entity("product") { Id = Guid.NewGuid() };
-        record["statecode"] = new OptionSetValue(1);
-        record["statuscode"] = new OptionSetValue(1);
+
+        _handler.GetTransition(record, _context).Should().BeNull();
+    }
+
+    // Dataverse: 0 Active, 1 Retired, 2 Draft, 3 Under Revision, each with one status reason.
+    [Theory]
+    [InlineData(0, 1)]
+    [InlineData(1, 2)]
+    [InlineData(3, 3)]
+    public void ReturnsSetStateForNonDraftProduct(int state, int status)
+    {
+        var record = new Entity("product") { Id = Guid.NewGuid() };
+        record["statecode"] = new OptionSetValue(state);
+        record["statuscode"] = new OptionSetValue(status);
 
         var result = _handler.GetTransition(record, _context);
 
@@ -125,7 +137,7 @@ public class ProductHandlerTests
         result!.SdkMessage.Should().BeNull(); // null means SetStateRequest
         result.EntityName.Should().Be("product");
         result.RecordId.Should().Be(record.Id);
-        result.StateCode.Should().Be(1);
-        result.StatusCode.Should().Be(1);
+        result.StateCode.Should().Be(state);
+        result.StatusCode.Should().Be(status);
     }
 }

@@ -11,7 +11,7 @@ namespace PPDS.Migration.Import
     /// Handles chunked upload/download of file column binary data.
     /// Uses 4MB (4,194,304 byte) chunks per Dataverse SDK limit.
     /// </summary>
-    public class FileColumnTransferHelper
+    internal class FileColumnTransferHelper
     {
         private const int ChunkSize = 4_194_304; // 4MB
 
@@ -33,8 +33,8 @@ namespace PPDS.Migration.Import
         /// <param name="recordId">The record identifier.</param>
         /// <param name="fieldName">The file column attribute name.</param>
         /// <param name="cancellationToken">Cancellation token.</param>
-        /// <returns>The complete file data as a byte array.</returns>
-        public async Task<byte[]> DownloadAsync(
+        /// <returns>The complete file data, and the stored file's name (empty when the response has none).</returns>
+        public async Task<(byte[] Data, string FileName)> DownloadAsync(
             string entityName, Guid recordId, string fieldName,
             CancellationToken cancellationToken)
         {
@@ -52,6 +52,7 @@ namespace PPDS.Migration.Import
             var initResponse = await client.ExecuteAsync(initRequest, cancellationToken).ConfigureAwait(false);
             var fileContinuationToken = (string)initResponse["FileContinuationToken"];
             var fileSizeInBytes = (long)initResponse["FileSizeInBytes"];
+            var fileName = initResponse.Results.TryGetValue("FileName", out var name) ? name as string ?? string.Empty : string.Empty;
 
             // Step 2: Download all blocks
             var allData = new List<byte>((int)Math.Min(fileSizeInBytes, int.MaxValue));
@@ -77,7 +78,7 @@ namespace PPDS.Migration.Import
                 offset += blockData.Length;
             }
 
-            return allData.ToArray();
+            return (allData.ToArray(), fileName);
         }
 
         /// <summary>
@@ -99,7 +100,19 @@ namespace PPDS.Migration.Import
             // D2 exception: FileContinuationToken is session-bound; must use same client for all chunks.
             await using var client = await _connectionPool.GetClientAsync(
                 cancellationToken: cancellationToken).ConfigureAwait(false);
+            await UploadAsync(client, entityName, recordId, fieldName, data, fileName, mimeType, cancellationToken)
+                .ConfigureAwait(false);
+        }
 
+        // For a caller that releases the client itself, after it recorded the outcome.
+        internal Task<IPooledClient> GetClientAsync(CancellationToken cancellationToken) =>
+            _connectionPool.GetClientAsync(cancellationToken: cancellationToken);
+
+        internal static async Task UploadAsync(
+            IPooledClient client, string entityName, Guid recordId, string fieldName,
+            byte[] data, string fileName, string mimeType,
+            CancellationToken cancellationToken)
+        {
             // Step 1: Initialize the upload
             var initRequest = new OrganizationRequest("InitializeFileBlocksUpload")
             {

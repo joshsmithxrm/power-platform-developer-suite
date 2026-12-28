@@ -7,7 +7,7 @@ using Microsoft.Xrm.Sdk.Metadata;
 using PPDS.Cli.CsvLoader;
 using PPDS.Cli.Infrastructure;
 using PPDS.Cli.Infrastructure.Errors;
-using PPDS.Cli.Infrastructure.Safety;
+using PPDS.Cli.Infrastructure.Output;
 using PPDS.Cli.Services.Data;
 using PPDS.Dataverse.BulkOperations;
 using PPDS.Dataverse.Pooling;
@@ -31,7 +31,7 @@ public static class LoadCommand
     /// <summary>Creates the command; tests pass <paramref name="providerFactory"/> to supply the services.</summary>
     internal static Command Create(Func<string?, string?, CancellationToken, Task<ServiceProvider>>? providerFactory)
     {
-        var entityOption = new Option<string>("--entity", "-e")
+        var entityOption = new Option<string>("--entity")
         {
             Description = "Target entity logical name",
             Required = true
@@ -49,7 +49,7 @@ public static class LoadCommand
             }
         });
 
-        var fileOption = new Option<FileInfo>("--file", "-f")
+        var fileOption = new Option<FileInfo>("--file")
         {
             Description = "Path to the CSV file: UTF-8, with or without a byte order mark; comma-separated, RFC 4180 quoting",
             Required = true
@@ -118,15 +118,11 @@ public static class LoadCommand
             DefaultValueFactory = _ => false
         };
 
-        var continueOnErrorOption = new Option<bool>("--continue-on-error")
-        {
-            Description = "Continue loading on individual record failures",
-            DefaultValueFactory = _ => true
-        };
+        var continueOnErrorOption = DataWriteOutcome.CreateContinueOnErrorOption();
 
-        var forceOption = new Option<bool>("--force")
+        var skipUnmappedOption = new Option<bool>("--skip-unmapped")
         {
-            Description = "Force loading even when auto-mapping is incomplete (unmatched columns will be skipped)",
+            Description = "Load the file even if some columns match no column of the table, and leave those columns out",
             DefaultValueFactory = _ => false
         };
 
@@ -136,7 +132,7 @@ public static class LoadCommand
             DefaultValueFactory = _ => false
         };
 
-        var outputFormatOption = GlobalOptions.CreateOutputFormatOption(shortAlias: "-o");
+        var outputFormatOption = GlobalOptions.CreateOutputFormatOption();
 
         var verboseOption = new Option<bool>("--verbose", "-v")
         {
@@ -162,10 +158,11 @@ public static class LoadCommand
             bypassPluginsOption,
             bypassFlowsOption,
             continueOnErrorOption,
-            forceOption,
+            skipUnmappedOption,
             analyzeOption,
             DataCommandGroup.ProfileOption,
             DataCommandGroup.EnvironmentOption,
+            EnvironmentConfirmation.Option,
             outputFormatOption,
             verboseOption,
             debugOption
@@ -183,10 +180,11 @@ public static class LoadCommand
             var bypassPluginsValue = parseResult.GetValue(bypassPluginsOption);
             var bypassFlows = parseResult.GetValue(bypassFlowsOption);
             var continueOnError = parseResult.GetValue(continueOnErrorOption);
-            var force = parseResult.GetValue(forceOption);
+            var skipUnmapped = parseResult.GetValue(skipUnmappedOption);
             var analyze = parseResult.GetValue(analyzeOption);
             var profile = parseResult.GetValue(DataCommandGroup.ProfileOption);
             var environment = parseResult.GetValue(DataCommandGroup.EnvironmentOption);
+            var confirmedEnvironment = parseResult.GetValue(EnvironmentConfirmation.Option);
             var outputFormat = parseResult.GetValue(outputFormatOption);
             var verbose = parseResult.GetValue(verboseOption);
             var debug = parseResult.GetValue(debugOption);
@@ -195,8 +193,8 @@ public static class LoadCommand
 
             return await ExecuteAsync(
                 entity, file, key, mappingFile, generateMappingFile,
-                dryRun, batchSize, bypassPlugins, bypassFlows, continueOnError, force, analyze,
-                profile, environment, outputFormat, verbose, debug,
+                dryRun, batchSize, bypassPlugins, bypassFlows, continueOnError, skipUnmapped, analyze,
+                profile, environment, confirmedEnvironment, outputFormat, verbose, debug,
                 cancellationToken, providerFactory);
         });
 
@@ -214,10 +212,11 @@ public static class LoadCommand
         CustomLogicBypass bypassPlugins,
         bool bypassFlows,
         bool continueOnError,
-        bool force,
+        bool skipUnmapped,
         bool analyze,
         string? profileName,
         string? environment,
+        string? confirmedEnvironment,
         OutputFormat outputFormat,
         bool verbose,
         bool debug,
@@ -238,6 +237,9 @@ public static class LoadCommand
                     ProfileServiceFactory.DefaultDeviceCodeCallback,
                     cancellationToken)
                 : await providerFactory(profileName, environment, cancellationToken);
+
+            if (!dryRun && !analyze && generateMappingFile == null)
+                await EnvironmentConfirmation.EnsureAsync(serviceProvider, "data.load", confirmedEnvironment, cancellationToken);
 
             if (outputFormat != OutputFormat.Json)
             {
@@ -269,7 +271,7 @@ public static class LoadCommand
             if (mappingFile != null)
             {
                 Console.Error.WriteLine($"Loading mapping from {mappingFile.Name}...");
-                var mappingJson = await File.ReadAllTextAsync(mappingFile.FullName, cancellationToken);
+                var mappingJson = await TextFile.ReadAsync(mappingFile.FullName, cancellationToken);
                 mapping = CsvMappingFile.Read(mappingJson); // duplicates, unknown names and bad JSON refused
 
                 // Validate schema version
@@ -294,12 +296,8 @@ public static class LoadCommand
                 BypassFlows = bypassFlows,
                 ContinueOnError = continueOnError,
                 DryRun = dryRun,
-                Force = force
+                SkipUnmapped = skipUnmapped
             };
-
-            // A dry run writes nothing, so a shakedown allows it.
-            if (!dryRun)
-                serviceProvider.GetRequiredService<IShakedownGuard>().EnsureCanMutate("data.load");
 
             // Execute load
             var bulkExecutor = serviceProvider.GetRequiredService<IBulkOperationExecutor>();
@@ -319,29 +317,31 @@ public static class LoadCommand
                 }
             });
 
+            using var writing = CommandCancellation.Writing();
             var result = await loader.LoadAsync(file.FullName, loadOptions, progress, cancellationToken);
 
             Console.Error.WriteLine();
             Console.Error.WriteLine();
 
             // Output results
+            var previewed = dryRun ? await EnvironmentConfirmation.DescribeAsync(serviceProvider, cancellationToken) : null;
             if (outputFormat == OutputFormat.Json)
             {
-                WriteJsonResult(result);
+                WriteJsonResult(result, previewed);
             }
             else
             {
                 WriteTextResult(result, dryRun);
+                previewed?.Write();
+                DataWriteOutcome.WriteRefusedBatches(result.Errors.Select(e => (e.RefusedBatch, $"row {e.RowNumber}")), continueOnError);
+                DataWriteOutcome.WriteStoppedAtError(continueOnError, result.Cancelled, result.FailureCount, result.UnconfirmedCount, result.NotAttemptedCount);
             }
 
-            // As for data delete and update: a load that a cancellation cut short (one batch at a time; a parallel
-            // run throws) exits 2 with its counts so far; records that got no answer otherwise make it exit 1.
-            if (result.Cancelled)
-            {
-                return ExitCodes.Failure;
-            }
-
-            return result.Success ? ExitCodes.Success : ExitCodes.PartialSuccess;
+            return DataWriteOutcome.ToExitCode(result.Success, result.Cancelled, result.UnconfirmedCount);
+        }
+        catch (PPDS.Dataverse.Security.DataverseConnectionException ex) when (ex.PartialResult is { } done)
+        {
+            return DataWriteOutcome.WriteBrokenOff(ex, done, "load", "Successful", outputFormat == OutputFormat.Json, debug);
         }
         catch (DataValuesRefusedException ex)
         {
@@ -392,21 +392,27 @@ public static class LoadCommand
         {
             Console.Error.WriteLine();
             Console.Error.WriteLine("Load cancelled by user.");
+            if (outputFormat == OutputFormat.Json)
+            {
+                WriteJson(data: null, StructuredError.Create(ErrorCodes.Operation.Cancelled, "Load cancelled by user."));
+            }
             return ExitCodes.Failure;
         }
         catch (ProfileBindingException ex)
         {
             return ex.WriteTo(ServiceFactory.CreateOutputWriter(outputFormat, debug));
         }
+        catch (PpdsException ex) when (ex.ErrorCode.StartsWith("Environment.", StringComparison.Ordinal))
+        {
+            // Not confirmed, or the wrong environment: the same exit codes as every other command.
+            ServiceFactory.CreateOutputWriter(outputFormat, debug).WriteError(ExceptionMapper.Map(ex, debug: debug));
+            return ExceptionMapper.ToExitCode(ex);
+        }
         catch (Exception ex)
         {
             Console.Error.WriteLine();
-            Console.Error.WriteLine($"Error: {ex.Message}");
-            if (debug)
-            {
-                Console.Error.WriteLine(ex.StackTrace);
-            }
-            return ExitCodes.Failure;
+            ServiceFactory.CreateOutputWriter(outputFormat, debug).WriteError(ExceptionMapper.Map(ex, context: "loading data", debug: debug));
+            return ExceptionMapper.ToExitCode(ex);
         }
     }
 
@@ -463,6 +469,19 @@ public static class LoadCommand
         Console.Error.WriteLine("Next steps:");
         Console.Error.WriteLine($"  1. Edit {Path.GetFileName(outputPath)} to configure lookup fields");
         Console.Error.WriteLine($"  2. Run: ppds data load --entity {entityName} --file {Path.GetFileName(csvPath)} --mapping {Path.GetFileName(outputPath)}");
+
+        if (outputFormat == OutputFormat.Json)
+        {
+            WriteJson(new
+            {
+                path = outputPath,
+                entity = entityName,
+                columnCount = config.Columns.Count,
+                autoMatchedCount = autoMatched,
+                needsConfigurationCount = needsConfig,
+                noMatchCount = noMatch
+            });
+        }
 
         return ExitCodes.Success;
     }
@@ -567,7 +586,7 @@ public static class LoadCommand
             recommendations = analysis.Recommendations
         };
 
-        Console.WriteLine(JsonSerializer.Serialize(output, JsonOptions));
+        WriteJson(output);
     }
 
     private static void WriteTextResult(LoadResult result, bool dryRun)
@@ -664,13 +683,9 @@ public static class LoadCommand
         if (outputFormat == OutputFormat.Json)
         {
             // The problems name rows and columns only; no cell's content is written out.
-            Console.WriteLine(JsonSerializer.Serialize(new
-            {
-                success = false,
-                refused = true,
-                error = new { code = ex.ErrorCode, message = $"{ex.Problems.Count} problem(s) in the input; nothing was written." },
-                problems = ex.Problems.Select(p => new { row = p.Row, column = p.Column, message = p.Message })
-            }, JsonOptions));
+            WriteJson(
+                new { problems = ex.Problems.Select(p => new { row = p.Row, column = p.Column, message = p.Message }) },
+                StructuredError.Create(ex.ErrorCode, $"{ex.Problems.Count} problem(s) in the input; nothing was written."));
             return;
         }
 
@@ -689,12 +704,12 @@ public static class LoadCommand
         }
     }
 
-    private static void WriteJsonResult(LoadResult result)
+    private static void WriteJsonResult(LoadResult result, PreviewedEnvironment? previewed)
     {
         var output = new
         {
-            success = result.Success,
             cancelled = result.Cancelled,
+            environment = previewed,
             totalRows = result.TotalRows,
             successCount = result.SuccessCount,
             failureCount = result.FailureCount,
@@ -712,12 +727,17 @@ public static class LoadCommand
                 column = e.Column,
                 errorCode = e.ErrorCode,
                 message = e.Message,
-                value = e.Value
+                value = e.Value,
+                refusedBatch = e.RefusedBatch
             })
         };
 
-        Console.WriteLine(JsonSerializer.Serialize(output, JsonOptions));
+        new JsonOutputWriter().WriteResult(new CommandResult<object> { Success = result.Success, Data = output });
     }
+
+    /// <summary>Writes the result of a run, or with <paramref name="error"/> why there is none.</summary>
+    private static void WriteJson(object? data, StructuredError? error = null) =>
+        new JsonOutputWriter().WriteResult(new CommandResult<object> { Success = error is null, Data = data, Error = error });
 
     private static void WriteTextMappingError(MappingIncompleteException ex)
     {
@@ -734,31 +754,19 @@ public static class LoadCommand
         Console.Error.WriteLine();
         Console.Error.WriteLine("Options:");
         Console.Error.WriteLine("  1. Run with --generate-mapping to create a mapping file for review");
-        Console.Error.WriteLine("  2. Run with --force to skip unmatched columns");
+        Console.Error.WriteLine("  2. Run with --skip-unmapped to leave the unmatched columns out");
     }
 
-    private static void WriteJsonMappingError(MappingIncompleteException ex)
-    {
-        var output = new
-        {
-            success = false,
-            error = new
+    private static void WriteJsonMappingError(MappingIncompleteException ex) =>
+        WriteJson(
+            new
             {
-                code = "MAPPING_INCOMPLETE",
-                message = $"{ex.UnmatchedColumns.Count} column(s) could not be auto-mapped",
                 matchedColumns = ex.MatchedColumns,
                 totalColumns = ex.TotalColumns,
-                unmatchedColumns = ex.UnmatchedColumns.Select(c => new
-                {
-                    column = c.ColumnName,
-                    suggestions = c.Suggestions ?? []
-                }),
-                suggestion = "Use --generate-mapping to create a mapping file, or --force to skip unmatched columns"
-            }
-        };
-
-        Console.WriteLine(JsonSerializer.Serialize(output, JsonOptions));
-    }
+                unmatchedColumns = ex.UnmatchedColumns.Select(c => new { column = c.ColumnName, suggestions = c.Suggestions ?? [] })
+            },
+            StructuredError.Create(ErrorCodes.Data.MappingIncomplete,
+                $"{ex.UnmatchedColumns.Count} column(s) could not be auto-mapped. Use --generate-mapping to create a mapping file, or --skip-unmapped to leave the unmatched columns out."));
 
     private static void WriteTextValidationError(MappingValidationException ex)
     {
@@ -798,40 +806,15 @@ public static class LoadCommand
         Console.Error.WriteLine("Update the mapping file to configure all columns, then retry.");
     }
 
-    private static void WriteJsonValidationError(MappingValidationException ex)
-    {
-        var output = new
-        {
-            success = false,
-            error = new
-            {
-                code = "MAPPING_VALIDATION_FAILED",
-                message = ex.Message,
-                unconfiguredColumns = ex.UnconfiguredColumns,
-                missingMappings = ex.MissingMappings,
-                staleMappings = ex.StaleMappings,
-                suggestion = "Update the mapping file to configure all columns (set 'field' or 'skip: true')"
-            }
-        };
+    private static void WriteJsonValidationError(MappingValidationException ex) =>
+        WriteJson(
+            new { unconfiguredColumns = ex.UnconfiguredColumns, missingMappings = ex.MissingMappings, staleMappings = ex.StaleMappings },
+            StructuredError.Create(ErrorCodes.Data.MappingInvalid,
+                $"{ex.Message.TrimEnd('.')}. Update the mapping file to configure all columns (set 'field' or 'skip: true')."));
 
-        Console.WriteLine(JsonSerializer.Serialize(output, JsonOptions));
-    }
-
-    private static void WriteJsonSchemaVersionError(SchemaVersionException ex)
-    {
-        var output = new
-        {
-            success = false,
-            error = new
-            {
-                code = "SCHEMA_VERSION_INCOMPATIBLE",
-                message = ex.Message,
-                fileVersion = ex.FileVersion,
-                cliVersion = ex.CliVersion,
-                suggestion = $"Upgrade to CLI v{CsvMappingSchema.ParseVersion(ex.FileVersion).Major}.x or regenerate the mapping file"
-            }
-        };
-
-        Console.WriteLine(JsonSerializer.Serialize(output, JsonOptions));
-    }
+    private static void WriteJsonSchemaVersionError(SchemaVersionException ex) =>
+        WriteJson(
+            new { fileVersion = ex.FileVersion, cliVersion = ex.CliVersion },
+            StructuredError.Create(ErrorCodes.Data.MappingVersionNotSupported,
+                $"{ex.Message.TrimEnd('.')}. Upgrade to CLI v{CsvMappingSchema.ParseVersion(ex.FileVersion).Major}.x or regenerate the mapping file."));
 }

@@ -1,5 +1,8 @@
+using System.Text.RegularExpressions;
 using PPDS.Auth.Discovery;
 using PPDS.Auth.Profiles;
+using PPDS.Auth;
+using PPDS.Cli.Services;
 using PPDS.Cli.Infrastructure.Errors;
 
 namespace PPDS.Cli.Infrastructure;
@@ -36,6 +39,23 @@ public sealed class ResolvedEnvironment
 /// </summary>
 public static class EnvironmentResolverHelper
 {
+    // A complete Dataverse host in any cloud. It matches the whole value, so no other host can contain it.
+    private static readonly Regex DataverseHost = new(
+        @"^[a-z0-9-]+(\.api)?\.crm[0-9]*\.(dynamics\.com|dynamics\.cn|microsoftdynamics\.us|appsplatform\.us)\z",
+        RegexOptions.Compiled | RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+
+    /// <summary>
+    /// The https address of a Dataverse host typed without a scheme, for a profile that cannot use Global Discovery, such
+    /// as a service principal: a complete host needs no lookup. Any other value comes back unchanged.
+    /// </summary>
+    internal static string HostToUrl(AuthProfile profile, string environmentIdentifier)
+    {
+        var host = environmentIdentifier.Trim().TrimEnd('/');
+        return !GlobalDiscoveryService.SupportsGlobalDiscovery(profile.AuthMethod) && DataverseHost.IsMatch(host)
+            ? "https://" + host
+            : environmentIdentifier;
+    }
+
     /// <summary>
     /// Resolves an environment identifier to a URL using the profile's discovered environments.
     /// </summary>
@@ -61,13 +81,13 @@ public static class EnvironmentResolverHelper
         {
             return new ResolvedEnvironment
             {
-                Url = environmentIdentifier.TrimEnd('/'),
+                Url = EnvironmentAddress.Accept(environmentIdentifier).TrimEnd('/'),
                 DisplayName = uri.Host
             };
         }
 
         // Otherwise, discover environments and resolve
-        using var gds = GlobalDiscoveryService.FromProfile(profile);
+        using var gds = CreateDiscovery(profile);
         var environments = await gds.DiscoverEnvironmentsAsync(cancellationToken);
 
         var resolved = ResolveExact(environments, environmentIdentifier, label: null);
@@ -79,6 +99,18 @@ public static class EnvironmentResolverHelper
             UniqueName = resolved.UniqueName,
             EnvironmentId = resolved.EnvironmentId
         };
+    }
+
+    private static GlobalDiscoveryService CreateDiscovery(AuthProfile profile)
+    {
+        try
+        {
+            return GlobalDiscoveryService.FromProfile(profile);
+        }
+        catch (NotSupportedException ex)
+        {
+            throw new EnvironmentLookupNotSupportedException(profile, ex);
+        }
     }
 
     /// <summary>
@@ -106,8 +138,8 @@ public static class EnvironmentResolverHelper
         if (sourceIsUrl && targetIsUrl)
         {
             return (
-                new ResolvedEnvironment { Url = sourceEnvIdentifier.TrimEnd('/'), DisplayName = sourceUri!.Host },
-                new ResolvedEnvironment { Url = targetEnvIdentifier.TrimEnd('/'), DisplayName = targetUri!.Host }
+                new ResolvedEnvironment { Url = EnvironmentAddress.Accept(sourceEnvIdentifier).TrimEnd('/'), DisplayName = sourceUri!.Host },
+                new ResolvedEnvironment { Url = EnvironmentAddress.Accept(targetEnvIdentifier).TrimEnd('/'), DisplayName = targetUri!.Host }
             );
         }
 
@@ -143,7 +175,7 @@ public static class EnvironmentResolverHelper
         {
             return new ResolvedEnvironment
             {
-                Url = identifier.TrimEnd('/'),
+                Url = EnvironmentAddress.Accept(identifier).TrimEnd('/'),
                 DisplayName = uri.Host
             };
         }

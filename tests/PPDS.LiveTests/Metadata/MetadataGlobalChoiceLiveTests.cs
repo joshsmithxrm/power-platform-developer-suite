@@ -19,8 +19,8 @@ using Xunit.Sdk;
 namespace PPDS.LiveTests.Metadata;
 
 /// <summary>
-/// Live checks of the Dataverse behaviour the pre-release metadata fixes assume (specs/metadata-authoring.md AC-133,
-/// AC-134, AC-141, AC-142, AC-145, AC-146, AC-147, "Option colours" and "Label languages"). Run against a DEVELOPMENT environment only:
+/// Live checks of the Dataverse behaviour the pre-release metadata fixes assume
+/// (option colours and label languages; see docs/design/metadata-changes.md, "Check what was stored"). Run against a DEVELOPMENT environment only:
 /// <code>
 /// dotnet test tests/PPDS.LiveTests/PPDS.LiveTests.csproj -f net8.0 --filter "FullyQualifiedName~MetadataGlobalChoiceLiveTests" --logger "console;verbosity=detailed"
 /// </code>
@@ -791,7 +791,7 @@ public sealed partial class MetadataGlobalChoiceLiveTests : LiveTestBase
     /// <summary>
     /// Creates an owned object, runs <paramref name="body"/>, then deletes the object. The name is printed before
     /// creation. A create that fails in any way (a client timeout after the server committed, a fault raised after the
-    /// object was created, or the service's WRITE_NOT_CONFIRMED after a committed create) is followed by a best-effort
+    /// object was created, or the service's MetadataAuthoring.WriteNotConfirmed after a committed create) is followed by a best-effort
     /// delete of that exact name. A failed delete fails the test with the leftover name, unless the body already
     /// failed, in which case it is written to the output and the body's failure stands.
     /// </summary>

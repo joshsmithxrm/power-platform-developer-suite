@@ -11,6 +11,7 @@ using Microsoft.Xrm.Sdk;
 using Microsoft.Xrm.Sdk.Query;
 using PPDS.Cli.Infrastructure.Errors;
 using PPDS.Cli.Infrastructure.Safety;
+using PPDS.Cli.Services.Environment;
 using PPDS.Cli.Services.ImportJobs;
 using PPDS.Cli.Services.SolutionComponents;
 using PPDS.Dataverse.Client;
@@ -34,6 +35,7 @@ public class SolutionService : ISolutionService
     private readonly IMetadataQueryService _metadataService;
     private readonly IComponentNameResolver _nameResolver;
     private readonly ICachedMetadataProvider _cachedMetadata;
+    private readonly IEnvironmentConfirmationService _confirmation;
 
     // componenttype value 80 (Model-Driven App) is not present in the generated enum,
     // but appears at runtime in Dataverse solutions.
@@ -67,13 +69,15 @@ public class SolutionService : ISolutionService
     /// <param name="metadataService">The metadata service for runtime option set resolution.</param>
     /// <param name="nameResolver">The component name resolver.</param>
     /// <param name="cachedMetadata">The cached metadata provider for entity ObjectTypeCode resolution.</param>
+    /// <param name="confirmation">Checks that a protected target was confirmed. Without it, an import is refused.</param>
     public SolutionService(
         IDataverseConnectionPool pool,
         IShakedownGuard guard,
         ILogger<SolutionService> logger,
         IMetadataQueryService metadataService,
         IComponentNameResolver nameResolver,
-        ICachedMetadataProvider cachedMetadata)
+        ICachedMetadataProvider cachedMetadata,
+        IEnvironmentConfirmationService? confirmation = null)
     {
         _pool = pool ?? throw new ArgumentNullException(nameof(pool));
         _guard = guard ?? throw new ArgumentNullException(nameof(guard));
@@ -81,6 +85,7 @@ public class SolutionService : ISolutionService
         _metadataService = metadataService ?? throw new ArgumentNullException(nameof(metadataService));
         _nameResolver = nameResolver ?? throw new ArgumentNullException(nameof(nameResolver));
         _cachedMetadata = cachedMetadata ?? throw new ArgumentNullException(nameof(cachedMetadata));
+        _confirmation = confirmation ?? MissingEnvironmentConfirmationService.Instance;
     }
 
     /// <inheritdoc />
@@ -281,8 +286,6 @@ public class SolutionService : ISolutionService
         int? componentType = null,
         CancellationToken cancellationToken = default)
     {
-        await using var client = await _pool.GetClientAsync(cancellationToken: cancellationToken);
-
         var query = new QueryExpression(SolutionComponent.EntityLogicalName)
         {
             ColumnSet = new ColumnSet(
@@ -291,7 +294,10 @@ public class SolutionService : ISolutionService
                 SolutionComponent.Fields.ComponentType,
                 SolutionComponent.Fields.RootComponentBehavior,
                 SolutionComponent.Fields.IsMetadata),
-            Orders = { new OrderExpression(SolutionComponent.Fields.ComponentType, OrderType.Ascending) }
+            // Paged by the id alone. Sorted by the component type first, Dataverse leaves rows out between pages: of a
+            // solution with 26,808 components it returned 22,308. The rows are put in order by type after the read.
+            Orders = { new OrderExpression(SolutionComponent.Fields.SolutionComponentId, OrderType.Ascending) },
+            PageInfo = new PagingInfo { Count = 5000, PageNumber = 1 }
         };
 
         query.Criteria.AddCondition(SolutionComponent.Fields.SolutionId, ConditionOperator.Equal, solutionId);
@@ -303,20 +309,31 @@ public class SolutionService : ISolutionService
 
         _logger.LogDebug("Getting components for solution: {SolutionId}, componentType: {ComponentType}", solutionId, componentType);
 
-        EntityCollection results;
-        try
+        var rows = new List<Entity>();
+        string envUrl;
+        while (true)
         {
-            results = await client.RetrieveMultipleAsync(query, cancellationToken);
-        }
-        catch (Exception ex) when (ex is not OperationCanceledException)
-        {
-            throw new PpdsException(
-                ErrorCodes.Solution.GetComponentsFailed,
-                $"Failed to retrieve components for solution '{solutionId}' from Dataverse.",
-                ex);
-        }
+            await using var client = await _pool.GetClientAsync(cancellationToken: cancellationToken);
 
-        var envUrl = client.ConnectedOrgUniqueName ?? client.ConnectedOrgId?.ToString() ?? "default";
+            EntityCollection results;
+            try
+            {
+                results = await client.RetrieveMultipleAsync(query, cancellationToken);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                throw new PpdsException(
+                    ErrorCodes.Solution.GetComponentsFailed,
+                    $"Failed to retrieve components for solution '{solutionId}' from Dataverse.",
+                    ex);
+            }
+
+            rows.AddRange(results.Entities);
+            envUrl = client.ConnectedOrgUniqueName ?? client.ConnectedOrgId?.ToString() ?? "default";
+            if (!results.MoreRecords) break;
+            query.PageInfo.PageNumber++;
+            query.PageInfo.PagingCookie = results.PagingCookie;
+        }
 
         // Resolve component type names (uses cache after first call per env)
         Dictionary<int, string> resolvedTypeNames;
@@ -330,7 +347,7 @@ public class SolutionService : ISolutionService
             resolvedTypeNames = ComponentTypeNames;
         }
 
-        var components = results.Entities.Select(e =>
+        var components = rows.Select(e =>
         {
             var type = e.GetAttributeValue<OptionSetValue>(SolutionComponent.Fields.ComponentType)?.Value ?? 0;
             var typeName = resolvedTypeNames.TryGetValue(type, out var name)
@@ -348,7 +365,7 @@ public class SolutionService : ISolutionService
                 typeName,
                 e.GetAttributeValue<OptionSetValue>(SolutionComponent.Fields.RootComponentBehavior)?.Value ?? 0,
                 e.GetAttributeValue<bool?>(SolutionComponent.Fields.IsMetadata) ?? false);
-        }).ToList();
+        }).OrderBy(c => c.ComponentType).ToList(); // a stable sort: within a type the rows stay in the order of their ids
 
         // Log any component types that couldn't be resolved from either the option set or hardcoded dictionary
         var unresolvedTypes = components
@@ -442,11 +459,13 @@ public class SolutionService : ISolutionService
     /// <inheritdoc />
     public async Task<Guid> ImportAsync(
         byte[] solutionZip,
-        bool overwrite = true,
-        bool publishWorkflows = true,
+        bool overwrite = false,
+        bool publishWorkflows = false,
         CancellationToken cancellationToken = default)
     {
         _guard.EnsureCanMutate("solutions.import");
+        // The caller passes on what the user confirmed; this refuses a caller that did not ask (#1015).
+        await _confirmation.EnsureConfirmedAsync("solutions.import", cancellationToken: cancellationToken);
 
         var client = await _pool.GetClientAsync(cancellationToken: cancellationToken);
 

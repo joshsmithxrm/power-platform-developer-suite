@@ -12,6 +12,15 @@ Parsed migration schema containing entity definitions.
 
 ## Members
 
+### Constructors
+
+#### MigrationSchema()
+
+`MigrationSchema()`
+
+Documentation summary unavailable. This public member is included from assembly metadata.
+
+
 ### Methods
 
 #### GetAllLookupFields
@@ -45,6 +54,13 @@ Gets an entity by its logical name.
 
 Gets or sets the entity definitions.
 
+#### EntitiesNotRead
+
+`IReadOnlyList<EntityNotRead> EntitiesNotRead { get; set; }`
+
+Gets or sets the entities that were asked for and are not in `PPDS.Migration.Models.MigrationSchema.Entities`, because they do not exist or
+the user may not read them. Only a generated schema has them; a schema file does not hold them.
+
 #### GeneratedAt
 
 `Nullable<DateTime> GeneratedAt { get; set; }`
@@ -56,4 +72,3 @@ Gets or sets the timestamp when the schema was generated.
 `string Version { get; set; }`
 
 Gets or sets the schema version.
-

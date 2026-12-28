@@ -11,12 +11,12 @@ import pytest
 from hang_bound import CHILD_PROCESS_HANG_BOUND_SECONDS  # tests/conftest.py puts tests/ on sys.path
 
 ROOT = Path(__file__).resolve().parents[2]
-POLICY = ROOT / "docs/CONTRIBUTOR-LIFECYCLE.md"
+POLICY = ROOT / "docs/maintainers/CONTRIBUTOR-LIFECYCLE.md"
 
 
 @pytest.mark.parametrize("relative", [
-    "CONTRIBUTING.md", "docs/MERGE-POLICY.md",
-    "docs/runbooks/release.md",
+    "CONTRIBUTING.md", "docs/maintainers/MERGE-POLICY.md",
+    "docs/maintainers/runbooks/release.md",
 ])
 def test_entry_points_resolve_to_the_single_shared_policy(relative):
     source = ROOT / relative

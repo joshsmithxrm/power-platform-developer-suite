@@ -4,7 +4,9 @@
 
 .split-pane {
     display: flex;
-    height: calc(100vh - 70px);
+    /* What the toolbar leaves, also when that takes several lines. */
+    flex: 1;
+    min-height: 0;
 }
 
 .entity-list-pane {
@@ -69,6 +71,12 @@
     padding: 1px 5px;
     border-radius: 10px;
     white-space: nowrap;
+}
+
+.section-error {
+    padding: 4px 8px;
+    color: var(--vscode-errorForeground);
+    white-space: normal;
 }
 
 /* ── Entity list ───────────────────────────────────────────────────────── */
@@ -150,6 +158,7 @@
     border-bottom: 1px solid var(--vscode-panel-border);
     padding: 0 8px;
     flex-shrink: 0;
+    flex-wrap: wrap;
 }
 
 .tab-button {
@@ -229,6 +238,15 @@
     border-collapse: collapse;
     font-size: 12px;
     table-layout: fixed;
+}
+
+/* Many columns: scroll sideways in a narrow panel, rather than cut every name off. */
+.cascade-table {
+    min-width: 1200px;
+}
+
+.attribute-table {
+    min-width: 1000px;
 }
 
 .data-table thead {

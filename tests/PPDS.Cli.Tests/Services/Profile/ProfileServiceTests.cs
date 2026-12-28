@@ -438,6 +438,22 @@ public class ProfileServiceTests : IDisposable
 
     #endregion
 
+    /// <summary>#1947: the profile was created for the public cloud instead.</summary>
+    [Theory]
+    [InlineData("USGovv")]
+    [InlineData("1")]
+    [InlineData("Public,China")]
+    [InlineData("")]
+    public async Task CreateProfileAsync_WithAnUnknownCloud_IsRefused(string cloud)
+    {
+        var request = new ProfileCreateRequest { AuthMethod = AuthMethod.DeviceCode, Cloud = cloud };
+
+        var refusal = await Assert.ThrowsAsync<PpdsValidationException>(() => _service.CreateProfileAsync(request));
+
+        Assert.StartsWith($"Unknown cloud '{cloud}'. Valid values: Public, ", Assert.Single(refusal.Errors).Message);
+        Assert.Empty(await _service.GetProfilesAsync());
+    }
+
     #region DetermineAuthMethod Tests
 
     [Fact]

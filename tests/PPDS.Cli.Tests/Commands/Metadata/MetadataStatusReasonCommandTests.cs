@@ -1,6 +1,10 @@
 using System.CommandLine;
 using FluentAssertions;
+using Microsoft.Extensions.DependencyInjection;
+using Moq;
 using PPDS.Cli.Commands.Metadata;
+using PPDS.Cli.Services.Metadata.Authoring;
+using PPDS.Dataverse.Metadata.Authoring;
 using Xunit;
 
 namespace PPDS.Cli.Tests.Commands.Metadata;
@@ -50,12 +54,22 @@ public class MetadataStatusReasonCommandTests
         Assert.Empty(resultInactive.Errors);
     }
 
-    [Fact]
-    public void AddStatusReason_StateOption_RejectsInvalidValue()
+    [Theory]
+    [InlineData("--state Active", 1)]
+    [InlineData("--state-code 0", 0)]
+    public async Task AddStatusReason_State_SendsTheCodeOfTheTablesState(string state, int expected)
     {
-        var result = _addStatusReasonCmd.Parse(
-            "--entity account --label Foo --state Invalid --solution MySol");
-        Assert.NotEmpty(result.Errors);
+        var service = new Mock<IMetadataAuthoringService>();
+        service.Setup(s => s.ResolveStateCodeAsync("quote", "Active", It.IsAny<CancellationToken>())).ReturnsAsync(1); // 0 is Draft
+        AddStatusReasonRequest? sent = null;
+        service.Setup(s => s.AddStatusReasonAsync(It.IsAny<AddStatusReasonRequest>(), It.IsAny<IMetadataAuthoringProgressReporter?>(), It.IsAny<CancellationToken>()))
+            .Callback((AddStatusReasonRequest r, IMetadataAuthoringProgressReporter? _, CancellationToken _) => sent = r).ReturnsAsync(100000900);
+        var command = EntityCommand.Create(_ => Task.FromResult(new ServiceCollection().AddSingleton(service.Object).BuildServiceProvider()));
+
+        await command.Parse($"add-statusreason quote --label Sample {state} --value 100000900 --dry-run --output-format Json").InvokeAsync();
+
+        sent.Should().NotBeNull();
+        sent!.StateCode.Should().Be(expected);
     }
 
     [Fact]

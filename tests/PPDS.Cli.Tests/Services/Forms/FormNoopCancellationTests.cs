@@ -17,7 +17,6 @@ namespace PPDS.Cli.Tests.Services.Forms;
 
 // Identical cancellation tests are frozen on the v2 product tree and corrected successor.
 [Trait("Category", "Unit")]
-[Trait("AC", "AC-64")]
 public sealed class FormNoopCancellationTests
 {
     [Theory]

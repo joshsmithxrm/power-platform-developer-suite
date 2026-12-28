@@ -1,3 +1,5 @@
+using Microsoft.Extensions.Logging;
+using PPDS.Cli.Infrastructure.Errors;
 using FluentAssertions;
 using Moq;
 using PPDS.Auth.Credentials;
@@ -68,7 +70,39 @@ public sealed class McpSessionSnapshotTests
         await context.InitializeAsync();
         await fixture.SaveAsync();
         var act = () => context.CreateServiceProviderAsync();
-        await act.Should().ThrowAsync<InvalidOperationException>().WithMessage("*startup*restart*");
+        await act.Should().ThrowAsync<PpdsException>().WithMessage("*startup*restart*");
+    }
+
+    // #2065: a client got only "An internal error occurred", and the log had nothing either.
+    [Theory]
+    [InlineData("none", "Auth.NoActiveProfile", "ppds auth create")]
+    [InlineData("unknown", "Auth.ProfileNotFound", "ppds auth list")]
+    [InlineData("unreadable", "Validation.ProfilesFileInvalid", "profiles.json")]
+    public async Task WithoutAProfile_ToolsSayWhy_AndTheLogSaysItOnce(string startup, string code, string text)
+    {
+        using var fixture = new Fixture();
+        if (startup == "unknown") await fixture.SaveAsync();
+        if (startup == "unreadable") await File.WriteAllTextAsync(fixture.Store.FilePath, "{ \"version\": 2, \"profiles\": [");
+        var log = new RecordingLoggerFactory();
+        using var context = new McpToolContext(fixture.Store, new Mock<ISecureCredentialStore>().Object,
+            new McpSessionOptions { Profile = startup == "unknown" ? "missing" : null }, log);
+        await context.InitializeAsync();
+
+        foreach (var call in new Func<Task>[]
+        {
+            () => new AuthWhoTool(context).ExecuteAsync(),
+            () => new EnvListTool(context).ExecuteAsync(),
+            () => new EnvSelectTool(context).ExecuteAsync("https://next.example.test"),
+            () => new QuerySqlTool(context).ExecuteAsync("SELECT name FROM account")
+        })
+        {
+            var error = (await call.Should().ThrowAsync<ModelContextProtocol.McpException>()).Which;
+            using var payload = System.Text.Json.JsonDocument.Parse(error.Message);
+            payload.RootElement.GetProperty("errorCode").GetString().Should().Be(code);
+            payload.RootElement.GetProperty("userMessage").GetString().Should().Contain(text);
+        }
+
+        log.Messages.Should().ContainSingle().Which.Should().Contain(text);
     }
 
     [Fact]
@@ -82,7 +116,7 @@ public sealed class McpSessionSnapshotTests
         await context.InitializeAsync(); // does not throw: the server still starts
 
         var act = () => context.CreateServiceProviderAsync();
-        (await act.Should().ThrowAsync<InvalidOperationException>()).Which.Message
+        (await act.Should().ThrowAsync<PpdsException>()).Which.Message
             .Should().Contain(Path.GetFullPath(fixture.Store.FilePath)).And.Contain("has not changed or deleted it");
         (await File.ReadAllTextAsync(fixture.Store.FilePath)).Should().Be(broken);
     }
@@ -151,7 +185,7 @@ public sealed class McpSessionSnapshotTests
         await context.InitializeAsync();
         await context.SwitchEnvironmentAsync(new() { Url = "HTTPS://INITIAL.EXAMPLE.TEST/" });
         var act = () => context.SwitchEnvironmentAsync(new() { Url = "https://next.example.test" });
-        await act.Should().ThrowAsync<InvalidOperationException>().WithMessage("*disabled*");
+        await act.Should().ThrowAsync<PpdsException>().WithMessage("*may not switch*without --allowed-env*");
     }
 
     private sealed class Fixture : IDisposable

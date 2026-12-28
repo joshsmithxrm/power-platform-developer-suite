@@ -39,6 +39,7 @@ const editDialogClose = document.getElementById('edit-dialog-close') as HTMLElem
 
 let editingSchemaName: string | null = null;
 let editingType: string | null = null;
+let editingValue = '';
 
 // ── Data state ──
 let totalCount = 0;
@@ -127,6 +128,7 @@ const table = new DataTable<EnvironmentVariableViewDto>({
             key: 'modifiedOn',
             label: 'Modified On',
             render: (v) => escapeHtml(formatDateTime(v.modifiedOn)),
+            sortValue: (v) => v.modifiedOn ?? '',
             className: '140px',
         },
         {
@@ -173,8 +175,6 @@ exportBtn.addEventListener('click', () => {
 });
 
 syncBtn.addEventListener('click', () => {
-    (syncBtn as HTMLButtonElement).disabled = true;
-    syncBtn.textContent = 'Syncing...';
     vscode.postMessage({ command: 'syncDeploymentSettings' });
 });
 
@@ -221,38 +221,40 @@ editDialogClose.addEventListener('click', () => {
     editingSchemaName = null;
 });
 
+/** Shows what is wrong under the input, or removes it. */
+function showEditError(text?: string): void {
+    editDialogInputContainer.querySelector('.edit-validation-error')?.remove();
+    if (text === undefined) return;
+    const err = document.createElement('div');
+    err.className = 'edit-validation-error';
+    err.textContent = text;
+    editDialogInputContainer.appendChild(err);
+}
+
 editDialogSave.addEventListener('click', () => {
     if (!editingSchemaName) return;
     const input = editDialogInputContainer.querySelector<HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement>('input, select, textarea');
     if (!input) return;
-    const val = input.value;
+    // A text area turns CRLF into LF: put it back where the value had it
+    const val = editingValue.includes('\r\n') ? input.value.replace(/\r?\n/g, '\r\n') : input.value;
 
     // Type-aware validation (AC-EV-05)
     if (editingType === 'json' && val.trim()) {
         try { JSON.parse(val); } catch {
-            const existing = editDialogInputContainer.querySelector('.edit-validation-error');
-            if (existing) existing.remove();
-            const err = document.createElement('div');
-            err.className = 'edit-validation-error';
-            err.textContent = 'Invalid JSON syntax';
-            editDialogInputContainer.appendChild(err);
+            showEditError('Invalid JSON syntax');
             return;
         }
     }
+    if (editingType === 'boolean' && !val) {
+        showEditError('Choose yes or no');
+        return;
+    }
     if (editingType === 'number' && val.trim() && isNaN(Number(val))) {
-        const existing = editDialogInputContainer.querySelector('.edit-validation-error');
-        if (existing) existing.remove();
-        const err = document.createElement('div');
-        err.className = 'edit-validation-error';
-        err.textContent = 'Invalid number';
-        editDialogInputContainer.appendChild(err);
+        showEditError('Invalid number');
         return;
     }
 
-    // Clear any previous validation error
-    const existing = editDialogInputContainer.querySelector('.edit-validation-error');
-    if (existing) existing.remove();
-
+    showEditError();
     vscode.postMessage({ command: 'saveVariable', schemaName: editingSchemaName, value: val });
 });
 
@@ -312,37 +314,78 @@ function renderDetail(detail: EnvironmentVariableDetailViewDto): void {
 }
 
 // ── Edit dialog rendering ──
+/** The choice for a Yes/No variable, which Dataverse stores as "yes" or "no". Earlier versions of this form saved "true" or "false". */
+function yesNoSelect(currentValue: string): HTMLSelectElement {
+    const select = document.createElement('select');
+    select.className = 'edit-input';
+    const addOption = (value: string, text: string): HTMLOptionElement => {
+        const option = document.createElement('option');
+        option.value = value;
+        option.textContent = text;
+        select.appendChild(option);
+        return option;
+    };
+    const value = currentValue.trim().toLowerCase();
+    const known = value === 'yes' || value === 'true' ? 'yes' : value === 'no' || value === 'false' ? 'no' : '';
+    // Neither answer may look like the current value when it is not.
+    if (!known) addOption('', value ? `${currentValue} (not yes or no)` : '(no current value)').disabled = true;
+    addOption('yes', 'yes');
+    addOption('no', 'no');
+    select.value = known;
+    return select;
+}
+
 function showEditDialog(schemaName: string, displayName: string | null, type: string, currentValue: string | null): void {
     editingSchemaName = schemaName;
     editingType = type.toLowerCase();
+    editingValue = currentValue ?? '';
     editDialogTitle.textContent = 'Edit: ' + (displayName ?? schemaName);
     const lower = editingType;
     let inputHtml: string;
 
     if (lower === 'boolean') {
-        const isTrue = currentValue?.toLowerCase() === 'true';
-        inputHtml = '<select class="edit-input">'
-            + '<option value="true"' + (isTrue ? ' selected' : '') + '>true</option>'
-            + '<option value="false"' + (!isTrue ? ' selected' : '') + '>false</option>'
-            + '</select>';
+        // The select below
+        inputHtml = '';
     } else if (lower === 'number') {
         inputHtml = '<input type="number" class="edit-input" value="' + escapeHtml(currentValue ?? '') + '" />';
-    } else if (lower === 'json') {
-        inputHtml = '<textarea class="edit-input edit-textarea">' + escapeHtml(currentValue ?? '') + '</textarea>';
     } else if (lower === 'datasource' || lower === 'secret') {
         inputHtml = '<div class="edit-readonly">This variable type cannot be edited here.</div>';
         editDialogSave.style.display = 'none';
     } else {
-        // String or unknown
-        inputHtml = '<input type="text" class="edit-input" value="' + escapeHtml(currentValue ?? '') + '" />';
+        // String, JSON or unknown: the text area below
+        inputHtml = '';
     }
 
     editDialogInputContainer.innerHTML = inputHtml;
+    if (lower === 'boolean') {
+        editDialogInputContainer.appendChild(yesNoSelect(editingValue));
+    } else if (!inputHtml) {
+        // A one-line input removes line breaks. The value is set from script, because HTML drops a leading one.
+        const textArea = document.createElement('textarea');
+        textArea.className = 'edit-input edit-textarea';
+        textArea.value = editingValue;
+        editDialogInputContainer.appendChild(textArea);
+    }
     editDialogSave.style.display = '';
     if (lower === 'datasource' || lower === 'secret') {
         editDialogSave.style.display = 'none';
     }
     editDialog.style.display = '';
+}
+
+// ── Environment change ──
+/** Drops everything the page holds of the previous environment. */
+function forgetEnvironment(): void {
+    totalCount = 0;
+    searchFilter.forget();
+    table.forget();
+    detailPane.style.display = 'none';
+    detailContent.innerHTML = '';
+    editDialog.style.display = 'none';
+    editDialogTitle.textContent = '';
+    editDialogInputContainer.innerHTML = '';
+    editingSchemaName = null;
+    solutionFilter.setSolutions([]);
 }
 
 // ── Message handling ──
@@ -387,6 +430,11 @@ onHostMessage<EnvironmentVariablesPanelHostToWebview>(msg => {
             editDialog.style.display = 'none';
             editingSchemaName = null;
             break;
+        case 'variableNotSaved':
+            // Not in the list's place: the list is still right.
+            if (editingSchemaName === msg.schemaName) showEditError(msg.message);
+            else statusText.textContent = msg.message;
+            break;
         case 'solutionListLoaded':
             solutionFilter.setSolutions(msg.solutions);
             solutionFilter.setSelectedId(msg.selectedSolutionId);
@@ -394,29 +442,18 @@ onHostMessage<EnvironmentVariablesPanelHostToWebview>(msg => {
         case 'deploymentSettingsExported':
             // No special webview handling needed -- user saw the save dialog
             break;
-        case 'deploymentSettingsSynced':
-            (syncBtn as HTMLButtonElement).disabled = false;
-            syncBtn.textContent = 'Sync Settings';
-            {
-                const ev = msg.envVars;
-                const cr = msg.connectionRefs;
-                const summary = [
-                    'Sync complete.',
-                    'Env vars: +' + ev.added + ' -' + ev.removed + ' =' + ev.preserved,
-                    'Connection refs: +' + cr.added + ' -' + cr.removed + ' =' + cr.preserved,
-                ].join('  ');
-                statusText.textContent = summary;
-            }
+        case 'syncEnded':
+            // The list stays: it can be of another environment than the sync.
+            statusText.textContent = msg.text;
             break;
         case 'loading':
+            if (msg.environmentChanged) forgetEnvironment();
             content.innerHTML = '<div class="loading-state"><div class="spinner"></div><div>Loading environment variables...</div></div>';
             statusText.textContent = 'Loading...';
             break;
         case 'error':
             (refreshBtn as HTMLButtonElement).disabled = false;
             refreshBtn.textContent = 'Refresh';
-            (syncBtn as HTMLButtonElement).disabled = false;
-            syncBtn.textContent = 'Sync Settings';
             content.innerHTML = '<div class="error-state">' + escapeHtml(msg.message) + '</div>';
             statusText.textContent = 'Error';
             break;

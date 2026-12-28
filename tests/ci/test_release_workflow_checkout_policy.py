@@ -34,7 +34,6 @@ def _checkout_steps(workflow: dict) -> list[dict]:
     ("workflow_name", "expected_count"),
     [
         ("milestone-release-check.yml", 1),
-        ("post-merge-release-check.yml", 1),
     ],
 )
 def test_release_tracking_workflows_use_checkout_v6(
@@ -46,23 +45,6 @@ def test_release_tracking_workflows_use_checkout_v6(
 
     assert len(checkout_steps) == expected_count
     assert {step["uses"] for step in checkout_steps} == {"actions/checkout@v6"}
-
-
-def test_tag_check_uses_full_history_and_only_tag_events() -> None:
-    workflow = _load_workflow("post-merge-release-check.yml")
-    corelease_steps = workflow["jobs"]["extension-corelease-detection"]["steps"]
-    corelease_checkout = next(
-        step for step in corelease_steps if str(step.get("uses", "")).startswith("actions/checkout@")
-    )
-    assert corelease_checkout["with"] == {
-        "fetch-depth": 0,
-        "persist-credentials": False,
-    }
-    assert workflow["permissions"] == {"contents": "read", "issues": "write"}
-
-    events = _event_config(workflow)
-    assert set(events) == {"push", "workflow_dispatch"}
-    assert events["push"] == {"tags": ["Cli-v*", "Extension-v*"]}
 
 
 def test_milestone_checkout_preserves_event_revision_and_permissions() -> None:

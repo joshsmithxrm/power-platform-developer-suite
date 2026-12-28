@@ -211,7 +211,7 @@ public class EnvironmentVariableService : IEnvironmentVariableService
             var valueEntity = await GetValueEntityAsync(client, id, cancellationToken);
             return MapToInfo(def, valueEntity);
         }
-        catch (Exception ex) when (ex.Message.Contains("does not exist"))
+        catch (Exception ex) when (MissingRecord.IsReportedBy(ex))
         {
             return null;
         }

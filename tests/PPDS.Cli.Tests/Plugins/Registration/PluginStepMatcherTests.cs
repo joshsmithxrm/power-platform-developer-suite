@@ -179,6 +179,44 @@ public class PluginStepMatcherTests
             Assert.Equal(pair.Config!.ExecutionOrder, pair.Env!.ExecutionOrder);
     }
 
+    [Fact]
+    public void WithinIdentityGroup_UniqueEqualNamesPairFirst_AndOnlyTheRestPairsByPosition()
+    {
+        // By position alone every configured step would land on its neighbour's row.
+        var added = Config(name: "added", executionOrder: 1);
+        var a = Config(name: "a", executionOrder: 2);
+        var renamed = Config(name: "renamed", executionOrder: 3);
+        var b = Config(name: "b", executionOrder: 4);
+        var envA = Env(name: "a", executionOrder: 1);
+        var envB = Env(name: "b", executionOrder: 2);
+        var envOld = Env(name: "old", executionOrder: 3);
+
+        var matches = PluginStepMatcher.Match(
+            new[] { Cfg(added), Cfg(a), Cfg(renamed), Cfg(b) }, new[] { Ev(envA), Ev(envB), Ev(envOld) });
+
+        Assert.Equal(4, matches.Count);
+        Assert.Same(envA, matches.Single(m => m.Config == a).Env);
+        Assert.Same(envB, matches.Single(m => m.Config == b).Env);
+        Assert.Same(envOld, matches.Single(m => m.Config == added).Env);
+        Assert.True(matches.Single(m => m.Config == renamed).IsMissing);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void WithinIdentityGroup_ANameThatIsNotUniqueOnBothSides_PairsByPosition(bool duplicateInConfig)
+    {
+        var first = Config(name: duplicateInConfig ? "same" : "other", executionOrder: 1);
+        var second = Config(name: "same", executionOrder: 2);
+        var envFirst = Env(name: "same", executionOrder: 1);
+        var envSecond = Env(name: duplicateInConfig ? "other" : "same", executionOrder: 2);
+
+        var matches = PluginStepMatcher.Match(new[] { Cfg(second), Cfg(first) }, new[] { Ev(envSecond), Ev(envFirst) });
+
+        Assert.Same(envFirst, matches.Single(m => m.Config == first).Env);
+        Assert.Same(envSecond, matches.Single(m => m.Config == second).Env);
+    }
+
     // Fix (#1295 follow-up): a config authored with variant stage/mode tokens must pair with the
     // canonical environment step, not be misclassified as Missing (which would force-create a duplicate).
     [Fact]

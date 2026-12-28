@@ -17,7 +17,7 @@ CHECKOUT_JOBS = (
     ("credential-store-interop.yml", "interop"),
     ("full-verification.yml", "python"),
     ("docs-release.yml", "release"),
-    ("extension-publish.yml", "publish"),
+    ("extension-publish.yml", "package"),
     ("publish-nuget.yml", "build-package"),
     ("reference-cache-trust.yml", "native"),
     ("release-cli.yml", "build"),
@@ -25,6 +25,7 @@ CHECKOUT_JOBS = (
     ("test.yml", "test-linux"),
     ("full-verification.yml", "single-file-extraction"),
     ("full-verification.yml", "vsix-artifacts"),
+    ("full-verification.yml", "extension-release-rehearsal"),
 )
 # Microsoft advisory CVE-2026-105544, fixed SDK feature bands used by this repo.
 FIXED_SDK_FLOORS = {(8, 0, 4): 428, (9, 0, 3): 321,

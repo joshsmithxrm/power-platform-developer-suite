@@ -28,4 +28,3 @@ Use for non-critical operations like logging, notifications, or external integra
 
 Synchronous execution (0). Plugin executes immediately and blocks the operation.
 Use for validation, data modification, or when immediate feedback is required.
-

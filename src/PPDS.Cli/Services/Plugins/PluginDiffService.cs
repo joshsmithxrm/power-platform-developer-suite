@@ -253,7 +253,7 @@ internal sealed class PluginDiffService(IPluginRegistrationService registration)
                     stepConfig, stepInfo, images));
             foreach (var image in images.Where(i => i.UnavailableProperties.Contains("name")))
                 drift.Coverage.Unsupported.Add(new($"{path}/image:{image.Id}", "image name unavailable"));
-            // One pairing rule shared with deploy and pruning: names differing only by case are the same image.
+            // One pairing rule shared with deploy and pruning: see PluginImageNames.
             // Configured collisions were rejected above. Stored rows whose names collide are ambiguous only when
             // a configured image would pair with them; colliding rows that are not configured are plain orphans.
             var desiredNames = stepConfig.Images.Select(i => i.Name).ToHashSet(PluginImageNames.Comparer);
@@ -266,7 +266,7 @@ internal sealed class PluginDiffService(IPluginRegistrationService registration)
                 drift.Coverage.Unsupported.Add(new(path,
                     "duplicate image names prevent unambiguous comparison: in the environment, stored images " +
                     string.Join(", ", group.Select(i => $"'{i.Name}' ({i.Id:D})")) +
-                    $" on this step are equal ignoring case to configured image '{configuredName}'. " +
+                    $" on this step are equal {PluginImageNames.Ignoring} to configured image '{configuredName}'. " +
                     "Remove the extra image with 'ppds plugins unregister image <image-id>'."));
             }
             var collidingNames = storedCollisions.Select(g => g.Key).ToHashSet(PluginImageNames.Comparer);
@@ -287,7 +287,7 @@ internal sealed class PluginDiffService(IPluginRegistrationService registration)
                 }
                 var imagePath = $"{path}/image:{image.Name}";
                 var imageChanges = new List<PropertyChange>();
-                // Paired case-insensitively; the normalized fields include "name", compared exactly, so a case-only
+                // Paired by PluginImageNames; the normalized fields include "name", compared exactly, so a paired
                 // difference is a modified-image name change (deploy writes the configured name to this row).
                 foreach (var (field, expected) in PluginRegistrationNormalizer.NormalizeImage(image, stepConfig.Message, DesiredIntent(stepConfig)))
                 {

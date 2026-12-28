@@ -23,7 +23,7 @@ public static class ExecuteCommand
             Description = "The history entry ID to execute"
         };
 
-        var topOption = new Option<int?>("--top", "-t")
+        var topOption = new Option<int?>("--top")
         {
             Description = "Limit the number of results returned (overrides query TOP)"
         };
@@ -116,7 +116,7 @@ public static class ExecuteCommand
                     writer.WriteSuccess(queryResult.Result);
                     break;
                 case Commands.OutputFormat.Csv:
-                    QueryResultFormatter.WriteCsvOutput(queryResult.Result, SqlCommand.RowLimitHint);
+                    QueryResultFormatter.WriteCsvOutput(queryResult.Result, partRequested: top.HasValue, SqlCommand.RowLimitHint);
                     break;
                 default:
                     QueryResultFormatter.WriteTableOutput(

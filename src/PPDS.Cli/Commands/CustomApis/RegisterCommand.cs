@@ -90,6 +90,7 @@ public static class RegisterCommand
             executePrivilegeOption,
             allowedStepTypeOption,
             CustomApisCommandGroup.ProfileOption,
+            EnvironmentConfirmation.Option,
             CustomApisCommandGroup.EnvironmentOption
         };
 
@@ -153,6 +154,7 @@ public static class RegisterCommand
                 globalOptions.Debug,
                 ProfileServiceFactory.DefaultDeviceCodeCallback,
                 cancellationToken);
+            await EnvironmentConfirmation.EnsureAsync(serviceProvider, "custom-apis.register", globalOptions, cancellationToken);
 
             var customApiService = serviceProvider.GetRequiredService<ICustomApiService>();
             var registrationService = serviceProvider.GetRequiredService<IPluginRegistrationService>();

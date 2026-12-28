@@ -88,6 +88,15 @@ public class BulkOperationOptions
     public bool ContinueOnError { get; set; } = true;
 
     /// <summary>
+    /// Gets or sets a function that is asked before each batch is sent. Once it returns true, no further batch is sent.
+    /// Batches already sent finish. Records that were not sent are counted in
+    /// <see cref="BulkOperationResult.NotAttemptedCount"/>. Use it to stop calls that run side by side together. It can be
+    /// called from several threads at once.
+    /// Default: null (never stops)
+    /// </summary>
+    public Func<bool>? StopRequested { get; set; }
+
+    /// <summary>
     /// Gets or sets which custom business logic to bypass during execution.
     /// </summary>
     /// <remarks>
@@ -182,6 +191,13 @@ public class BulkOperationOptions
     /// Default: null (use RecommendedDegreesOfParallelism)
     /// </summary>
     public int? MaxParallelBatches { get; set; } = null;
+
+    /// <summary>
+    /// Whether records of a table without CreateMultiple, UpdateMultiple or UpsertMultiple, such as team, are written one at
+    /// a time. Each is then its own transaction, so with <see cref="ContinueOnError"/> off the records before a refused one
+    /// stay written. PPDS.Migration doesn't set it: its importer has its own fallback, which reports a warning.
+    /// </summary>
+    internal bool SingleWritesWithoutBulkMessage { get; set; }
 }
 
 /// <summary>

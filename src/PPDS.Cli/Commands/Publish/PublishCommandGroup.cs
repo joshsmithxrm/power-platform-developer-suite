@@ -41,7 +41,7 @@ public static class PublishCommandGroup
         Description = "Authentication profile name"
     };
 
-    private static readonly Option<string?> EnvironmentOption = new("--environment", "-e")
+    private static readonly Option<string?> EnvironmentOption = new("--environment", "-e", "-env")
     {
         Description = "Override the environment URL. Takes precedence over profile's bound environment."
     };
@@ -66,6 +66,7 @@ public static class PublishCommandGroup
             TypeOption,
             SolutionOption,
             ProfileOption,
+            EnvironmentConfirmation.Option,
             EnvironmentOption
         };
 
@@ -168,6 +169,7 @@ public static class PublishCommandGroup
                 globalOptions.Debug,
                 ProfileServiceFactory.DefaultDeviceCodeCallback,
                 cancellationToken);
+            await EnvironmentConfirmation.EnsureAsync(serviceProvider, "publish", globalOptions, cancellationToken);
 
             var connectionInfo = serviceProvider.GetRequiredService<ResolvedConnectionInfo>();
 

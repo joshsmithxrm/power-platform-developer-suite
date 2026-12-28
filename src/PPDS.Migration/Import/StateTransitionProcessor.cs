@@ -18,7 +18,7 @@ namespace PPDS.Migration.Import
     /// Processes Phase 3 of the import pipeline: applying state transitions
     /// collected during Phase 1 entity import.
     /// </summary>
-    public class StateTransitionProcessor : IImportPhaseProcessor
+    internal class StateTransitionProcessor : IImportPhaseProcessor
     {
         private readonly IDataverseConnectionPool _connectionPool;
         private readonly ILogger<StateTransitionProcessor>? _logger;
@@ -55,6 +55,7 @@ namespace PPDS.Migration.Import
             var successCount = 0;
             var failureCount = 0;
             var errors = new List<MigrationError>();
+            var tally = context.StateChanges;
             var entityNames = transitions.GetEntityNames().ToList();
             var totalTransitions = transitions.Count;
             var processed = 0;
@@ -76,6 +77,8 @@ namespace PPDS.Migration.Import
                 {
                     cancellationToken.ThrowIfCancellationRequested();
                     processed++;
+                    var started = false;
+                    IPooledClient? client = null;
 
                     try
                     {
@@ -88,16 +91,21 @@ namespace PPDS.Migration.Import
                             targetId = mappedId;
                         }
 
-                        await using var client = await _connectionPool.GetClientAsync(cancellationToken: cancellationToken).ConfigureAwait(false);
+                        client = await _connectionPool.GetClientAsync(cancellationToken: cancellationToken).ConfigureAwait(false);
 
                         // Check if record is already in target state (AC-16)
                         if (await IsAlreadyInTargetStateAsync(client, entityName, targetId, transition, cancellationToken).ConfigureAwait(false))
                         {
                             _logger?.LogDebug("Skipping already-in-target-state {Entity}/{Id}", entityName, targetId);
+                            tally.Start();
+                            tally.Settle();
                             successCount++; // Count as success - already in desired state
                             continue;
                         }
 
+                        cancellationToken.ThrowIfCancellationRequested();
+                        started = true;
+                        tally.Start();
                         if (transition.SdkMessage == null)
                         {
                             // Default path: SetStateRequest (AC-06)
@@ -107,6 +115,7 @@ namespace PPDS.Migration.Import
                                 ["State"] = new OptionSetValue(transition.StateCode),
                                 ["Status"] = new OptionSetValue(transition.StatusCode)
                             };
+                            request.ApplyBypassOptions(context.Options);
                             await client.ExecuteAsync(request, cancellationToken).ConfigureAwait(false);
                         }
                         else
@@ -120,22 +129,34 @@ namespace PPDS.Migration.Import
                                     request[kvp.Key] = kvp.Value;
                                 }
                             }
+                            request.ApplyBypassOptions(context.Options);
                             await client.ExecuteAsync(request, cancellationToken).ConfigureAwait(false);
                         }
 
+                        tally.Settle();
                         successCount++;
                     }
                     catch (Exception ex) when (ex is not OperationCanceledException)
                     {
+                        if (!started)
+                            tally.Start();
+                        tally.Settle();
                         failureCount++;
                         _logger?.LogWarning(ex, "State transition failed for {Entity}/{Id}", entityName, transition.RecordId);
-                        errors.Add(new MigrationError
+                        var error = new MigrationError
                         {
                             Phase = MigrationPhase.ProcessingStateTransitions,
                             EntityLogicalName = entityName,
                             RecordId = transition.RecordId,
                             Message = "State change failed: " + ConnectionStringRedactor.RedactExceptionMessage(ex.Message)
-                        });
+                        };
+                        errors.Add(error);
+                        tally.AddError(error);
+                    }
+                    finally
+                    {
+                        if (client != null)
+                            await ClientRelease.ReleaseAsync(client, _logger).ConfigureAwait(false);
                     }
 
                     if (processed % 50 == 0)

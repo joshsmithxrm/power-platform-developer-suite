@@ -8,6 +8,7 @@ using PPDS.Dataverse.Pooling;
 using PPDS.Migration.Constants;
 using PPDS.Migration.Import.Handlers;
 using PPDS.Migration.Models;
+using PPDS.Internal;
 
 namespace PPDS.Migration.Import
 {
@@ -68,7 +69,7 @@ namespace PPDS.Migration.Import
                         {
                             throw new InvalidOperationException(
                                 $"Identity conflict for source user {user.Id} in {name}.{field.Key}. " +
-                                "Add one explicit mapping or set useCurrentUser=\"true\" on that user's identityConflict entry.");
+                                "Add one explicit mapping or set useCurrentUser=\"true\" on that user's identityConflict entry.") { Data = { [ErrorCodeData.Key] = "Validation.InvalidValue" } };
                         }
 
                         // These paths bypass reference mapping. Never silently drop
@@ -78,7 +79,7 @@ namespace PPDS.Migration.Import
                             (options.StripOwnerFields || !validator.ShouldIncludeField(field.Key, mode, fields, out _)))
                         {
                             throw new InvalidOperationException(
-                                $"Cannot apply the identity decision for user {user.Id} to stripped or unwritable field {name}.{field.Key}.");
+                                $"Cannot apply the identity decision for user {user.Id} to stripped or unwritable field {name}.{field.Key}.") { Data = { [ErrorCodeData.Key] = "Validation.InvalidValue" } };
                         }
 
                         needsImporter |= acknowledged;
@@ -93,7 +94,7 @@ namespace PPDS.Migration.Import
 
             if (pool.SourceCount != 1)
             {
-                throw new InvalidOperationException("Use an explicit identity mapping or a single target profile to acknowledge the importing user.");
+                throw new InvalidOperationException("Use an explicit identity mapping or a single target profile to acknowledge the importing user.") { Data = { [ErrorCodeData.Key] = "Validation.InvalidValue" } };
             }
 
             // An SDK caller may have cached the identity of an earlier connection.
@@ -104,7 +105,7 @@ namespace PPDS.Migration.Import
                 !response.Results.TryGetValue("UserId", out var value) || value is not Guid current ||
                 current == Guid.Empty || (options.CurrentUserId.HasValue && options.CurrentUserId != current))
             {
-                throw new InvalidOperationException("The importing user could not be verified. Provide an explicit user mapping.");
+                throw new InvalidOperationException("The importing user could not be verified. Provide an explicit user mapping.") { Data = { [ErrorCodeData.Key] = "Validation.InvalidValue" } };
             }
 
             return options.WithAcknowledgedUser(current);
@@ -130,7 +131,7 @@ namespace PPDS.Migration.Import
                     if (sourceConflict || targetConflict)
                     {
                         throw new InvalidOperationException(
-                            "Cannot use an identity conflict decision for many-to-many user relationships. Review and migrate these associations separately.");
+                            "Cannot use an identity conflict decision for many-to-many user relationships. Review and migrate these associations separately.") { Data = { [ErrorCodeData.Key] = "Validation.InvalidValue" } };
                     }
                 }
             }
@@ -144,7 +145,7 @@ namespace PPDS.Migration.Import
                 {
                     if (IsSystemUserReference(reference.LogicalName) && users.IdentityConflicts.ContainsKey(reference.Id))
                     {
-                        throw new InvalidOperationException($"Cannot apply an identity conflict decision to nested user {reference.Id}.");
+                        throw new InvalidOperationException($"Cannot apply an identity conflict decision to nested user {reference.Id}.") { Data = { [ErrorCodeData.Key] = "Validation.InvalidValue" } };
                     }
                 }
             }

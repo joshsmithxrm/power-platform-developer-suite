@@ -14,7 +14,7 @@ public static class ConnectionReferencesCommandGroup
     };
 
     /// <summary>Shared environment option.</summary>
-    public static readonly Option<string?> EnvironmentOption = new("--environment", "-e")
+    public static readonly Option<string?> EnvironmentOption = new("--environment", "-e", "-env")
     {
         Description = "Environment URL override"
     };
@@ -31,7 +31,6 @@ public static class ConnectionReferencesCommandGroup
     public static Command Create()
     {
         var command = new Command("connection-references", "Manage connection references");
-        command.Aliases.Add("connectionreferences"); // deprecated pre-#1246 name; see Infrastructure/CommandAliasDeprecation.cs
 
         command.Subcommands.Add(ListCommand.Create());
         command.Subcommands.Add(GetCommand.Create());

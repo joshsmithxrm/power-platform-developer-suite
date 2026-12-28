@@ -418,7 +418,6 @@ public class PluginRegistrationServiceTests
     }
 
     [Theory]
-    [Trait("AC", "AC-60")]
     [InlineData("netstandard2.0")]
     [InlineData("net8.0")]
     public async Task UpsertPackageAsync_UnsupportedModernFramework_ExplainsRequirementsBeforeConnecting(string framework)
@@ -2117,7 +2116,6 @@ public class PluginRegistrationServiceTests
         };
 
     [Fact]
-    [Trait("AC", "AC-139")]
     public async Task UpsertImageAsync_SeveralCaseInsensitiveMatches_UpdatesTheExactCaseRowWhateverTheServerOrder()
     {
         var exactId = Guid.NewGuid();
@@ -2164,8 +2162,52 @@ public class PluginRegistrationServiceTests
         _mockPooledClient.Verify(s => s.CreateAsync(It.IsAny<Entity>(), It.IsAny<CancellationToken>()), Times.Never);
     }
 
+    // #1666: Dataverse finds "pic" for the name "p\u0131c" (dotless i). Updating that row would overwrite another image.
     [Fact]
-    [Trait("AC", "AC-139")]
+    public async Task UpsertImageAsync_RowWithANameThatOnlyDataverseTreatsAsEqual_IsNotOverwritten()
+    {
+        _retrieveMultipleResult = new EntityCollection([StoredImage(Guid.NewGuid(), "pic", DateTime.UtcNow)]);
+
+        var error = await Assert.ThrowsAsync<PpdsException>(() => _sut.UpsertImageAsync(Guid.NewGuid(),
+            new PluginImageConfig { Name = "p\u0131c", ImageType = "PreImage" }, "Update"));
+
+        Assert.Equal(ErrorCodes.Operation.Duplicate, error.ErrorCode);
+        Assert.Contains("'pic'", error.UserMessage);
+        _mockPooledClient.Verify(s => s.UpdateAsync(It.IsAny<Entity>(), It.IsAny<CancellationToken>()), Times.Never);
+        _mockPooledClient.Verify(s => s.CreateAsync(It.IsAny<Entity>(), It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    // The older row with a dotless i was chosen, and the image refused, although the step has the right row too.
+    [Fact]
+    public async Task UpsertImageAsync_PrefersTheSameNameToAnOlderOneThatOnlyDataverseTreatsAsEqual()
+    {
+        var sameId = Guid.NewGuid();
+        _retrieveMultipleResult = new EntityCollection(
+        [
+            StoredImage(Guid.NewGuid(), "p\u0131c", new DateTime(2020, 1, 1, 0, 0, 0, DateTimeKind.Utc)),
+            StoredImage(sameId, "PIC", new DateTime(2024, 1, 1, 0, 0, 0, DateTimeKind.Utc))
+        ]);
+
+        Assert.Equal(sameId, await _sut.UpsertImageAsync(Guid.NewGuid(), new PluginImageConfig { Name = "pic", ImageType = "PreImage" }, "Update"));
+
+        _mockPooledClient.Verify(s => s.UpdateAsync(It.Is<Entity>(e => e.Id == sameId), It.IsAny<CancellationToken>()), Times.Once);
+    }
+
+    [Theory]
+    [InlineData("pr\u00e9image")]
+    [InlineData("PreImage ")]
+    public async Task UpsertImageAsync_AccentOrTrailingSpaceDifference_UpdatesTheRowAndWritesTheConfiguredName(string stored)
+    {
+        var id = Guid.NewGuid();
+        _retrieveMultipleResult = new EntityCollection([StoredImage(id, stored, DateTime.UtcNow)]);
+
+        Assert.Equal(id, await _sut.UpsertImageAsync(Guid.NewGuid(), new PluginImageConfig { Name = "PreImage", ImageType = "PreImage" }, "Update"));
+
+        _mockPooledClient.Verify(s => s.UpdateAsync(It.Is<Entity>(e => e.Id == id &&
+            e.GetAttributeValue<string>(SdkMessageProcessingStepImage.Fields.Name) == "PreImage"), It.IsAny<CancellationToken>()), Times.Once);
+    }
+
+    [Fact]
     public async Task UpsertImageAsync_SeveralMatchesWithoutExactCase_UpdatesTheEarliestCreatedAndWritesTheConfiguredName()
     {
         var newerId = Guid.NewGuid();
@@ -2185,7 +2227,6 @@ public class PluginRegistrationServiceTests
     }
 
     [Fact]
-    [Trait("AC", "AC-139")]
     public async Task UpsertImageAsync_SeveralMatchesWithoutExactCaseOrCreatedOn_UpdatesTheLowestId()
     {
         var lowId = Guid.Parse("00000000-0000-0000-0000-000000000001");
@@ -2491,6 +2532,7 @@ public class PluginRegistrationServiceTests
     [InlineData("Assembly", true)]
     [InlineData("Type", false)]
     [InlineData("Type", true)]
+    [InlineData("Package", false)]
     [InlineData("Package", true)]
     public async Task Unregister_DeletesNothing_WhenAStepIsHidden(string target, bool force)
     {
@@ -2535,6 +2577,8 @@ public class PluginRegistrationServiceTests
         });
 
         Assert.Equal(target, error.EntityType);
+        Assert.Equal(ErrorCodes.Plugin.HasHiddenSteps, error.ErrorCode);
+        Assert.Equal("\"CustomApi 'new_Echo' implementation\" of Contoso.Api", error.InTheWay);
         Assert.Contains("CustomApi 'new_Echo' implementation", error.Message);
         Assert.Contains("Contoso.Api", error.Message);
         _mockPooledClient.Verify(s => s.DeleteAsync(It.IsAny<string>(), It.IsAny<Guid>(), It.IsAny<CancellationToken>()), Times.Never);
@@ -2692,18 +2736,20 @@ public class PluginRegistrationServiceTests
 
         var packageEntities = new EntityCollection([package]);
         var assemblyEntities = new EntityCollection([assembly]);
-        var queryResults = new Queue<EntityCollection>(
-        [
-            packageEntities,  // GetPackageByIdAsync
-            assemblyEntities, // ListAssembliesForPackageAsync
-            new EntityCollection(), // ListTypesForAssemblyAsync, to find hidden steps
-            assemblyEntities, // GetAssemblyByIdAsync
-            new EntityCollection() // ListTypesForAssemblyAsync
-        ]);
-
+        var type = new PluginType { Id = Guid.NewGuid(), TypeName = "Test.Plugin", [PluginType.Fields.IsManaged] = false };
+        var step = new SdkMessageProcessingStep { Id = Guid.NewGuid(), Name = "Test step" };
         _mockPooledClient
             .Setup(s => s.RetrieveMultipleAsync(It.IsAny<QueryBase>(), It.IsAny<CancellationToken>()))
-            .ReturnsAsync(() => queryResults.Dequeue());
+            .ReturnsAsync((QueryBase query, CancellationToken _) => ((QueryExpression)query).EntityName switch
+            {
+                PluginPackage.EntityLogicalName => packageEntities,
+                PluginAssembly.EntityLogicalName => assemblyEntities,
+                PluginType.EntityLogicalName => new EntityCollection([type]),
+                SdkMessageProcessingStep.EntityLogicalName => new EntityCollection([step]),
+                "solutioncomponentdefinition" => PackageComponentType(),
+                _ => new EntityCollection()
+            });
+        SetupDependents(step.Id, assemblyId, type.Id);
 
         // Act
         var result = await _sut.UnregisterPackageAsync(packageId, force: true);
@@ -2717,6 +2763,208 @@ public class PluginRegistrationServiceTests
         _mockPooledClient.Verify(
             s => s.DeleteAsync(PluginPackage.EntityLogicalName, packageId, It.IsAny<CancellationToken>()),
             Times.Once);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task UnregisterPackageAsync_WithoutForce_RefusesOnlyWhenAStepIsRegistered(bool hasStep)
+    {
+        var package = new PluginPackage { Id = Guid.NewGuid(), Name = "TestPackage", UniqueName = "TestPackage", Version = "1.0.0" };
+        package[PluginPackage.Fields.IsManaged] = false;
+        var assembly = new PluginAssembly { Id = Guid.NewGuid(), Name = "TestAssembly", Version = "1.0.0.0", IsolationMode = pluginassembly_isolationmode.Sandbox };
+        assembly[PluginAssembly.Fields.IsManaged] = false;
+        assembly[PluginAssembly.Fields.IsHidden] = new BooleanManagedProperty(false);
+        var type = new PluginType { Id = Guid.NewGuid(), TypeName = "Test.Plugin", FriendlyName = "Test.Plugin" };
+        type[PluginType.Fields.IsManaged] = false;
+        var step = new SdkMessageProcessingStep { Id = Guid.NewGuid(), Name = "Test step" };
+        _mockPooledClient
+            .Setup(s => s.RetrieveMultipleAsync(It.IsAny<QueryBase>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync((QueryBase query, CancellationToken _) => ((QueryExpression)query).EntityName switch
+            {
+                PluginPackage.EntityLogicalName => new EntityCollection([package]),
+                PluginAssembly.EntityLogicalName => new EntityCollection([assembly]),
+                PluginType.EntityLogicalName => new EntityCollection([type]),
+                SdkMessageProcessingStep.EntityLogicalName when hasStep => new EntityCollection([step]),
+                _ => new EntityCollection()
+            });
+        var deleted = new List<string>();
+        _mockPooledClient
+            .Setup(s => s.DeleteAsync(It.IsAny<string>(), It.IsAny<Guid>(), It.IsAny<CancellationToken>()))
+            .Callback<string, Guid, CancellationToken>((entity, _, _) => deleted.Add(entity))
+            .Returns(Task.CompletedTask);
+
+        if (hasStep)
+        {
+            var ex = await Assert.ThrowsAsync<UnregisterException>(() => _sut.UnregisterPackageAsync(package.Id));
+            Assert.Equal(ErrorCodes.Plugin.HasChildren, ex.ErrorCode);
+            Assert.Equal((1, 1, 1), (ex.AssemblyCount, ex.TypeCount, ex.StepCount));
+            Assert.Empty(deleted);
+        }
+        else
+        {
+            var result = await _sut.UnregisterPackageAsync(package.Id);
+            Assert.Equal((1, 1, 1), (result.PackagesDeleted, result.AssembliesDeleted, result.TypesDeleted));
+            // Dataverse removes the assembly and the type with it, or refuses and keeps all three.
+            Assert.Equal([PluginPackage.EntityLogicalName], deleted);
+        }
+    }
+
+    // The component type of a package has no fixed number.
+    private static EntityCollection PackageComponentType() => new([new Entity("solutioncomponentdefinition") { ["solutioncomponenttype"] = 10061 }]);
+
+    private List<RetrieveDependenciesForDeleteRequest> SetupDependents(params Guid[] dependents)
+    {
+        var asked = new List<RetrieveDependenciesForDeleteRequest>();
+        _mockPooledClient.Setup(s => s.ExecuteAsync(It.IsAny<RetrieveDependenciesForDeleteRequest>(), It.IsAny<CancellationToken>()))
+            .Callback<OrganizationRequest, CancellationToken>((request, _) => asked.Add((RetrieveDependenciesForDeleteRequest)request))
+            .ReturnsAsync(new RetrieveDependenciesForDeleteResponse
+            {
+                Results = { ["EntityCollection"] = new EntityCollection(dependents.Select(id => new Entity("dependency") { ["dependentcomponentobjectid"] = id }).ToList()) }
+            });
+        return asked;
+    }
+
+    // GH #2273: with --cascade the steps, and in a package any type, were deleted although something else used a type.
+    [Theory]
+    [InlineData("Package", false, false, true)]
+    [InlineData("Package", true, true, true)]
+    [InlineData("Assembly", false, false, true)]
+    [InlineData("Assembly", true, true, true)]
+    [InlineData("Type", false, false, true)]
+    [InlineData("Type", true, true, true)]
+    [InlineData("Package", true, true, false)]
+    [InlineData("Assembly", true, true, false)]
+    [InlineData("Type", true, true, false)]
+    public async Task Unregister_DeletesNothing_WhenSomethingElseUsesAType(string target, bool force, bool hasStep, bool dataProvider)
+    {
+        var package = new PluginPackage { Id = Guid.NewGuid(), Name = "Selected", [PluginPackage.Fields.IsManaged] = false };
+        var assembly = new PluginAssembly { Id = Guid.NewGuid(), Name = "Selected", [PluginAssembly.Fields.IsManaged] = false, [PluginAssembly.Fields.IsHidden] = new BooleanManagedProperty(false) };
+        var plain = new PluginType { Id = Guid.NewGuid(), TypeName = "Contoso.Plain", [PluginType.Fields.IsManaged] = false };
+        var used = new PluginType { Id = Guid.NewGuid(), TypeName = "Contoso.Used", [PluginType.Fields.IsManaged] = false };
+        var step = new SdkMessageProcessingStep { Id = Guid.NewGuid(), Name = "Test step" };
+        _mockPooledClient
+            .Setup(s => s.RetrieveMultipleAsync(It.IsAny<QueryBase>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync((QueryBase query, CancellationToken _) => ((QueryExpression)query).EntityName switch
+            {
+                PluginPackage.EntityLogicalName => new EntityCollection([package]),
+                PluginAssembly.EntityLogicalName => new EntityCollection([assembly]),
+                PluginType.EntityLogicalName => new EntityCollection(target == "Type" ? [used] : [plain, used]),
+                SdkMessageProcessingStep.EntityLogicalName when hasStep => new EntityCollection([step]),
+                // A column that the data provider commands do not show counts too.
+                EntityDataProvider.EntityLogicalName when dataProvider => new EntityCollection(
+                    [new Entity(EntityDataProvider.EntityLogicalName, Guid.NewGuid()) { ["name"] = "Contoso data", ["upsertplugin"] = used.Id }]),
+                "solutioncomponentdefinition" => PackageComponentType(),
+                _ => new EntityCollection()
+            });
+        // What is deleted with the record does not count; the last one stays behind.
+        Guid[] deletedWithIt = target switch { "Package" => [assembly.Id, plain.Id, used.Id, step.Id], "Assembly" => [plain.Id, used.Id, step.Id], _ => [step.Id] };
+        var asked = SetupDependents([.. deletedWithIt, Guid.NewGuid()]);
+
+        var error = await Assert.ThrowsAsync<UnregisterException>(() => target switch
+        {
+            "Package" => _sut.UnregisterPackageAsync(package.Id, force),
+            "Assembly" => _sut.UnregisterAssemblyAsync(assembly.Id, force),
+            _ => _sut.UnregisterPluginTypeAsync(used.Id, force)
+        });
+
+        Assert.Equal((ErrorCodes.Plugin.InUse, target), (error.ErrorCode, error.EntityType));
+        Assert.Contains("Nothing was deleted", error.Message);
+        Assert.Equal(dataProvider ? "\"Contoso data\" uses Contoso.Used" : null, error.InTheWay);
+        if (!dataProvider)
+        {
+            Assert.Contains("1 other component", error.Message);
+            var expected = target switch { "Package" => (package.Id, 10061), "Assembly" => (assembly.Id, 91), _ => (used.Id, 90) };
+            Assert.Equal(expected, Assert.Single(asked.Select(a => (a.ObjectId, a.ComponentType))));
+        }
+        _mockPooledClient.Verify(s => s.DeleteAsync(It.IsAny<string>(), It.IsAny<Guid>(), It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    // Something that used the last type stopped the delete, after the other types were gone.
+    [Theory]
+    [InlineData("Package", false)]
+    [InlineData("Package", true)]
+    [InlineData("Assembly", false)]
+    [InlineData("Assembly", true)]
+    [InlineData("Type", false)]
+    public async Task Unregister_DeletesOnlyTheRecordItself_WhenSomethingElseUsesATypeAndThereIsNoStep(string target, bool force)
+    {
+        var package = new PluginPackage { Id = Guid.NewGuid(), Name = "Selected", [PluginPackage.Fields.IsManaged] = false };
+        var assembly = new PluginAssembly { Id = Guid.NewGuid(), Name = "Selected", [PluginAssembly.Fields.IsManaged] = false, [PluginAssembly.Fields.IsHidden] = new BooleanManagedProperty(false) };
+        var type = new PluginType { Id = Guid.NewGuid(), TypeName = "Selected", [PluginType.Fields.IsManaged] = false };
+        _mockPooledClient
+            .Setup(s => s.RetrieveMultipleAsync(It.IsAny<QueryBase>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync((QueryBase query, CancellationToken _) => ((QueryExpression)query).EntityName switch
+            {
+                PluginPackage.EntityLogicalName => new EntityCollection([package]),
+                PluginAssembly.EntityLogicalName => new EntityCollection([assembly]),
+                PluginType.EntityLogicalName => new EntityCollection([type]),
+                _ => new EntityCollection()
+            });
+        var attempted = new List<Guid>();
+        _mockPooledClient
+            .Setup(s => s.DeleteAsync(It.IsAny<string>(), It.IsAny<Guid>(), It.IsAny<CancellationToken>()))
+            .Callback<string, Guid, CancellationToken>((_, id, _) => attempted.Add(id))
+            .ThrowsAsync(new FaultException<OrganizationServiceFault>(new OrganizationServiceFault
+            {
+                ErrorCode = unchecked((int)0x8004F01F),
+                Message = $"The PluginType({type.Id}) component cannot be deleted because it is referenced by 1 other components."
+            }));
+
+        var error = await Assert.ThrowsAsync<UnregisterException>(() => target switch
+        {
+            "Package" => _sut.UnregisterPackageAsync(package.Id, force),
+            "Assembly" => _sut.UnregisterAssemblyAsync(assembly.Id, force),
+            _ => _sut.UnregisterPluginTypeAsync(type.Id, force)
+        });
+
+        Assert.Equal((ErrorCodes.Plugin.InUse, target, "Selected"), (error.ErrorCode, error.EntityType, error.EntityName));
+        Assert.Contains("Nothing was deleted", error.Message);
+        Assert.DoesNotContain(type.Id.ToString(), error.Message);
+        // Data providers were looked up before, and there was none.
+        Assert.DoesNotContain("data provider", error.Message);
+        Assert.Equal([target switch { "Package" => package.Id, "Assembly" => assembly.Id, _ => type.Id }], attempted);
+    }
+
+    // Something can start to use a type after the check for that (GH #2273). By then the step and the first type are gone,
+    // so the refusal must not say that nothing was deleted.
+    [Fact]
+    public async Task UnregisterAssemblyAsync_Force_DoesNotSayThatNothingWasDeleted_WhenALaterTypeIsRefused()
+    {
+        var assembly = new PluginAssembly { Id = Guid.NewGuid(), Name = "Selected", [PluginAssembly.Fields.IsManaged] = false, [PluginAssembly.Fields.IsHidden] = new BooleanManagedProperty(false) };
+        var first = new PluginType { Id = Guid.NewGuid(), TypeName = "Contoso.First", [PluginType.Fields.IsManaged] = false };
+        var used = new PluginType { Id = Guid.NewGuid(), TypeName = "Contoso.Used", [PluginType.Fields.IsManaged] = false };
+        var step = new SdkMessageProcessingStep { Id = Guid.NewGuid(), Name = "Test step" };
+        static bool Asks(QueryExpression query, string column, Guid id) => query.Criteria.Conditions.Any(c => c.AttributeName == column && c.Values[0] is Guid value && value == id);
+        _mockPooledClient
+            .Setup(s => s.RetrieveMultipleAsync(It.IsAny<QueryBase>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync((QueryBase input, CancellationToken _) => (QueryExpression)input switch
+            {
+                { EntityName: PluginAssembly.EntityLogicalName } => new EntityCollection([assembly]),
+                { EntityName: PluginType.EntityLogicalName } query when Asks(query, PluginType.Fields.PluginTypeId, first.Id) => new EntityCollection([first]),
+                { EntityName: PluginType.EntityLogicalName } query when Asks(query, PluginType.Fields.PluginTypeId, used.Id) => new EntityCollection([used]),
+                { EntityName: PluginType.EntityLogicalName } => new EntityCollection([first, used]),
+                { EntityName: SdkMessageProcessingStep.EntityLogicalName } query when Asks(query, SdkMessageProcessingStep.Fields.EventHandler, used.Id) => new EntityCollection(),
+                { EntityName: SdkMessageProcessingStep.EntityLogicalName } => new EntityCollection([step]),
+                _ => new EntityCollection()
+            });
+        SetupDependents(step.Id, first.Id, used.Id);
+        var deleted = new List<Guid>();
+        _mockPooledClient
+            .Setup(s => s.DeleteAsync(It.IsAny<string>(), It.IsAny<Guid>(), It.IsAny<CancellationToken>()))
+            .Returns((string _, Guid id, CancellationToken _) =>
+            {
+                if (id == used.Id)
+                    throw new FaultException<OrganizationServiceFault>(new OrganizationServiceFault { ErrorCode = unchecked((int)0x8004F01F), Message = "Refused." });
+                deleted.Add(id);
+                return Task.CompletedTask;
+            });
+
+        var error = await Assert.ThrowsAnyAsync<Exception>(() => _sut.UnregisterAssemblyAsync(assembly.Id, force: true));
+
+        Assert.Equal([step.Id, first.Id], deleted);
+        Assert.IsNotType<UnregisterException>(error);
+        Assert.DoesNotContain("Nothing was deleted", error.Message);
     }
 
     [Fact]

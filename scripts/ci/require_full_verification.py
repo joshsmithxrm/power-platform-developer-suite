@@ -1,5 +1,7 @@
 #!/usr/bin/env python3
-"""Refuse to release a commit that has not passed Full verification.
+"""Refuse to release a commit that is not on ``main`` or has not passed Full verification.
+
+GitHub compares the commit with ``main`` as it is now, so a commit that has since been followed by others still counts.
 
 Only a manually started run of the workflow counts. It takes no inputs, so the commit GitHub records for the run is the
 commit it tested. A pull request run tests a temporary merge commit, and a run that another workflow called is recorded
@@ -20,11 +22,20 @@ OPTIONAL_JOB = "report"
 
 
 def fetch_github(path: str) -> object:
-    result = subprocess.run(["gh", "api", f"repos/{REPOSITORY}/actions/{path}"],
+    result = subprocess.run(["gh", "api", f"repos/{REPOSITORY}/{path}"],
                             capture_output=True, text=True, encoding="utf-8", timeout=60)
     if result.returncode:
-        raise RuntimeError(f"GitHub did not return the Full verification results: {result.stderr.strip()}")
+        raise RuntimeError(f"GitHub did not answer {path}: {result.stderr.strip()}")
     return json.loads(result.stdout)
+
+
+def is_on_main(commit: str, fetch) -> bool:
+    """``behind`` means that ``main`` has this commit and newer ones."""
+    response = fetch(f"compare/main...{commit}?per_page=1")
+    status = response.get("status") if isinstance(response, dict) else None
+    if status not in {"identical", "behind", "ahead", "diverged"}:
+        raise RuntimeError("GitHub returned an unexpected comparison with main")
+    return status in {"identical", "behind"}
 
 
 def every_job_passed(response: object) -> bool:
@@ -38,7 +49,7 @@ def every_job_passed(response: object) -> bool:
 
 def passing_run(commit: str, fetch) -> str | None:
     """Return the link of a run that proves this commit passed, checking every field instead of trusting the query."""
-    response = fetch(f"workflows/full-verification.yml/runs?head_sha={commit}&event=workflow_dispatch&per_page=100")
+    response = fetch(f"actions/workflows/full-verification.yml/runs?head_sha={commit}&event=workflow_dispatch&per_page=100")
     runs = response.get("workflow_runs") if isinstance(response, dict) else None
     if not isinstance(runs, list):
         raise RuntimeError("GitHub returned an unexpected list of runs")
@@ -49,7 +60,7 @@ def passing_run(commit: str, fetch) -> str | None:
                 and run.get("status") == "completed"
                 and run.get("conclusion") == "success"
                 and (run.get("head_repository") or {}).get("full_name") == REPOSITORY
-                and every_job_passed(fetch(f"runs/{run['id']}/jobs?filter=latest&per_page=100"))):
+                and every_job_passed(fetch(f"actions/runs/{run['id']}/jobs?filter=latest&per_page=100"))):
             return run["html_url"]
     return None
 
@@ -60,6 +71,9 @@ def main(*, fetch=fetch_github) -> int:
         print("::error::GITHUB_SHA is not a full commit ID", file=sys.stderr)
         return 1
     try:
+        if not is_on_main(commit, fetch):
+            print(f"::error::Commit {commit} is not on main. Releases are made from main only.", file=sys.stderr)
+            return 1
         link = passing_run(commit, fetch)
     except (RuntimeError, OSError, ValueError, subprocess.SubprocessError) as error:
         print(f"::error::{error}", file=sys.stderr)
@@ -68,7 +82,7 @@ def main(*, fetch=fetch_github) -> int:
         print(f"::error::Commit {commit} has no passing Full verification run. Start the workflow on a branch or tag at "
               "this commit, wait until it passes, then re-run this release.", file=sys.stderr)
         return 1
-    print(f"Full verification passed on {commit}: {link}")
+    print(f"Commit {commit} is on main, and Full verification passed on it: {link}")
     return 0
 
 

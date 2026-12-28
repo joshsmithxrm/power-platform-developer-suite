@@ -12,6 +12,15 @@ Represents the throttle state for a connection.
 
 ## Members
 
+### Constructors
+
+#### ThrottleState()
+
+`ThrottleState()`
+
+Documentation summary unavailable. This public member is included from assembly metadata.
+
+
 ### Properties
 
 #### ConnectionName
@@ -43,4 +52,3 @@ Gets or sets the retry-after duration.
 `DateTime ThrottledAt { get; set; }`
 
 Gets or sets when the throttle was recorded.
-

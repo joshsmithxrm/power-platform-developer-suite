@@ -192,11 +192,12 @@ public static class AddSubgridCommand
                 solution,
                 publish);
 
-            await formService.AddSubgridAsync(request, null, cancellationToken);
+            var warnings = new FormWarnings();
+            await formService.AddSubgridAsync(request, warnings, cancellationToken);
 
             if (globalOptions.IsJsonMode)
             {
-                writer.WriteSuccess(new { section, label, targetEntity, message = "Sub-grid added." });
+                writer.WriteSuccess(new { section, label, targetEntity, message = "Sub-grid added.", warnings = warnings.ForJson });
             }
             else
             {

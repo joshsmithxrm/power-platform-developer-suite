@@ -27,7 +27,6 @@ public sealed class PluginImagePruningSdkSafetyTests(ITestOutputHelper output)
     [InlineData("type", "missing")]
     [InlineData("type", "null")]
     [InlineData("type", "wrong")]
-    [Trait("AC", "AC-105")]
     public async Task MalformedManagedMetadata_NeverBecomesUnmanaged(string kind, string state)
     {
         using var f = new SdkFixture(kind) { ManagedState = state };
@@ -55,7 +54,6 @@ public sealed class PluginImagePruningSdkSafetyTests(ITestOutputHelper output)
     [InlineData("missing")]
     [InlineData("null")]
     [InlineData("wrong")]
-    [Trait("AC", "AC-106")]
     public async Task MalformedAssemblyHiddenMetadata_FailsClosed(string state)
     {
         using var f = new SdkFixture("assembly") { HiddenState = state };
@@ -74,7 +72,6 @@ public sealed class PluginImagePruningSdkSafetyTests(ITestOutputHelper output)
     [InlineData(null)]
     [InlineData(false)]
     [InlineData(true)]
-    [Trait("AC", "AC-106")]
     public async Task AssemblyInventory_HonorsIncludeHiddenWithoutChangingDefault(bool? includeHidden)
     {
         using var f = new SdkFixture("assembly") { CatalogMode = true };
@@ -93,7 +90,6 @@ public sealed class PluginImagePruningSdkSafetyTests(ITestOutputHelper output)
     [InlineData("package", true)]
     [InlineData("type", false)]
     [InlineData("type", true)]
-    [Trait("AC", "AC-107")]
     public async Task ReaderSdkFaultAndCancellation_PreserveOriginalCauseAndToken(string kind, bool cancelled)
     {
         using var f = new SdkFixture(kind);
@@ -127,7 +123,6 @@ public sealed class PluginImagePruningSdkSafetyTests(ITestOutputHelper output)
     [InlineData("package", "null")]
     [InlineData("type", "missing")]
     [InlineData("type", "null")]
-    [Trait("AC", "AC-105")]
     public async Task MissingManagedStateAtRecheck_StopsBeforeAnyDelete(string kind, string state)
     {
         using var f = new SdkFixture(kind); var scope = new Scope(f);
@@ -141,7 +136,6 @@ public sealed class PluginImagePruningSdkSafetyTests(ITestOutputHelper output)
     [InlineData("plan", "timeout")]
     [InlineData("delete", "auth")]
     [InlineData("delete", "timeout")]
-    [Trait("AC", "AC-103")]
     public async Task RawSdkFailure_RetainsRecoveryClassification(string stage, string failure)
     {
         using var f = new SdkFixture("assembly");

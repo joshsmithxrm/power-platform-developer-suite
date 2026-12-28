@@ -669,5 +669,50 @@ public class ServiceCollectionExtensionsTests
         options.Connections[1].TenantId.Should().Be("shared-tenant-id");
     }
 
+    /// <summary>
+    /// The configuration binder leaves out a list entry that it cannot convert and says nothing, so the pool would
+    /// run without a connection that the configuration names (#2500).
+    /// </summary>
+    [Theory]
+    [InlineData("Dataverse:Connections", "AuthType", "ManagedIdentity")]
+    [InlineData("Dataverse:Connections", "AuthType", "ClientSecrt")]
+    [InlineData("Dataverse:Connections", "MaxPoolSize", "ten")]
+    [InlineData("Dataverse:Environments:Dev:Connections", "AuthType", "ManagedIdentity")]
+    public void AddDataverseConnectionPool_RefusesAConnectionItCannotRead(string connections, string property, string value)
+    {
+        var configuration = new ConfigurationBuilder()
+            .AddInMemoryCollection(new Dictionary<string, string?>
+            {
+                [$"{connections}:0:Name"] = "Primary",
+                [$"{connections}:1:Name"] = "Secondary",
+                [$"{connections}:1:ClientSecret"] = "do-not-show",
+                [$"{connections}:1:{property}"] = value
+            })
+            .Build();
+        using var provider = new ServiceCollection().AddDataverseConnectionPool(configuration).BuildServiceProvider();
+
+        var act = () => provider.GetRequiredService<IOptions<DataverseOptions>>().Value;
+
+        act.Should().Throw<ConfigurationException>()
+            .Where(ex => ex.Message.Contains($"{connections}:1:{property}") && ex.Message.Contains(value)
+                && !ex.Message.Contains("do-not-show"));
+    }
+
+    [Fact]
+    public void AddDataverseConnectionPool_ReadsOnlyTheConnectionsOfTheEnvironmentItUses()
+    {
+        var configuration = new ConfigurationBuilder()
+            .AddInMemoryCollection(new Dictionary<string, string?>
+            {
+                ["Dataverse:Environments:Dev:Connections:0:Name"] = "Primary",
+                ["Dataverse:Environments:QA:Connections:0:Name"] = "Primary",
+                ["Dataverse:Environments:QA:Connections:0:AuthType"] = "ManagedIdentity"
+            })
+            .Build();
+        using var provider = new ServiceCollection().AddDataverseConnectionPool(configuration, environment: "dev").BuildServiceProvider();
+
+        provider.GetRequiredService<IOptions<DataverseOptions>>().Value.Connections.Should().ContainSingle();
+    }
+
     #endregion
 }

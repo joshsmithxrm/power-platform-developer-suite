@@ -74,7 +74,11 @@ public sealed class StderrOperationProgress : IOperationProgress
         _hasInlineLine = true;
     }
 
-    private void EndInlineLine()
+    /// <summary>
+    /// Ends a progress line that is still open, so that what the caller writes next starts on a line of its own.
+    /// Does nothing when none is open.
+    /// </summary>
+    public void EndInlineLine()
     {
         if (_hasInlineLine)
         {

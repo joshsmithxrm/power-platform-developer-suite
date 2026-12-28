@@ -63,6 +63,7 @@ public static class RegisterCommand
             updateOption,
             deleteOption,
             DataProvidersCommandGroup.ProfileOption,
+            EnvironmentConfirmation.Option,
             DataProvidersCommandGroup.EnvironmentOption
         };
 
@@ -117,6 +118,7 @@ public static class RegisterCommand
                 globalOptions.Debug,
                 ProfileServiceFactory.DefaultDeviceCodeCallback,
                 cancellationToken);
+            await EnvironmentConfirmation.EnsureAsync(serviceProvider, "data-providers.register", globalOptions, cancellationToken);
 
             var dataProviderService = serviceProvider.GetRequiredService<IDataProviderService>();
             var registrationService = serviceProvider.GetRequiredService<IPluginRegistrationService>();

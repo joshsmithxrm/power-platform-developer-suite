@@ -12,6 +12,15 @@ Basic entity information.
 
 ## Members
 
+### Constructors
+
+#### EntityInfo()
+
+`EntityInfo()`
+
+Documentation summary unavailable. This public member is included from assembly metadata.
+
+
 ### Properties
 
 #### DisplayName
@@ -37,4 +46,3 @@ Gets or sets the entity logical name.
 `int ObjectTypeCode { get; set; }`
 
 Gets or sets the entity type code.
-

@@ -1,5 +1,4 @@
 using PPDS.Auth.Profiles;
-using PPDS.Cli.Services.Query;
 
 namespace PPDS.Cli.Services.Environment;
 
@@ -10,16 +9,16 @@ namespace PPDS.Cli.Services.Environment;
 /// </summary>
 /// <remarks>
 /// <para>
-/// Every writer uses one rule: an explicit per-environment protection value wins; otherwise the saved
-/// type decides, and an environment with no saved type (no entry, an entry without a type, or type
-/// Unknown) is Production. The environment-confirmation gate, <c>api request</c>, the model-driven-app
-/// writers, SQL DML on the connected environment and cross-environment SQL DML all read it through
-/// the helpers below.
+/// Every writer uses one rule: an explicit per-environment protection value wins, then the saved type, under whichever
+/// address of the environment it is saved. With neither,
+/// the type that the environment itself reports decides (<see cref="IEnvironmentTypeReader"/>): a sandbox, developer or
+/// trial environment is not protected, and anything else, or no answer, is Production. The type that discovery saved and
+/// the words in the address never decide. Every CLI command and daemon request that writes reads it through
+/// <see cref="IEnvironmentConfirmationService"/>.
 /// </para>
 /// <para>
-/// Until #1829, SQL DML treated an entry without a type as Development, so saving only a label, adding
-/// an environment in the extension, or the daemon tagging discovered environments silently switched
-/// SQL DML confirmation off. Such a save now changes nothing; recording a weaker type is a lowering.
+/// Saving an entry without a type changes nothing (#1829). Recording a weaker type is a lowering, and so is removing a
+/// saved type or protection that protects the environment, because the reported type decides from then on.
 /// </para>
 /// </remarks>
 public static class WriteProtectionResolver
@@ -27,51 +26,54 @@ public static class WriteProtectionResolver
     /// <summary>
     /// Resolves the effective protection level from a type and an optional explicit protection value.
     /// Fail-safe: an unknown/undetectable environment type resolves to Production so mutating
-    /// requests are blocked without confirmation. (<see cref="DmlSafetyGuard.DetectProtectionLevel"/> on
-    /// its own maps Unknown to Development, which would fail open, so Unknown is resolved here first.)
+    /// requests are blocked without confirmation. Only Production is protected; the other defined types are not.
     /// An explicit per-environment protection override always wins. A value that is not a defined member of
     /// <see cref="EnvironmentType"/> or <see cref="ProtectionLevel"/> (a number cast in, for example) is
     /// Production: it never resolves weaker than Production (#1829).
     /// </summary>
     public static ProtectionLevel Resolve(EnvironmentType envType, ProtectionLevel? configuredProtection)
+        => EnvironmentConfig.ResolveProtection(envType, configuredProtection);
+
+    /// <summary>
+    /// The protection that every write reads: <see cref="Resolve"/> of the saved type and the protection set for the
+    /// environment, or of <paramref name="reported"/> when neither is saved.
+    /// </summary>
+    /// <param name="config">The saved entry; null when there is none.</param>
+    /// <param name="reported">The type the environment reports; Unknown when it was not asked or did not answer.</param>
+    public static ProtectionLevel ResolveForConfirmation(
+        EnvironmentConfig? config, EnvironmentType reported = EnvironmentType.Unknown)
+        => Resolve(config?.Type ?? reported, config?.Protection);
+
+    /// <summary>
+    /// Whether the user saved a type or a protection. If so, it decides, and the environment is not asked. A saved
+    /// type Unknown counts: it keeps the environment protected whatever it reports.
+    /// </summary>
+    internal static bool HasSavedChoice(EnvironmentConfig? config) => config?.Type is not null || config?.Protection is not null;
+
+    /// <summary>
+    /// The sentence a refusal ends with when the environment is Production although no saved type or protection says so;
+    /// empty otherwise. It names no command that changes the type: a caller refused for a missing confirmation must not
+    /// be shown how to switch the protection off (#1829).
+    /// </summary>
+    /// <param name="config">The saved entry; null when there is none.</param>
+    /// <param name="asked">Whether the environment was asked for its type.</param>
+    /// <param name="reported">What it answered; null when the type could not be read.</param>
+    internal static string ExplainMissingType(EnvironmentConfig? config, bool asked = false, string? reported = null)
     {
-        if (configuredProtection is { } explicitProtection)
-            return Enum.IsDefined(explicitProtection) ? explicitProtection : ProtectionLevel.Production;
-
-        return envType == EnvironmentType.Unknown || !Enum.IsDefined(envType)
-            ? ProtectionLevel.Production
-            : DmlSafetyGuard.DetectProtectionLevel(envType);
+        if (config?.Protection is not null || config?.Type is not (null or EnvironmentType.Unknown))
+            return string.Empty;
+        if (config?.Type is not null)
+            return " A saved type Unknown is treated as Production.";
+        if (reported is null)
+            return " This environment has no saved type, so it is treated as Production."
+                + (asked ? " Its type could not be read from Dataverse." : string.Empty);
+        return EnvironmentConfigService.ParseDiscoveryType(reported) switch
+        {
+            EnvironmentType.Production => " This environment has no saved type, so the type that Dataverse reports counts.",
+            EnvironmentType.Unknown => $" This environment has no saved type. Dataverse reports {reported}, which is treated as Production.",
+            _ => string.Empty
+        };
     }
-
-    /// <summary>
-    /// Protection used by the environment-confirmation gate, <c>api request</c> and the model-driven-app
-    /// writers: <see cref="Resolve"/> of the saved type (Unknown when there is no entry or no type).
-    /// </summary>
-    public static ProtectionLevel ResolveForConfirmation(EnvironmentConfig? config)
-        => Resolve(config?.Type ?? EnvironmentType.Unknown, config?.Protection);
-
-    /// <summary>
-    /// The sentence a refusal ends with when only the missing type makes the environment Production; empty otherwise.
-    /// It names no command that changes the type: a caller refused for a missing confirmation must not be shown how
-    /// to switch the protection off (#1829).
-    /// </summary>
-    internal static string ExplainMissingType(EnvironmentConfig? config)
-        => (config?.Type ?? EnvironmentType.Unknown) == EnvironmentType.Unknown && config?.Protection is null
-            ? " This environment has no saved type, so it is treated as Production."
-            : string.Empty;
-
-    /// <summary>
-    /// Protection used by SQL DML against the connected environment: the same rule as
-    /// <see cref="ResolveForConfirmation"/>. An environment with no saved type is Production, whether it
-    /// has no entry or an entry without a type (#1829).
-    /// </summary>
-    public static ProtectionLevel ResolveForSqlDml(EnvironmentConfig? config) => ResolveForConfirmation(config);
-
-    /// <summary>
-    /// Protection of another environment named as the target of cross-environment SQL DML: the same rule
-    /// as <see cref="ResolveForConfirmation"/> (type Unknown is Production too).
-    /// </summary>
-    public static ProtectionLevel ResolveForCrossEnvironmentTarget(EnvironmentConfig? config) => ResolveForConfirmation(config);
 
     /// <summary>
     /// Describes how the change from <paramref name="before"/> to <paramref name="after"/> weakens the
@@ -81,13 +83,14 @@ public static class WriteProtectionResolver
     /// <param name="before">The saved entry before the change; null when there is none.</param>
     /// <param name="after">The entry the change would save; null when it removes the entry.</param>
     /// <remarks>
-    /// Creating an entry without a type and removing an entry never lower protection: no entry, an entry
-    /// without a type and type Unknown are all Production.
+    /// Creating an entry without a type never lowers protection: with no entry, the same reported type decides.
+    /// Removing a saved choice that protects the environment counts as a lowering to Development, because that is what
+    /// follows if the environment reports a sandbox. It is not asked here: these changes work without a connection.
     /// </remarks>
     public static ProtectionLowering? FindLowering(EnvironmentConfig? before, EnvironmentConfig? after)
     {
         var from = ResolveForConfirmation(before);
-        var to = ResolveForConfirmation(after);
+        var to = HasSavedChoice(before) && !HasSavedChoice(after) ? ProtectionLevel.Development : ResolveForConfirmation(after);
 
         // ProtectionLevel is declared weakest first: Development < Test < Production.
         return to < from ? new ProtectionLowering(from, to) : null;
@@ -98,8 +101,7 @@ public static class WriteProtectionResolver
 /// <param name="From">The protection before the change.</param>
 /// <param name="To">The protection after the change.</param>
 /// <remarks>
-/// Every writer reads the same protection: the environment-confirmation gate (forms, views, flows),
-/// model-driven apps, <c>api request</c>, SQL DML and cross-environment SQL DML.
+/// Every CLI command and daemon request that writes reads the same protection.
 /// </remarks>
 public sealed record ProtectionLowering(ProtectionLevel From, ProtectionLevel To)
 {

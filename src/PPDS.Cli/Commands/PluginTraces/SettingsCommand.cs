@@ -56,6 +56,7 @@ public static class SettingsCommand
         {
             valueArgument,
             PluginTracesCommandGroup.ProfileOption,
+            EnvironmentConfirmation.Option,
             PluginTracesCommandGroup.EnvironmentOption
         };
 
@@ -179,6 +180,7 @@ public static class SettingsCommand
                 globalOptions.Debug,
                 ProfileServiceFactory.DefaultDeviceCodeCallback,
                 cancellationToken);
+            await EnvironmentConfirmation.EnsureAsync(serviceProvider, "plugin-traces.settings.set", globalOptions, cancellationToken);
 
             var traceService = serviceProvider.GetRequiredService<IPluginTraceService>();
 

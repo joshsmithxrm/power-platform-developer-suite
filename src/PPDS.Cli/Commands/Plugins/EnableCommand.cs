@@ -24,6 +24,7 @@ public static class EnableCommand
         {
             nameOrIdArg,
             PluginsCommandGroup.ProfileOption,
+            EnvironmentConfirmation.Option,
             PluginsCommandGroup.EnvironmentOption
         };
 
@@ -64,6 +65,7 @@ public static class EnableCommand
                 globalOptions.Debug,
                 ProfileServiceFactory.DefaultDeviceCodeCallback,
                 cancellationToken);
+            await EnvironmentConfirmation.EnsureAsync(serviceProvider, "plugins.enable", globalOptions, cancellationToken);
 
             var registrationService = serviceProvider.GetRequiredService<IPluginRegistrationService>();
 

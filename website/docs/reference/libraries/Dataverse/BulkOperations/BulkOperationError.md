@@ -12,6 +12,15 @@ Error details for a failed record in a bulk operation.
 
 ## Members
 
+### Constructors
+
+#### BulkOperationError()
+
+`BulkOperationError()`
+
+Documentation summary unavailable. This public member is included from assembly metadata.
+
+
 ### Properties
 
 #### Diagnostics
@@ -45,7 +54,14 @@ Does not contain actual data values to avoid PII in logs.
 
 `int Index { get; set; }`
 
-Gets the index of the record in the input collection.
+Gets the zero-based index of the record in the input collection passed to the bulk operation,
+counted across all batches (not the record's position within its own batch).
+
+#### IsUnconfirmed
+
+`bool IsUnconfirmed { get; set; }`
+
+Gets whether a dispatched write lacked a confirmed response. Verify the target before retrying.
 
 #### Message
 
@@ -59,3 +75,15 @@ Gets the error message.
 
 Gets the record ID, if available.
 
+#### RefusedBatch
+
+`RefusedBatch RefusedBatch { get; set; }`
+
+Gets the batch that Dataverse refused as a whole with this one error; null when the error is about this record alone.
+
+#### SharedUpdateTargetCounts
+
+`IReadOnlyDictionary<Guid, int> SharedUpdateTargetCounts { get; set; }`
+
+Occurrences of each known target ID in one failed standard-table UpdateMultiple request.
+Shared by its row errors. These IDs identify request membership only.

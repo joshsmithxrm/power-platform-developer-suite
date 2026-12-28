@@ -16,15 +16,15 @@ ppds api request [options]
 | --- | --- | --- | --- | --- |
 | `--body` |  | `string` |  | Request body as inline JSON string |
 | `--body-file` |  | `string` |  | Request body from file (mutually exclusive with --body) |
-| `--confirm` |  | `bool` |  | Bypass write protection on production environments |
+| `--confirm-env` |  | `string` |  | Confirm writing to this environment, by its full URL. Not needed for a sandbox, developer or trial environment, unless it is saved as Production |
 | `--correlation-id` |  | `string` |  | Correlation ID for distributed tracing |
 | `--debug` |  | `bool` |  | Show trace-level diagnostic output |
-| `--environment` | `-env` | `string` |  | Target environment URL (default: active profile) |
+| `--environment` | `-e` | `string` |  | Target environment URL (default: active profile) |
 | `--header` | `-H` | `String[]` |  | Additional header, repeatable (format: "Name: Value") |
-| `--include` | `-i` | `bool` |  | Include HTTP status line and response headers in output |
+| `--include` |  | `bool` |  | Include HTTP status line and response headers in output |
 | `--method` | `-X` | `string` |  | HTTP method (default: GET) |
 | `--output-format` | `-f` | `OutputFormat` |  | Output format |
-| `--path` |  | `string` |  | Relative URL path (e.g., /api/data/v9.2/accounts) |
+| `--path` |  | `string` |  | [Required] Relative URL path (e.g., /api/data/v9.2/accounts) |
 | `--profile` | `-p` | `string` |  | Authentication profile to use (default: active profile) |
 | `--quiet` | `-q` | `bool` |  | Show only warnings and errors |
 | `--verbose` | `-v` | `bool` |  | Show detailed output including debug messages |

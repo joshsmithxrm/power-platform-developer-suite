@@ -1,4 +1,5 @@
 using System;
+using PPDS.Dataverse.BulkOperations;
 
 namespace PPDS.Dataverse.Security
 {
@@ -16,6 +17,12 @@ namespace PPDS.Dataverse.Security
         /// Gets the name of the connection configuration that failed.
         /// </summary>
         public string? ConnectionName { get; }
+
+        /// <summary>
+        /// Gets what a bulk operation had done when this exception stopped it: the records written, failed and unconfirmed,
+        /// and in <see cref="BulkOperationResult.NotAttemptedCount"/> the rest. Null when no bulk operation was under way.
+        /// </summary>
+        public BulkOperationResult? PartialResult { get; internal set; }
 
         /// <summary>
         /// Initializes a new instance of the <see cref="DataverseConnectionException"/> class.

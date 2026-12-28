@@ -120,4 +120,3 @@ Gets all relationships for an entity.
 - Param `cancellationToken`: Cancellation token.
 
 - Returns: Entity relationships grouped by type.
-

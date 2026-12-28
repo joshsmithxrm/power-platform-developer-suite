@@ -22,6 +22,8 @@ export function applyQueryModifiers(sql: string, modifiers: { topN: number | nul
     const setOperator = /UNION|EXCEPT|INTERSECT/i.exec(sql);
     if (setOperator) return refuse(`it contains ${setOperator[0].toUpperCase()} and may combine several SELECTs`);
 
+    if (topN !== null && /\bOFFSET\b/i.test(sql)) return refuse('it contains OFFSET, which cannot be combined with TOP');
+
     const start = START.exec(sql);
     if (!start) return refuse('it does not start with SELECT');
 

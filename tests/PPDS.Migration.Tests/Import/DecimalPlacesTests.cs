@@ -11,6 +11,7 @@ using PPDS.Migration.Analysis;
 using PPDS.Migration.Formats;
 using PPDS.Migration.Import;
 using PPDS.Migration.Models;
+using PPDS.Tests.Shared;
 using Xunit;
 
 namespace PPDS.Migration.Tests.Import;
@@ -36,6 +37,7 @@ public class DecimalPlacesTests
     public DecimalPlacesTests()
     {
         _pool.Setup(p => p.Statistics).Returns(new PoolStatistics());
+        _pool.AnswerTableTypes();
         _pool.Setup(p => p.GetClientAsync(It.IsAny<DataverseClientOptions?>(), It.IsAny<string?>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(_client.Object);
         _client.Setup(c => c.ExecuteAsync(It.IsAny<RetrieveEntityRequest>(), It.IsAny<CancellationToken>()))

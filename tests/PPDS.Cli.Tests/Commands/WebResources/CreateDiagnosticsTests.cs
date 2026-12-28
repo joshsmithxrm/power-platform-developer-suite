@@ -33,7 +33,7 @@ public class CreateDiagnosticsTests
                 .ReturnsAsync(new CreateWebResourceResult(id, [new("WebResource.MissingPublisherPrefix", "Use '<prefix>_<name>'.")]));
             var exit = await CreateCommand.ExecuteAsync(file, "script.js", null, null, null, false,
                 null, null, new GlobalOptionValues { OutputFormat = OutputFormat.Json }, CancellationToken.None,
-                _ => Task.FromResult(new ServiceCollection().AddSingleton(service.Object).BuildServiceProvider()));
+                _ => Task.FromResult(new ServiceCollection().AddEnvironmentConfirmation().AddSingleton(service.Object).BuildServiceProvider()));
 
             Assert.Equal(0, exit);
             Assert.Contains("Warning [WebResource.MissingPublisherPrefix]", stderr.ToString());

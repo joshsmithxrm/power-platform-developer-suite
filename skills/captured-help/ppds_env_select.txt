@@ -5,6 +5,6 @@ Usage:
   ppds env select [options]
 
 Options:
-  -env, --environment <environment>  [Required] Default environment (ID, url, unique name, or partial name)
-  -?, -h, --help                     Show help and usage information
+  -e, -env, --environment <environment>  [Required] Default environment, named exactly: URL, unique name, display name or ID
+  -?, -h, --help                         Show help and usage information
 

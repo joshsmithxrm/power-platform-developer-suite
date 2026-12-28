@@ -38,7 +38,20 @@ public sealed class EnvironmentConfigService : IEnvironmentConfigService
     }
 
     public async Task<EnvironmentConfig?> GetConfigAsync(string url, CancellationToken ct = default)
-        => await _store.GetConfigAsync(url, ct).ConfigureAwait(false);
+        => await _store.GetConfigAsync(url, ct).ConfigureAwait(false)
+            ?? (HostAsAddress(url) is { } address ? await _store.GetConfigAsync(address, ct).ConfigureAwait(false) : null);
+
+    public async Task<EnvironmentConfig?> FindSavedChoiceAsync(IEnumerable<string> addresses, CancellationToken ct = default)
+    {
+        static string? Host(string address) => Uri.TryCreate(address.Trim(), UriKind.Absolute, out var uri) ? uri.IdnHost : null;
+
+        var hosts = addresses.Select(Host).OfType<string>().ToHashSet(StringComparer.OrdinalIgnoreCase);
+        // Read from the file, not the cache: another process may just have saved the type.
+        var collection = await _store.ReloadAsync(ct).ConfigureAwait(false);
+        return collection.Environments
+            .Where(e => WriteProtectionResolver.HasSavedChoice(e) && Host(e.Url) is { } host && hosts.Contains(host))
+            .MaxBy(e => WriteProtectionResolver.ResolveForConfirmation(e));
+    }
 
     public async Task<IReadOnlyList<EnvironmentConfig>> GetAllConfigsAsync(CancellationToken ct = default)
     {
@@ -53,6 +66,7 @@ public sealed class EnvironmentConfigService : IEnvironmentConfigService
         CancellationToken ct = default)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(url);
+        url = AddressToSave(url);
         if (type is { } requested && !Enum.IsDefined(requested))
             throw new PpdsException(ErrorCodes.Validation.InvalidArguments,
                 $"Invalid environment type '{requested}'. Valid values: {string.Join(", ", Enum.GetNames<EnvironmentType>())}.");
@@ -70,11 +84,12 @@ public sealed class EnvironmentConfigService : IEnvironmentConfigService
         string url, EnvironmentType? type, CancellationToken ct = default)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(url);
+        url = AddressToSave(url);
         var before = await ReadFreshAsync(url, ct).ConfigureAwait(false);
 
         // Label and colour never affect protection; only the type does (an explicit protection value
         // cannot be set through this service). Creating an entry without a type changes nothing either:
-        // no entry and an entry without a type are both Production for every writer.
+        // with no entry and with an entry without a type, the type the environment reports decides.
         var after = new EnvironmentConfig
         {
             Url = before?.Url ?? EnvironmentConfig.NormalizeUrl(url),
@@ -86,28 +101,74 @@ public sealed class EnvironmentConfigService : IEnvironmentConfigService
         return Assess(url, before, after);
     }
 
-    public async Task<bool> RemoveConfigAsync(string url, CancellationToken ct = default)
+    public async Task<ProtectionChangeAssessment> AssessConfigRemovalAsync(string url, CancellationToken ct = default)
+        => Assess(url, await ReadFreshAsync(url, ct).ConfigureAwait(false), after: null);
+
+    public async Task<bool> RemoveConfigAsync(string url, string? confirmLowerProtection = null, CancellationToken ct = default)
     {
-        // Every writer treats a missing entry as Production, so removal never lowers protection.
-        // The check stays so that a future resolver rule cannot make removal a silent way round it.
-        // The store re-reads the file before removing, so the rest of the file is kept as it is on disk.
-        var before = await ReadFreshAsync(url, ct).ConfigureAwait(false);
-        EnsureLoweringAllowed(Assess(url, before, after: null), confirmLowerProtection: null);
-        return await _store.RemoveConfigAsync(url, ct).ConfigureAwait(false);
+        ArgumentException.ThrowIfNullOrWhiteSpace(url);
+
+        // The check and the removal are one step on the freshly read file, so a type that another process raises
+        // meanwhile is not removed unasked, and the rest of the file is kept as it is on disk.
+        return await _store.UpdateAsync(collection =>
+        {
+            var before = FindEntry(collection, url);
+            EnsureLoweringAllowed(Assess(url, before, after: null), confirmLowerProtection);
+            return before is not null && collection.Environments.Remove(before);
+        }, ct).ConfigureAwait(false);
     }
 
     private static ProtectionChangeAssessment Assess(string url, EnvironmentConfig? before, EnvironmentConfig? after)
         => new(url, before?.Type, after?.Type, WriteProtectionResolver.FindLowering(before, after),
-            after is null ? null : DescribeDiscoveryContradiction(before, after));
+            after is null ? null : DescribeDiscoveryContradiction(before, after), RemovesEntry: after is null);
+
+    /// <summary>
+    /// The https address of a host typed without a scheme, as <c>--environment</c> and <c>env select</c> accept it;
+    /// null for anything else, such as a full address or a name.
+    /// </summary>
+    private static string? HostAsAddress(string url)
+    {
+        var typed = url.Trim();
+        return !typed.Contains("://", StringComparison.Ordinal)
+            && Uri.TryCreate("https://" + typed, UriKind.Absolute, out var uri) && uri.Host.Contains('.')
+            ? "https://" + typed
+            : null;
+    }
+
+    /// <summary>The address to save an entry under. No lookup finds an entry saved under anything but an http or https address.</summary>
+    private static string AddressToSave(string url)
+    {
+        if (HostAsAddress(url) is { } address)
+            return address;
+        if (Uri.TryCreate(url.Trim(), UriKind.Absolute, out var uri) && (uri.Scheme == Uri.UriSchemeHttps || uri.Scheme == Uri.UriSchemeHttp))
+            return url;
+
+        throw new PpdsException(ErrorCodes.Validation.InvalidArguments,
+            $"'{url}' is not the address of an environment. Give its URL, for example https://org.crm.dynamics.com. No change was saved.");
+    }
+
+    /// <summary>
+    /// The entry saved under exactly this address, otherwise the one for a host typed without its scheme. Earlier versions
+    /// saved such a host, or a name, as it was typed, so that entry comes first: it could not be removed otherwise.
+    /// </summary>
+    private static EnvironmentConfig? FindEntry(EnvironmentConfigCollection collection, string url)
+    {
+        EnvironmentConfig? Under(string address)
+        {
+            var normalized = EnvironmentConfig.NormalizeUrl(address);
+            return collection.Environments.FirstOrDefault(e => EnvironmentConfig.NormalizeUrl(e.Url) == normalized);
+        }
+
+        return Under(url) ?? (HostAsAddress(url) is { } address ? Under(address) : null);
+    }
 
     /// <summary>The entry as it is in the file now, not as this store's cache last saw it.</summary>
     private async Task<EnvironmentConfig?> ReadFreshAsync(string url, CancellationToken ct)
     {
-        var normalized = EnvironmentConfig.NormalizeUrl(url);
         EnvironmentConfig? found = null;
         await _store.UpdateAsync(collection =>
         {
-            found = collection.Environments.FirstOrDefault(e => EnvironmentConfig.NormalizeUrl(e.Url) == normalized);
+            found = FindEntry(collection, url);
             return false; // read only: nothing is written
         }, ct).ConfigureAwait(false);
         return found;
@@ -129,14 +190,20 @@ public sealed class EnvironmentConfigService : IEnvironmentConfigService
         if (confirmLowerProtection is null)
         {
             throw new PpdsException(EnvironmentConfirmationErrorCodes.ProtectionLoweringConfirmationRequired,
-                $"{assessment.Describe()} Writes there would no longer ask for the confirmation they ask for now. " +
+                $"{assessment.Describe()} " +
+                (assessment.RemovesEntry ? "" : "Writes there would no longer ask for the confirmation they ask for now. ") +
                 "The change needs a confirmation that names this environment. No change was saved.");
         }
 
-        if (!string.Equals(
-                EnvironmentConfirmationService.NormalizeUrl(target),
-                EnvironmentConfirmationService.NormalizeUrl(confirmLowerProtection),
-                StringComparison.Ordinal))
+        var address = HostAsAddress(target) ?? target;
+        // An entry saved under a name has no address to compare; only that same name confirms it.
+        var confirmed = EnvironmentConfirmationService.NormalizeOrganizationUrl(address) is null
+            ? EnvironmentConfig.NormalizeUrl(target) == EnvironmentConfig.NormalizeUrl(confirmLowerProtection)
+            : string.Equals(
+                EnvironmentConfirmationService.NormalizeUrl(address),
+                EnvironmentConfirmationService.NormalizeUrl(HostAsAddress(confirmLowerProtection) ?? confirmLowerProtection),
+                StringComparison.Ordinal);
+        if (!confirmed)
         {
             throw new PpdsException(EnvironmentConfirmationErrorCodes.TargetMismatch,
                 $"The acknowledgement does not name the environment being changed ('{target}'). No change was saved.");

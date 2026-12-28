@@ -20,6 +20,8 @@ vi.mock('vscode-jsonrpc/node', () => ({
     },
 }));
 
+import { ResponseError } from 'vscode-jsonrpc/node';
+
 import { handleAuthError } from '../../utils/errorUtils.js';
 
 describe('handleAuthError', () => {
@@ -34,6 +36,17 @@ describe('handleAuthError', () => {
         const handled = await handleAuthError(daemon, error, false, retry, undefined);
         expect(handled).toBe(false);
         expect(mockShowErrorMessage).not.toHaveBeenCalled();
+    });
+
+    it.each([
+        ['Auth.Expired', true],
+        ['Auth.InsufficientPermissions', false],
+    ])('for %s, offers to sign in again: %s', async (code, offered) => {
+        const error = new ResponseError(-32000, 'The signed-in user is not allowed to read it. (401)', { code, message: '' });
+
+        await handleAuthError({ profilesInvalidate: vi.fn() } as any, error, false, vi.fn(), 'B');
+
+        expect(mockShowErrorMessage).toHaveBeenCalledTimes(offered ? 1 : 0);
     });
 
     it('returns false when isRetry is true (prevents infinite loop)', async () => {

@@ -1,6 +1,7 @@
 import * as vscode from 'vscode';
 
 import type { DataverseNotebookController, NotebookExecutionContext } from '../notebooks/DataverseNotebookController.js';
+import { columnKey } from '../panels/webview/shared/query-columns.js';
 import { FetchXmlToSqlTranspiler } from '../utils/fetchXmlToSql.js';
 
 /**
@@ -146,11 +147,10 @@ export async function exportCellResults(
     let filterName: string;
 
     if (format === 'csv') {
-        const headers = results.columns.map(c => c.alias ?? c.logicalName);
+        const headers = results.columns.map(columnKey);
         const rows = results.records.map(record =>
             results.columns.map(col => {
-                const key = col.alias ?? col.logicalName;
-                const val = record[key];
+                const val = record[columnKey(col)];
                 if (val === null || val === undefined) return '';
                 if (typeof val === 'object' && val !== null && 'entityId' in val) {
                     const lookup = val as { formatted?: string; value?: string };
@@ -167,7 +167,7 @@ export async function exportCellResults(
         const jsonArray = results.records.map(record => {
             const obj: Record<string, unknown> = {};
             for (const col of results.columns) {
-                obj[col.alias ?? col.logicalName] = record[col.alias ?? col.logicalName];
+                obj[columnKey(col)] = record[columnKey(col)];
             }
             return obj;
         });

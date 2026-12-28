@@ -87,7 +87,7 @@ public static class EnvironmentResolver
 
     private static bool MatchesUrl(DiscoveredEnvironment environment, string identifier)
     {
-        var wanted = identifier.TrimEnd('/');
+        var wanted = EnvironmentAddress.Secure(identifier).TrimEnd('/');
         var hasScheme = wanted.Contains("://", StringComparison.Ordinal);
         foreach (var candidate in new[] { environment.ApiUrl, environment.Url })
         {

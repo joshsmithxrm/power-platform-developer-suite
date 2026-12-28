@@ -16,18 +16,39 @@ Executes FetchXML queries against Dataverse and returns structured results.
 
 #### ExecuteFetchXmlAllPagesAsync
 
-`Task<QueryResult> ExecuteFetchXmlAllPagesAsync(string fetchXml, int maxRecords, CancellationToken cancellationToken)`
+`Task<QueryResult> ExecuteFetchXmlAllPagesAsync(string fetchXml, Nullable<int> maxRecords, CancellationToken cancellationToken)`
 
-Executes a FetchXML query with automatic paging, returning all results.
-Use with caution for large result sets.
+Executes a FetchXML query with automatic paging. With no `maxRecords` it reads
+every page.
 
 - Param `fetchXml`: The FetchXML query to execute.
 
-- Param `maxRecords`: Maximum total records to retrieve. Default is 5000.
+- Param `maxRecords`: The most rows to return, or null (the default) to read every page. Must be greater than zero when set.
 
 - Param `cancellationToken`: Cancellation token.
 
-- Returns: The query result containing all records up to maxRecords.
+- Returns: The query result containing the rows read and whether more rows exist.
+
+#### ExecuteFetchXmlAllPagesAsync
+
+`Task<QueryResult> ExecuteFetchXmlAllPagesAsync(string fetchXml, Nullable<int> maxRecords, QueryExecutionOptions executionOptions, CancellationToken cancellationToken)`
+
+Executes a FetchXML query with automatic paging and execution options (bypass plugins/flows), applied
+to every page request. Paging, the cap and the result are as for
+`PPDS.Dataverse.Query.IQueryExecutor.ExecuteFetchXmlAllPagesAsync(System.String,System.Nullable<System.Int32>,System.Threading.CancellationToken)`.
+`PPDS.Dataverse.Query.IQueryExecutor` supplies no default implementation of this overload, so a class that
+implements `PPDS.Dataverse.Query.IQueryExecutor` directly must implement it. An implementation should apply
+`executionOptions` to every request it sends, or throw if it cannot.
+
+- Param `fetchXml`: The FetchXML query to execute.
+
+- Param `maxRecords`: The most rows to return, or null to read every page. Must be greater than zero when set.
+
+- Param `executionOptions`: Per-query options such as bypassing plugins or flows. Null means no overrides.
+
+- Param `cancellationToken`: Cancellation token.
+
+- Returns: The query result containing the rows read and whether more rows exist.
 
 #### ExecuteFetchXmlAsync
 
@@ -52,8 +73,23 @@ Executes a FetchXML query and returns the results.
 `Task<QueryResult> ExecuteFetchXmlAsync(string fetchXml, Nullable<int> pageNumber, string pagingCookie, bool includeCount, QueryExecutionOptions executionOptions, CancellationToken cancellationToken)`
 
 Executes a FetchXML query with optional execution options (bypass plugins/flows).
-Default implementation ignores execution options and delegates to the base overload.
-Override in concrete classes to apply `PPDS.Dataverse.Query.QueryExecutionOptions`.
+`PPDS.Dataverse.Query.IQueryExecutor` supplies no default implementation of this overload, so a class that
+implements `PPDS.Dataverse.Query.IQueryExecutor` directly must implement it. An implementation should apply
+`executionOptions` to the request it sends, or throw if it cannot.
+
+- Param `fetchXml`: The FetchXML query to execute.
+
+- Param `pageNumber`: Optional page number for paging (1-based). If null, uses page 1.
+
+- Param `pagingCookie`: Optional paging cookie from a previous query result for continuation.
+
+- Param `includeCount`: Whether to include the total record count in the result.
+
+- Param `executionOptions`: Per-query options such as bypassing plugins or flows. Null means no overrides.
+
+- Param `cancellationToken`: Cancellation token.
+
+- Returns: The query result containing records, columns, and paging information.
 
 #### GetMinMaxCreatedOnAsync
 
@@ -79,4 +115,3 @@ This is a near-instant metadata read, not a full table scan.
 - Param `cancellationToken`: Cancellation token.
 
 - Returns: The total count, or null if not supported for this entity.
-

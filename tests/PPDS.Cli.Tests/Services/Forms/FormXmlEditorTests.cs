@@ -21,8 +21,6 @@ public class FormXmlEditorTests
         if (hasId) section.SetAttributeValue("id", Guid.NewGuid());
         var doc = new XDocument(new XElement("form", section));
         FormXmlEditor.RequireSection(doc, selector.ToString(), 1033).Should().BeSameAs(section);
-        var strict = () => FormXmlEditor.RequireSectionById(doc, selector);
-        strict.Should().Throw<PpdsException>().Which.ErrorCode.Should().Be(FormErrorCodes.SectionNotFound);
     }
 
     [Theory]
@@ -79,7 +77,6 @@ public class FormXmlEditorTests
         var idMatch = new XElement("section", new XAttribute("name", "different"), new XAttribute("id", id));
         var doc = new XDocument(new XElement("form", nameMatch, idMatch));
         FormXmlEditor.RequireSection(doc, id.ToString(), 1033).Should().BeSameAs(idMatch);
-        FormXmlEditor.RequireSectionById(doc, id).Should().BeSameAs(idMatch);
         doc.Root!.Add(new XElement(idMatch));
         var act = () => FormXmlEditor.RequireSection(doc, id.ToString(), 1033);
         act.Should().Throw<PpdsException>().Which.ErrorCode.Should().Be("Forms.AmbiguousElement");
@@ -532,6 +529,27 @@ public class FormXmlEditorTests
             "sections in non-first columns must survive a column-count change");
     }
 
+    [Fact]
+    [Trait("Category", "Unit")]
+    public void UpdateTab_SameColumnCount_KeepsSectionsAndWidths()
+    {
+        var formXml = BuildFormXml(tabLabel: "Main");
+        var columns = formXml.Descendants("columns").Single();
+        columns.Element("column")!.SetAttributeValue("width", "67%");
+        columns.Add(new XElement("column",
+            new XAttribute("width", "33%"),
+            new XElement("sections",
+                new XElement("section",
+                    new XAttribute("id", NewBraceGuid()),
+                    new XAttribute("name", "col2section"),
+                    new XElement("rows")))));
+        var before = new XElement(columns);
+
+        var result = FormXmlEditor.UpdateTab(formXml, new("account", "Main Form", "Main", Columns: 2), 1033);
+
+        XNode.DeepEquals(before, result.Descendants("columns").Single()).Should().BeTrue("the tab already has two columns");
+    }
+
     // ── Name-based lookup tests ───────────────────────────────────────────────
 
     [Fact]
@@ -702,5 +720,38 @@ public class FormXmlEditorTests
         result.Descendants("control")
             .Where(c => (string?)c.Attribute("classid") == ClassIdResolver.SubgridClassId)
             .Should().BeEmpty("subgrid removed by control name");
+    }
+
+    private static XDocument BuildFormWithTwoSubgrids(string secondName, string secondLabel)
+    {
+        static string Row(string name, string label) => $"<row><cell><labels><label description='{label}' languagecode='1033'/></labels>"
+            + $"<control id='{name}' classid='{ClassIdResolver.SubgridClassId}'/></cell></row>";
+        return XDocument.Parse("<form><tabs><tab><columns><column><sections><section><rows>"
+            + Row("PrimaryContacts", "Contacts") + Row(secondName, secondLabel) + "</rows></section></sections></column></columns></tab></tabs></form>");
+    }
+
+    [Fact]
+    [Trait("Category", "Unit")]
+    public void RemoveSubgrid_LabelOnTwoSubgrids_IsRefusedAndNamesThem()
+    {
+        var formXml = BuildFormWithTwoSubgrids("BillingContacts", "Contacts");
+
+        var act = () => FormXmlEditor.RemoveSubgrid(formXml, "Contacts", 1033);
+
+        var error = act.Should().Throw<PpdsException>().Which;
+        error.ErrorCode.Should().Be("Forms.AmbiguousElement");
+        error.UserMessage.Should().Contain("PrimaryContacts").And.Contain("BillingContacts");
+        formXml.Descendants("control").Should().HaveCount(2);
+    }
+
+    [Fact]
+    [Trait("Category", "Unit")]
+    public void RemoveSubgrid_NameWinsOverAnotherSubgridsLabel()
+    {
+        var formXml = BuildFormWithTwoSubgrids("Contacts", "People");
+
+        FormXmlEditor.RemoveSubgrid(formXml, "Contacts", 1033);
+
+        formXml.Descendants("control").Should().ContainSingle().Which.Attribute("id")!.Value.Should().Be("PrimaryContacts");
     }
 }

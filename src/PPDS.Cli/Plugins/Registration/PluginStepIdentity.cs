@@ -157,8 +157,10 @@ public sealed record StepIdentityResolution(Guid? ExistingStepId);
 /// (<see cref="PluginStepIdentity"/>) rather than by mutable display name.
 /// </summary>
 /// <remarks>
-/// Both sides are grouped by identity. Within each identity group both sides are ordered
-/// deterministically and zipped into pairs; a surplus on the configured side becomes
+/// Both sides are grouped by identity. Within each identity group a configured step is first paired with
+/// the environment step that has exactly its name, when that name occurs once on each side: the row also
+/// holds values the file does not state, such as the secure configuration, so it must stay with its step.
+/// What is left is ordered deterministically and zipped into pairs; a surplus on the configured side becomes
 /// <see cref="StepMatch.IsMissing"/> (needs create) and a surplus on the environment side becomes
 /// <see cref="StepMatch.IsOrphaned"/> (candidate for --clean). Whenever either side of a group holds
 /// more than one member the optional <c>onResidualCollision</c> callback fires: the zip still
@@ -239,6 +241,8 @@ public static class PluginStepMatcher
             configList.Sort(CompareConfig);
             envList.Sort(CompareEnv);
 
+            results.AddRange(TakePairsWithEqualUniqueNames(configList, envList));
+
             var max = Math.Max(configList.Count, envList.Count);
             for (var i = 0; i < max; i++)
             {
@@ -267,6 +271,30 @@ public static class PluginStepMatcher
     }
 
     /// <summary>
+    /// Removes from both lists, and returns as pairs, the steps whose exact name occurs once in each list.
+    /// </summary>
+    private static List<StepMatch> TakePairsWithEqualUniqueNames(
+        List<(PluginTypeConfig Type, PluginStepConfig Step)> configList,
+        List<(PluginTypeInfo Type, PluginStepInfo Step)> envList)
+    {
+        var pairs = new List<StepMatch>();
+        foreach (var config in configList.ToList())
+        {
+            var name = ResolveConfigName(config.Type, config.Step);
+            var sameConfig = configList.Count(c => string.Equals(ResolveConfigName(c.Type, c.Step), name, StringComparison.Ordinal));
+            var sameEnv = envList.Where(e => string.Equals(e.Step.Name, name, StringComparison.Ordinal)).ToList();
+            if (sameConfig != 1 || sameEnv.Count != 1)
+                continue;
+
+            pairs.Add(new StepMatch(config.Type, config.Step, sameEnv[0].Type, sameEnv[0].Step));
+            configList.Remove(config);
+            envList.Remove(sameEnv[0]);
+        }
+
+        return pairs;
+    }
+
+    /// <summary>
     /// Resolves the display name a configured step deploys as: its explicit <c>Name</c>, or the
     /// auto-name convention <c>"{TypeName}: {Message} of {Entity}"</c> when none is set. Kept identical
     /// to the convention used by <c>PluginRegistrationConfig.Validate()</c>.
@@ -280,7 +308,7 @@ public static class PluginStepMatcher
     public static string DescribeResidualCollision(PluginStepIdentity identity, int configuredCount, int environmentCount) =>
         $"Multiple plugin steps share the functional identity [{identity}] " +
         $"(configured: {configuredCount}, environment: {environmentCount}). " +
-        "They were paired positionally and any surplus is treated as add/remove; " +
+        "A step whose name occurs once on each side was paired by that name, the rest by order, and any surplus is treated as add/remove; " +
         "give them distinct stage/mode/message/entity, or delete the redundant environment step, to disambiguate.";
 
     private static int CompareConfig(

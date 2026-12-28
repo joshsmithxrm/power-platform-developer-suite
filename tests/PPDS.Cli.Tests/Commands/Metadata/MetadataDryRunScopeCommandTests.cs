@@ -2,6 +2,7 @@ using System.CommandLine;
 using System.Text.Json;
 using Microsoft.Extensions.DependencyInjection;
 using Moq;
+using PPDS.Cli.Infrastructure.Output;
 using PPDS.Auth.Profiles;
 using PPDS.Cli.Commands.Metadata;
 using PPDS.Cli.Infrastructure;
@@ -17,26 +18,20 @@ namespace PPDS.Cli.Tests.Commands.Metadata;
 [Collection(nameof(ConsoleCaptureCollection))]
 public sealed class MetadataDryRunScopeCommandTests(ITestOutputHelper output)
 {
-    // All existing non-delete dry-run command routes, including deprecated delegating aliases.
+    // All existing non-delete dry-run command routes.
     public static IEnumerable<object[]> Routes()
     {
         var cases = new (string Route, string Method, string Scope, string Extra)[]
         {
             ("entity create", "CreateTableAsync", "input-and-publisher", "--name new_table --display-name Table --plural-name Tables --ownership UserOwned"),
-            ("table create", "CreateTableAsync", "input-and-publisher", "--name new_table --display-name Table --plural-name Tables --ownership UserOwned"),
             ("entity update", "UpdateTableAsync", "required-inputs", "--entity new_table --display-name Renamed"),
-            ("table update", "UpdateTableAsync", "required-inputs", "--entity new_table --display-name Renamed"),
             ("attribute create", "CreateColumnAsync", "input-and-publisher", "--entity new_table --name new_column --display-name Column --type String"),
-            ("column create", "CreateColumnAsync", "input-and-publisher", "--entity new_table --name new_column --display-name Column --type String"),
             ("attribute update", "UpdateColumnAsync", "required-inputs", "--entity new_table --column new_column --display-name Renamed"),
-            ("column update", "UpdateColumnAsync", "required-inputs", "--entity new_table --column new_column --display-name Renamed"),
             ("relationship create", "CreateOneToManyAsync", "input-and-publisher", "--from new_table --to new_child --type one-to-many --name new_rel --lookup-name new_parent --lookup-display-name Parent"),
             ("relationship create", "CreateManyToManyAsync", "input-and-publisher", "--from new_table --to new_child --type many-to-many --name new_rel"),
             ("relationship update", "UpdateRelationshipAsync", "current-settings", "--name new_rel --cascade-delete Restrict"),
             ("optionset create", "CreateGlobalChoiceAsync", "input-and-publisher", "--name new_choice --display-name Choice --options Label=17"),
-            ("choice create", "CreateGlobalChoiceAsync", "input-and-publisher", "--name new_choice --display-name Choice --options Label=17"),
             ("optionset update", "UpdateGlobalChoiceAsync", "required-inputs", "--name new_choice --display-name Renamed"),
-            ("choice update", "UpdateGlobalChoiceAsync", "required-inputs", "--name new_choice --display-name Renamed"),
             ("optionset add-option", "AddOptionValueAsync", "required-inputs", "--name new_choice --label Label"),
             ("optionset update-option", "UpdateOptionValueAsync", "option-existence", "--name new_choice --value 17 --new-label Renamed"),
             ("optionset remove-option", "DeleteOptionValueAsync", "option-existence", "--name new_choice --value 17"),
@@ -56,7 +51,6 @@ public sealed class MetadataDryRunScopeCommandTests(ITestOutputHelper output)
 
     [Theory]
     [MemberData(nameof(HelpRoutes))]
-    [Trait("AC", "AC-122")]
     public void DryRunHelp_StatesCompletedChecksAndUncheckedConstraints(string route, string scope)
     {
         var command = MetadataCommandGroup.Create(_ => throw new InvalidOperationException("Help must not initialize a connection."));
@@ -100,7 +94,6 @@ public sealed class MetadataDryRunScopeCommandTests(ITestOutputHelper output)
 
     [Theory]
     [MemberData(nameof(Routes))]
-    [Trait("AC", "AC-122")]
     public async Task RealHandlers_ReportOnlyCompletedChecksAndPreserveData(string route, string method, string scope, string extra, bool json)
     {
         var service = new Mock<IMetadataAuthoringService>(MockBehavior.Strict);
@@ -154,7 +147,7 @@ public sealed class MetadataDryRunScopeCommandTests(ITestOutputHelper output)
         Task<ServiceProvider> Provider(CancellationToken token)
         {
             Assert.False(bound); bound = true; actualToken = token; providerCalls++;
-            return Task.FromResult(new ServiceCollection().AddSingleton(service.Object)
+            return Task.FromResult(new ServiceCollection().AddEnvironmentConfirmation().AddSingleton(service.Object)
                 .AddSingleton(new ResolvedConnectionInfo { Profile = new AuthProfile { Name = "synthetic-only" }, EnvironmentUrl = "https://fixture.example.test" })
                 .BuildServiceProvider());
         }
@@ -172,7 +165,7 @@ public sealed class MetadataDryRunScopeCommandTests(ITestOutputHelper output)
             if (json)
             {
                 using var doc = JsonDocument.Parse(stdout.ToString()); var root = doc.RootElement;
-                Assert.True(root.GetProperty("success").GetBoolean()); Assert.Equal("1.0", root.GetProperty("version").GetString());
+                Assert.True(root.GetProperty("success").GetBoolean()); Assert.Equal(JsonOutputWriter.SchemaVersion, root.GetProperty("version").GetString());
                 var data = root.GetProperty("data"); Assert.Equal(JsonValueKind.Object, data.ValueKind);
                 var preview = root.TryGetProperty("metadata", out var meta) ? meta.GetProperty("preview") : data.GetProperty("preview");
                 Assert.Equal(scope, preview.GetProperty("validationScope").GetString());
@@ -206,13 +199,12 @@ public sealed class MetadataDryRunScopeCommandTests(ITestOutputHelper output)
     }
 
     [Theory]
-    [InlineData("choice add-option --name new_choice --label Label --value 17", "AddOptionValueAsync")]
-    [InlineData("choice update-option --name new_choice --value 17 --label Renamed", "UpdateOptionValueAsync")]
-    [InlineData("choice remove-option --name new_choice --value 17 --force", "DeleteOptionValueAsync")]
-    [InlineData("entity update-statusreason --entity new_table --value 17 --new-label Renamed", "UpdateStatusReasonAsync")]
-    [InlineData("entity remove-statusreason --entity new_table --value 17 --force", "RemoveStatusReasonAsync")]
-    [Trait("AC", "AC-122")]
-    public async Task ExistingWrappersWithoutDryRun_KeepFlagsAndForwardActualToken(string args, string method)
+    [InlineData("optionset add-option --name new_choice --label Label --value 17", "AddOptionValueAsync", true)]
+    [InlineData("optionset update-option --name new_choice --value 17 --new-label Renamed", "UpdateOptionValueAsync", true)]
+    [InlineData("optionset remove-option --name new_choice --value 17 --force", "DeleteOptionValueAsync", true)]
+    [InlineData("entity update-statusreason --entity new_table --value 17 --new-label Renamed", "UpdateStatusReasonAsync", false)]
+    [InlineData("entity remove-statusreason --entity new_table --value 17 --force", "RemoveStatusReasonAsync", false)]
+    public async Task WithoutDryRun_TheWriteIsMade_WithTheActualToken(string args, string method, bool takesDryRun)
     {
         var service = new Mock<IMetadataAuthoringService>(MockBehavior.Strict); CancellationToken actual = default;
         var providers = 0; var calls = 0;
@@ -227,9 +219,9 @@ public sealed class MetadataDryRunScopeCommandTests(ITestOutputHelper output)
         service.Setup(s => s.DeleteOptionValueAsync(It.IsAny<DeleteOptionValueRequest>(), It.IsAny<CancellationToken>())).Returns((DeleteOptionValueRequest r, CancellationToken ct) => Done(r, ct));
         service.Setup(s => s.UpdateStatusReasonAsync(It.IsAny<UpdateStatusReasonRequest>(), It.IsAny<CancellationToken>())).Returns(async (UpdateStatusReasonRequest r, CancellationToken ct) => { await Done(r, ct); return MetadataLabelWriteResult.None; });
         service.Setup(s => s.RemoveStatusReasonAsync(It.IsAny<RemoveStatusReasonRequest>(), It.IsAny<CancellationToken>())).Returns((RemoveStatusReasonRequest r, CancellationToken ct) => Done(r, ct));
-        Task<ServiceProvider> Provider(CancellationToken ct) { actual = ct; providers++; return Task.FromResult(new ServiceCollection().AddSingleton(service.Object).BuildServiceProvider()); }
+        Task<ServiceProvider> Provider(CancellationToken ct) { actual = ct; providers++; return Task.FromResult(new ServiceCollection().AddEnvironmentConfirmation().AddSingleton(service.Object).BuildServiceProvider()); }
         var command = MetadataCommandGroup.Create(Provider);
-        Assert.NotEmpty(command.Parse((args + " --solution SyntheticSolution --dry-run").Split(' ')).Errors);
+        Assert.Equal(takesDryRun, command.Parse((args + " --solution SyntheticSolution --dry-run").Split(' ')).Errors.Count == 0);
         using var stdout = new StringWriter(); using var stderr = new StringWriter(); using var cts = new CancellationTokenSource();
         var oldOut = Console.Out; var oldError = Console.Error;
         try
@@ -245,11 +237,10 @@ public sealed class MetadataDryRunScopeCommandTests(ITestOutputHelper output)
     }
 
     [Fact]
-    [Trait("AC", "AC-121")]
     public async Task ServiceWithoutOptionalCapability_FailsClosedBeforeAnyDeleteCall()
     {
         var service = new Mock<IMetadataAuthoringService>(MockBehavior.Strict); var providers = 0;
-        Task<ServiceProvider> Provider(CancellationToken _) { providers++; return Task.FromResult(new ServiceCollection().AddSingleton(service.Object).BuildServiceProvider()); }
+        Task<ServiceProvider> Provider(CancellationToken _) { providers++; return Task.FromResult(new ServiceCollection().AddEnvironmentConfirmation().AddSingleton(service.Object).BuildServiceProvider()); }
         using var stdout = new StringWriter(); var oldOut = Console.Out;
         try
         {

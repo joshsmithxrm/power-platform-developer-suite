@@ -4,7 +4,7 @@
 # See specs/audit-capture.md for the runner contract; AUDIT-SCHEMA.md on
 # ppds-design-system for the output format.
 #
-# Routes are relative to DOCS_URL (default http://localhost:3000/ppds-docs in dev).
+# Routes are relative to DOCS_URL (default http://localhost:3000/power-platform-developer-suite in dev).
 # Each screenshot step emits two PNGs: <stem>.light.png and <stem>.dark.png.
 
 surface: docs

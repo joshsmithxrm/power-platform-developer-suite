@@ -1,3 +1,4 @@
+using PPDS.Cli.Tests.TestHelpers;
 using System.Text.Json;
 using Microsoft.Extensions.DependencyInjection;
 using Moq;
@@ -199,7 +200,7 @@ public sealed class PluginStepCapabilityPlanningTests
 
             var exit = await DeployCommand.ExecuteAsync(new FileInfo(configPath), null, null, null,
                 clean: false, dryRun, new GlobalOptionValues { OutputFormat = OutputFormat.Json }, CancellationToken.None,
-                serviceProviderFactory: _ => Task.FromResult(new ServiceCollection()
+                serviceProviderFactory: _ => Task.FromResult(new ServiceCollection().AddEnvironmentConfirmation()
                     .AddSingleton(service.Object)
                     .AddSingleton(new Mock<ICustomApiService>(MockBehavior.Strict).Object)
                     .BuildServiceProvider()),

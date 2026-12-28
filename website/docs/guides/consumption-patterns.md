@@ -26,9 +26,9 @@ PPDS gives developers and AI agents tools to inspect and change Dataverse. Start
 
 ### From an AI agent
 
-**PPDS Skills** teach an agent how to approach a task. The agent can run PPDS CLI commands or call the tools exposed by **PPDS MCP**. Skills provide instructions. CLI and MCP perform operations. Check the acting identity and target environment before delegating a change. Afterward, read the affected state independently to verify the result.
+An agent can run PPDS CLI commands or call the tools exposed by **PPDS MCP**. PPDS Skills were written for PPDS 1.x and don't fit 2.0. Check the acting identity and target environment before delegating a change. Afterward, read the affected state independently to verify the result.
 
-[Set up PPDS Skills](../getting-started/ai-agent-skills.md) · [Explore MCP tools](../reference/mcp/index.md)
+[Use PPDS with an AI agent](../getting-started/ai-agent-skills.md) · [Explore MCP tools](../reference/mcp/index.md)
 
 ### From a .NET app or Azure Function {#library-nuget-package-reference}
 

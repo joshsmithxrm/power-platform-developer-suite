@@ -26,12 +26,20 @@ describe('registering a step', () => {
         expect(stepRegistration({
             message: 'Update', primaryEntity: 'account', secondaryEntity: 'contact', name: ' N ', description: 'd', stage: 'PostOperation',
             mode: 'Asynchronous', executionOrder: '4', filteringAttributes: ' name ', deployment: 'Both', unsecureConfiguration: ' u ',
-            secureConfiguration: ' s ', asyncAutoDelete: true, canBeBypassed: false, canUseReadOnlyConnection: true,
+            secureConfiguration: ' s ', asyncAutoDelete: true, canBeBypassed: true, canUseReadOnlyConnection: true,
         })).toEqual({
             message: 'Update', entity: 'account', secondaryEntity: 'contact', name: 'N', description: 'd', stage: 'PostOperation',
             mode: 'Asynchronous', executionOrder: 4, filteringAttributes: 'name', deployment: 'Both', unsecureConfiguration: ' u ',
-            secureConfiguration: ' s ', asyncAutoDelete: true, canBeBypassed: false, canUseReadOnlyConnection: true,
+            secureConfiguration: ' s ', asyncAutoDelete: true, canBeBypassed: true, canUseReadOnlyConnection: true,
         });
+    });
+
+    // Dataverse stores false for a value that is left out, so the form must not show anything else.
+    it.each(['asyncAutoDelete', 'canBeBypassed', 'canUseReadOnlyConnection'] as const)('%s starts off, and is sent when it is turned on', field => {
+        const values = { ...blank, message: 'Create', stage: 'PostOperation', mode: 'Asynchronous' };
+        expect(blank[field]).toBe(false);
+        expect(stepRegistration(values)).not.toHaveProperty(field);
+        expect(stepRegistration({ ...values, [field]: true })[field]).toBe(true);
     });
 
     it.each([
@@ -46,9 +54,13 @@ describe('registering a step', () => {
     });
 
     it('leaves out filtering columns and job deletion where they do not apply', () => {
-        const step = stepRegistration({ ...blank, message: 'Create', filteringAttributes: 'name', asyncAutoDelete: true });
+        const step = stepRegistration({ ...blank, message: 'Delete', filteringAttributes: 'name', asyncAutoDelete: true });
         expect(step).not.toHaveProperty('filteringAttributes');
         expect(step).not.toHaveProperty('asyncAutoDelete');
+    });
+
+    it.each(['Create', 'CreateMultiple', 'Update', 'UpdateMultiple', 'OnExternalUpdated', ' create '])('sends filtering columns for %j', message => {
+        expect(stepRegistration({ ...blank, message, filteringAttributes: 'name' })).toMatchObject({ filteringAttributes: 'name' });
     });
 
     it.each(['Queue', 'Topic', 'EventHub'])('a step on a %s runs only asynchronously, after the operation', contract => {

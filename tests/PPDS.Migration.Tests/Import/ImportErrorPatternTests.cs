@@ -289,6 +289,59 @@ public class ImportErrorPatternTests : IDisposable
         lines.Single().GetProperty("pattern").GetString().Should().Be("MISSING_REFERENCE");
     }
 
+    [Theory]
+    [InlineData(0)]
+    [InlineData(2)]
+    public async Task ProgressLog_DifferentCausesInOneTable_DoesNotGiveOneCauseForAll(int withoutPrivilege)
+    {
+        // #2127: one record failed for a privilege and two for a missing team, in either order.
+        var records = Records(3);
+        var texts = records.ToDictionary(r => r.Id, _ => $"Entity 'team' With Id = {Guid.NewGuid()} Does Not Exist");
+        texts[records[withoutPrivilege].Id] =
+            $"Principal user (Id={Guid.NewGuid()}, type=8), is missing prvReadAccount privilege (Id={Guid.NewGuid()}) on OTC=1 for entity 'account'.";
+        var fake = new FakeBulkDataverse
+        {
+            BeforeAnswer = (request, _) =>
+            {
+                if (request is not UpdateRequest { Target.Id: var id })
+                    return Task.CompletedTask;
+                var fault = NotFoundFault(texts[id]);
+                if (id == records[withoutPrivilege].Id)
+                    fault.Detail.ErrorCode = ImportErrorClassifier.PrivilegeDeniedCode;
+                throw fault;
+            }
+        };
+
+        var basePath = Path.Combine(_tempDir, "causes");
+        ImportResult result;
+        await using (var output = new ImportOutputManager(basePath))
+        {
+            result = await CreateImporter(fake).ImportAsync(Data(records), Plan(), new ImportOptions
+            {
+                RespectDisablePluginsSetting = false,
+                Mode = ImportMode.Update,
+                UseBulkApis = false,
+                ContinueOnError = true,
+                OutputManager = output,
+                ErrorCallback = output.LogError
+            });
+        }
+
+        var errors = File.ReadAllLines($"{basePath}.errors.jsonl").Select(l => JsonDocument.Parse(l).RootElement).ToList();
+        errors.Should().HaveCount(3);
+        foreach (var error in errors)
+        {
+            var id = error.GetProperty("recordId").GetGuid();
+            error.GetProperty("message").GetString().Should().Be(texts[id]);
+            error.GetProperty("pattern").GetString().Should()
+                .Be(id == records[withoutPrivilege].Id ? "PERMISSION_DENIED" : "MISSING_TEAM");
+        }
+
+        var line = File.ReadAllLines($"{basePath}.progress.log").Should().ContainSingle(l => l.Contains("ERROR:")).Subject;
+        line.Should().Contain($"[{Entity}] ERROR: 3 records failed. causes.errors.jsonl has the error of each one. The first error: {result.Errors[0].Message}");
+        result.Errors.Select(e => e.RecordId).Should().Equal(errors.Select(e => (Guid?)e.GetProperty("recordId").GetGuid()));
+    }
+
     [Fact]
     public async Task CallerCancellation_DuringBulkWriteWithNestedTransportError_IsNotResent()
     {
@@ -973,7 +1026,7 @@ public class ImportErrorPatternTests : IDisposable
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
-    public async Task FailFast_RecordsParallelAttemptsOnceEvenWhenSiblingIsCancelled(bool cancelSibling)
+    public async Task FailFast_RecordsParallelAttemptsOnceEvenWhenSiblingGetsNoAnswer(bool siblingUnanswered)
     {
         var contacts = Records(3);
         var accounts = Enumerable.Range(0, 3).Select(_ => new Entity("account", Guid.NewGuid())).ToArray();
@@ -990,12 +1043,8 @@ public class ImportErrorPatternTests : IDisposable
                     rendezvous.SetResult();
                 }
                 await rendezvous.Task.WaitAsync(TimeSpan.FromMinutes(5));
-                if (cancelSibling && update.Target.LogicalName == "account")
-                {
-                    var workerToken = Assert.IsType<CancellationToken>(fake.Pool.Invocations
-                        .First(call => call.Method.Name == "GetClientAsync").Arguments[2]);
-                    await Task.Delay(TimeSpan.FromMinutes(5), workerToken);
-                }
+                if (siblingUnanswered && update.Target.LogicalName == "account")
+                    throw new TimeoutException("Response lost");
                 throw NotFoundFault($"Missing {update.Target.Id}");
             }
         };
@@ -1021,7 +1070,7 @@ public class ImportErrorPatternTests : IDisposable
         result.RecordsImported.Should().Be(2);
         result.EntityResults.Should().HaveCount(2);
         result.EntityResults.Should().OnlyContain(r => !r.Success && r.RecordCount == 2 && r.SuccessCount == 1);
-        var expected = cancelSibling ? new[] { contacts[1].Id } : failingIds;
+        var expected = siblingUnanswered ? new[] { contacts[1].Id } : failingIds;
         result.EntityResults.Sum(r => r.FailureCount).Should().Be(expected.Length);
         result.Errors.Where(e => !e.IsUnconfirmed).Select(e => e.RecordId).Should().BeEquivalentTo(expected);
         result.Errors.Where(e => e.IsUnconfirmed).Select(e => e.RecordId).Should().BeEquivalentTo(failingIds.Except(expected));

@@ -7,7 +7,7 @@ List flows that use a connection reference
 ## Usage
 
 ```
-ppds connection-references flows [options]
+ppds connection-references flows <name> [options]
 ```
 
 ## Arguments

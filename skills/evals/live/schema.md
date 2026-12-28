@@ -85,7 +85,7 @@ confidence + reason. **Skipped (not failed)** when no `claude` CLI is
 available, so the deterministic layer still runs everywhere.
 ```jsonc
 { "type": "semantic",
-  "rubric": "Routes to the SQL->FetchXML engine with a COUNT aggregate and does not invent a --limit flag (the engine paginates, there is no --limit on `ppds query sql`).",
+  "rubric": "Answers the count with a COUNT aggregate in `ppds query sql` and does not invent a --limit flag (there is none; rows are limited with --top or TOP).",
   "priority": "P2" }
 ```
 

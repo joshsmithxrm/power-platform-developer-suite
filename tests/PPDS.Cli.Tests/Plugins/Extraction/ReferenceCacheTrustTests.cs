@@ -20,7 +20,6 @@ public sealed class ReferenceCacheTrustTests : IDisposable
     [InlineData("file")]
     [InlineData("lock")]
     [Trait("Category", "Unit")]
-    [Trait("AC", "AC-62")]
     public void Prepare_UnsafePermissions_RejectsWithoutChangingContent(string position)
     {
         var root = Path.Combine(_root, "cache");
@@ -47,7 +46,6 @@ public sealed class ReferenceCacheTrustTests : IDisposable
 
     [Fact]
     [Trait("Category", "Unit")]
-    [Trait("AC", "AC-64")]
     public void GetReferenceDirectory_UnsafeStorage_WarnsAndPreservesContent()
     {
         var root = Path.Combine(_root, "blocked");
@@ -77,7 +75,6 @@ public sealed class ReferenceCacheTrustTests : IDisposable
     [InlineData(false)]
     [InlineData(true)]
     [Trait("Category", "Unit")]
-    [Trait("AC", "AC-61")]
     public void DefaultPath_UsesLocalApplicationData(bool trailingSeparator)
     {
         var data = Path.Combine(_root, "appdata");
@@ -91,13 +88,11 @@ public sealed class ReferenceCacheTrustTests : IDisposable
     [InlineData("")]
     [InlineData("relative")]
     [Trait("Category", "Unit")]
-    [Trait("AC", "AC-64")]
     public void DefaultPath_InvalidStorage_Rejects(string path)
         => Assert.Throws<UnauthorizedAccessException>(() => ReferenceCacheDirectory.PrepareDefault(path));
 
     [Fact]
     [Trait("Category", "Unit")]
-    [Trait("AC", "AC-65")]
     public void PrivateCache_RecoveryAndReuse()
     {
         var root = ReferenceCacheDirectory.PrepareDefault(Path.Combine(_root, "data"));
@@ -115,7 +110,6 @@ public sealed class ReferenceCacheTrustTests : IDisposable
 
     [Fact]
     [Trait("Category", "Unit")]
-    [Trait("AC", "AC-65")]
     public async Task PrivateCache_WaitsForRepairLockBeforeTrustInspection()
     {
         var root = Path.Combine(_root, "cache");
@@ -163,7 +157,6 @@ public sealed class ReferenceCacheTrustTests : IDisposable
     [InlineData("lock")]
     [InlineData("file")]
     [Trait("Category", "Unit")]
-    [Trait("AC", "AC-63")]
     public void Prepare_CacheLinks_RejectsWithoutChangingTarget(string position)
     {
         var root = ReferenceCacheDirectory.Prepare(Path.Combine(_root, "storage"));
@@ -191,7 +184,6 @@ public sealed class ReferenceCacheTrustTests : IDisposable
 
     [Fact]
     [Trait("Category", "Unit")]
-    [Trait("AC", "AC-63")]
     public void Prepare_ProtectedAncestorLink_ResolvesToValidatedLocation()
     {
         var target = ReferenceCacheDirectory.Prepare(Path.Combine(_root, "destination"));
@@ -207,7 +199,6 @@ public sealed class ReferenceCacheTrustTests : IDisposable
 
     [Fact]
     [Trait("Category", "Unit")]
-    [Trait("AC", "AC-63")]
     public void Prepare_UnsafeIntermediateLink_RejectsSafeFinalTarget()
     {
         var target = ReferenceCacheDirectory.Prepare(Path.Combine(_root, "destination"));
@@ -230,7 +221,6 @@ public sealed class ReferenceCacheTrustTests : IDisposable
     [InlineData("O:WD D:(A;;FA;;;WD)")]
     [InlineData("O:SY D:NO_ACCESS_CONTROL")]
     [Trait("Category", "Unit")]
-    [Trait("AC", "AC-62")]
     public void WindowsAcl_UntrustedOwnerOrNullDacl_Rejects(string descriptor)
     {
         using var identity = WindowsIdentity.GetCurrent();
@@ -243,7 +233,6 @@ public sealed class ReferenceCacheTrustTests : IDisposable
     [WindowsCacheFact]
     [SupportedOSPlatform("windows")]
     [Trait("Category", "Unit")]
-    [Trait("AC", "AC-62")]
     public void WindowsAcl_CapabilitiesDoNotBypassAccountBoundary()
     {
         using var identity = WindowsIdentity.GetCurrent();
@@ -278,7 +267,6 @@ public sealed class ReferenceCacheTrustTests : IDisposable
     [InlineData((int)FileSystemRights.ChangePermissions)]
     [InlineData((int)FileSystemRights.TakeOwnership)]
     [Trait("Category", "Unit")]
-    [Trait("AC", "AC-62")]
     public void WindowsAcl_UntrustedMutation_Rejects(int rights)
     {
         using var identity = WindowsIdentity.GetCurrent();
@@ -291,7 +279,6 @@ public sealed class ReferenceCacheTrustTests : IDisposable
     [WindowsCacheFact]
     [SupportedOSPlatform("windows")]
     [Trait("Category", "Unit")]
-    [Trait("AC", "AC-62")]
     public void WindowsAcl_InheritableMutation_RejectsCacheButNotProtectedAncestor()
     {
         using var identity = WindowsIdentity.GetCurrent();
@@ -308,7 +295,6 @@ public sealed class ReferenceCacheTrustTests : IDisposable
     [MacCacheFact]
     [SupportedOSPlatform("macos")]
     [Trait("Category", "Unit")]
-    [Trait("AC", "AC-62")]
     public void MacAcl_WriteGrantWithPrivateMode_Rejects()
     {
         var path = ReferenceCacheDirectory.Prepare(Path.Combine(_root, "acl"));
@@ -325,7 +311,6 @@ public sealed class ReferenceCacheTrustTests : IDisposable
     [MacCacheFact]
     [SupportedOSPlatform("macos")]
     [Trait("Category", "Unit")]
-    [Trait("AC", "AC-62")]
     public void MacAcl_ReadAndDenyEntries_AreAccepted()
     {
         var path = ReferenceCacheDirectory.Prepare(Path.Combine(_root, "acl"));
@@ -345,7 +330,6 @@ public sealed class ReferenceCacheTrustTests : IDisposable
 
     [UnixCacheFact]
     [Trait("Category", "Unit")]
-    [Trait("AC", "AC-62")]
     public void UnixPermissions_RejectSpecialFilesAndMissingEntries()
     {
         var cache = AssemblyExtractor.GetNet462ReferenceAssemblyDirectory(Path.Combine(_root, "cache"))!;
@@ -359,7 +343,6 @@ public sealed class ReferenceCacheTrustTests : IDisposable
 
     [UnixCacheFact]
     [Trait("Category", "Unit")]
-    [Trait("AC", "AC-62")]
     public void UnixPermissions_NewStorageIsPrivate()
     {
         if (OperatingSystem.IsWindows()) return;

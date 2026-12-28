@@ -35,4 +35,3 @@ Use for modifying data before it's written to the database.
 
 Pre-validation stage (10). Executes before main system validation.
 Use for validation that should occur before any database locks.
-

@@ -12,6 +12,15 @@ Options for export operations.
 
 ## Members
 
+### Constructors
+
+#### ExportOptions()
+
+`ExportOptions()`
+
+Documentation summary unavailable. This public member is included from assembly metadata.
+
+
 ### Properties
 
 #### DegreeOfParallelism
@@ -35,6 +44,16 @@ Default: `PPDS.Migration.Export.ExportDataFormat.Cmt` (CMT-compatible XML ZIP).
 Gets or sets whether to include file column binary data in the export.
 When true, file column data is downloaded and stored in the ZIP archive.
 Default: false
+
+#### MaxRecordsPerEntity
+
+`Nullable<int> MaxRecordsPerEntity { get; set; }`
+
+Gets or sets an optional positive cap on retained primary rows per entity.
+Bounded export fails instead of truncating, disables counts and partitioning,
+and rejects relationship and binary/file expansion. This does not bound server
+response allocation, request duration or payload bytes. Default: null (unlimited).
+Continuation requires a nonempty paging cookie; simple paging is not supported.
 
 #### PageLevelParallelism
 
@@ -65,4 +84,3 @@ Default: 5000
 
 Gets or sets the progress reporting interval in records.
 Default: 100
-

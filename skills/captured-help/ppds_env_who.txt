@@ -5,7 +5,8 @@ Usage:
   ppds env who [options]
 
 Options:
-  -f, --output-format <Text|Json>    Output format [default: Text]
-  -env, --environment <environment>  Environment to query (ID, URL, unique name, or partial name). Uses profile default if not specified.
-  -?, -h, --help                     Show help and usage information
+  -f, --output-format <Text|Json>        Output format [default: Text]
+  -p, --profile <profile>                Authentication profile name. Uses the active profile if not specified.
+  -e, -env, --environment <environment>  Environment to query, named exactly: URL, unique name, display name or ID. Uses profile default if not specified.
+  -?, -h, --help                         Show help and usage information
 

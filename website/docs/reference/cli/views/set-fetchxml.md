@@ -2,7 +2,7 @@
 
 # set-fetchxml
 
-Apply a complete FetchXML document to a view, replacing the existing fetchxml.
+Apply a complete FetchXML document to a view, replacing the existing fetchxml. Replacing the current document overwrites changes others saved since you exported your copy.
 
 Expected format (file must have &lt;fetch&gt; as root element):
   &lt;fetch version="1.0" output-format="xml-platform" mapping="logical" no-lock="false"&gt;
@@ -25,6 +25,7 @@ ppds views set-fetchxml [options]
 
 | Long | Short | Type | Default | Description |
 | --- | --- | --- | --- | --- |
+| `--confirm-env` |  | `string` |  | Confirm writing to this environment, by its full URL. Not needed for a sandbox, developer or trial environment, unless it is saved as Production |
 | `--correlation-id` |  | `string` |  | Correlation ID for distributed tracing |
 | `--debug` |  | `bool` |  | Show trace-level diagnostic output |
 | `--entity` |  | `string` |  | [Required] Entity logical name (e.g., account) |
@@ -36,5 +37,5 @@ ppds views set-fetchxml [options]
 | `--quiet` | `-q` | `bool` |  | Show only warnings and errors |
 | `--solution` |  | `string` |  | Add the view to this solution after the operation |
 | `--verbose` | `-v` | `bool` |  | Show detailed output including debug messages |
-| `--view` | `-v` | `string` |  | [Required] View name or ID |
+| `--view` |  | `string` |  | [Required] View name or ID |
 

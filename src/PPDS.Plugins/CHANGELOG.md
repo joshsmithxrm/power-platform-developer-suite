@@ -7,13 +7,30 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-## [3.1.1] - Unreleased
+## [3.1.3] - Unreleased
 
-Will be the first published 3.1.x version. 3.1.0 was tagged but never published to NuGet, so this release also carries the 3.1.0 changes listed below. Upgrading from 3.0.1 gets both.
+### Fixed
+
+- The documentation of `CustomApiParameterAttribute.LogicalEntityName` says that an `Entity` or `EntityCollection` parameter may leave it out (an open type). It said that these types need it. The code has not changed.
+- The documentation of `PluginStepAttribute.FilteringAttributes` says that it applies to `Create`, `CreateMultiple`, `Update`, `UpdateMultiple` and `OnExternalUpdated`. It named only `Update`. The code has not changed. (#2687)
+
+## [3.1.2] - 2026-12-24
+
+Only the package's icon and readme changed.
+
+### Fixed
+
+- The package has the PPDS icon on nuget.org, and its page shows the readme of this package. It showed the readme of the whole toolkit, with a missing picture and links that led nowhere. (#2585)
+
+## [3.1.1] - 2026-12-24
+
+The first published 3.1.x version. 3.1.0 was tagged but never published to NuGet, so this release also carries the 3.1.0 changes listed below. Upgrading from 3.0.1 gets both.
 
 ### Changed
 
-- Every build, including one from a clone of the repository, is now fully signed with the strong-name key, which is committed on purpose; `docs/RELEASE.md` explains why it is public and why it never changes. Attributes, enums and the net462 target are unchanged. The strong-name identity (`0b0809faff135778`) stays the same and is verified on the package before publication. Plugin deployment, diff and image-update fixes in this release are CLI changes.
+- The build fails when the public API changes and its list, `PublicAPI.Unshipped.txt`, does not (#1219). The API is the one of 3.1.0.
+- `PluginStepAttribute.CanBeBypassed` is false when you leave it out, as Dataverse stores it on a new step (#1666). It was true, and the documentation wrongly called that the Dataverse default. PPDS registers the value only when the attribute sets it, so a step that sets it is registered as before.
+- Every build, including one from a clone of the repository, is now fully signed with the strong-name key, which is committed on purpose; `docs/maintainers/RELEASE.md` explains why it is public and why it never changes. Attributes, enums and the net462 target are unchanged. The strong-name identity (`0b0809faff135778`) stays the same and is verified on the package before publication. Plugin deployment, diff and image-update fixes in this release are CLI changes.
 - The package is now built from a committed NuGet lock file (`packages.lock.json`), restored in locked mode in CI, so a build tool version cannot change between a reviewed build and the release build (#1669). Consumers see no change: attributes, enums, the net462 target and the package's dependencies are the same.
 
 ## [3.1.0] - 2026-11-01 (tagged, not published)
@@ -104,7 +121,9 @@ Promotes the `2.1.0-beta.1` annotation surface to stable, aligned with the broad
 - Full XML documentation
 - Comprehensive unit test suite
 
-[Unreleased]: https://github.com/joshsmithxrm/power-platform-developer-suite/compare/Plugins-v3.1.0...HEAD
+[Unreleased]: https://github.com/joshsmithxrm/power-platform-developer-suite/compare/Plugins-v3.1.2...HEAD
+[3.1.2]: https://github.com/joshsmithxrm/power-platform-developer-suite/compare/Plugins-v3.1.1...Plugins-v3.1.2
+[3.1.1]: https://github.com/joshsmithxrm/power-platform-developer-suite/compare/Plugins-v3.1.0...Plugins-v3.1.1
 [3.1.0]: https://github.com/joshsmithxrm/power-platform-developer-suite/compare/Plugins-v3.0.1...Plugins-v3.1.0
 [3.0.1]: https://github.com/joshsmithxrm/power-platform-developer-suite/compare/Plugins-v3.0.0...Plugins-v3.0.1
 [3.0.0]: https://github.com/joshsmithxrm/power-platform-developer-suite/compare/Plugins-v2.0.0...Plugins-v3.0.0

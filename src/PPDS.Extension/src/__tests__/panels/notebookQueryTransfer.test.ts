@@ -8,6 +8,7 @@ import { QueryPanel } from '../../panels/QueryPanel.js';
 const host = vi.hoisted(() => ({ panels: [] as any[], warning: vi.fn(), activeEditor: undefined as any }));
 vi.mock('vscode', () => ({
     ViewColumn: { One: 1, Beside: 2 }, NotebookCellKind: { Code: 2 },
+    commands: { executeCommand: vi.fn() },
     Uri: { joinPath: (...parts: unknown[]) => parts.join('/'), parse: (value: string) => ({ scheme: new URL(value).protocol.replace(':', '') }) },
     window: {
         get activeNotebookEditor() { return host.activeEditor; },
@@ -100,10 +101,18 @@ describe('Notebook to Data Explorer target transfer', () => {
         const posted = host.panels.at(-1).webview.postMessage;
         await panel.handleMessage({ command: 'convertQuery', sql: '<fetch><entity name="account"><attribute name="name"/></entity></fetch>', toLanguage: 'sql' });
         expect(posted).toHaveBeenLastCalledWith({ command: 'queryConverted', language: 'sql', content: expect.stringMatching(/select\s+name\s+from\s+account/i) });
+        expect(host.warning).not.toHaveBeenCalled();
         posted.mockClear();
         await panel.handleMessage({ command: 'convertQuery', sql: 'SELECT name FROM account', toLanguage: 'xml' });
         expect(posted).not.toHaveBeenCalled();
         expect(host.warning).toHaveBeenLastCalledWith(expect.stringContaining('cannot be converted to FetchXML'));
+    });
+
+    it('says what the converted SQL leaves out', async () => {
+        const { panel } = setupPanel();
+        await panel.handleMessage({ command: 'convertQuery', toLanguage: 'sql', sql: '<fetch><entity name="account"><link-entity name="contact" from="a" to="b" alias="c"><filter><condition attribute="x" operator="eq" value="1"/></filter></link-entity></entity></fetch>' });
+        expect(host.panels.at(-1).webview.postMessage).toHaveBeenLastCalledWith(expect.objectContaining({ command: 'queryConverted' }));
+        expect(host.warning).toHaveBeenCalledWith(expect.stringContaining('leaves out the filter on the joined table c'));
     });
 
     it.each(['environment', 'profile'])('refuses mismatched %s reuse at the panel cap', kind => {
@@ -136,5 +145,17 @@ describe('Notebook to Data Explorer target transfer', () => {
         expect(host.panels).toHaveLength(10);
         expect(host.panels[0].webview.postMessage).toHaveBeenCalledWith({ command: 'loadQuery', sql: 'new query' });
         expect(host.warning).not.toHaveBeenCalled();
+    });
+});
+
+describe('Data Explorer to notebook target transfer', () => {
+    it('hands the panel\'s environment to the notebook', async () => {
+        setupPanel();
+        const receive = host.panels[0].webview.onDidReceiveMessage.mock.calls[0][0];
+
+        await receive({ command: 'openInNotebook', sql: 'SELECT name FROM account' });
+
+        expect(vscode.commands.executeCommand).toHaveBeenCalledWith(
+            'ppds.openQueryInNotebook', 'SELECT name FROM account', target.environmentName, target.environmentUrl);
     });
 });

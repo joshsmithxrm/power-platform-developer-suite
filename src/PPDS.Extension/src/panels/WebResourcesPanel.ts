@@ -1,6 +1,7 @@
 import * as vscode from 'vscode';
 
 import type { DaemonClient } from '../daemonClient.js';
+import { askToWrite, describeWriteError, sendWrite } from '../utils/confirmedWrite.js';
 import { handleAuthError } from '../utils/errorUtils.js';
 import { buildMakerUrl } from '../commands/browserCommands.js';
 import type { WebResourceFileSystemProvider } from '../providers/WebResourceFileSystemProvider.js';
@@ -108,11 +109,11 @@ export class WebResourcesPanel extends WebviewPanelBase<WebResourcesPanelWebview
         this.initPanel(panel);
         this.subscribeToDaemonReconnect(this.daemon);
 
-        // Auto-refresh when a web resource is saved via the FSP
+        // Auto-refresh when a web resource is saved or published via the FSP
         if (this.fsp) {
             this.disposables.push(
                 this.fsp.onDidSaveWebResource(() => {
-                    void this.loadWebResources();
+                    void this.reloadWebResources();
                 }),
             );
         }
@@ -173,7 +174,7 @@ export class WebResourcesPanel extends WebviewPanelBase<WebResourcesPanelWebview
     }
 
     protected override onDaemonReconnected(): void {
-        void this.loadWebResources();
+        void this.reloadWebResources();
     }
 
     override dispose(): void {
@@ -235,6 +236,12 @@ export class WebResourcesPanel extends WebviewPanelBase<WebResourcesPanelWebview
         } catch {
             // Non-critical — solution filter will just be empty
         }
+    }
+
+    /** Reads the list again after something that can have changed it in the environment, under any filter. */
+    private async reloadWebResources(): Promise<void> {
+        this.resourceCache.clear();
+        await this.loadWebResources();
     }
 
     private async loadWebResources(isRetry = false): Promise<void> {
@@ -359,14 +366,11 @@ export class WebResourcesPanel extends WebviewPanelBase<WebResourcesPanelWebview
 
     private async openWebResource(id: string, name: string, webResourceType: number): Promise<void> {
         if (this.fsp && this.environmentId && this.environmentUrl) {
-            await this.fsp.openWebResource(
-                this.environmentId,
-                this.environmentUrl,
-                id,
-                name,
-                webResourceType,
-                this.profileName,
-            );
+            // Fixed here: the panel can move to another environment while the user signs in again.
+            const { fsp, environmentId, environmentUrl, profileName } = this;
+            await this.openInEditor(
+                () => fsp.openWebResource(environmentId, environmentUrl, id, name, webResourceType, profileName),
+                name, profileName);
         } else if (this.environmentId) {
             // Fallback: open in Maker Portal when FSP is not available
             const baseUrl = buildMakerUrl(this.environmentId);
@@ -379,15 +383,37 @@ export class WebResourcesPanel extends WebviewPanelBase<WebResourcesPanelWebview
         }
     }
 
-    private async publishSelected(ids: string[]): Promise<void> {
+    /** Opens a web resource and says why when it cannot be read (#2097). */
+    private async openInEditor(open: () => Promise<void>, name: string, profileName: string | undefined, isRetry = false): Promise<void> {
         try {
-            const result = await this.daemon.webResourcesPublish(ids, this.environmentUrl, this.profileName);
+            await open();
+        } catch (error) {
+            if (await handleAuthError(this.daemon, error, isRetry, () => this.openInEditor(open, name, profileName, true), profileName)) {
+                return;
+            }
+            const msg = error instanceof Error ? error.message : String(error);
+            void vscode.window.showErrorMessage(`Could not open "${name}": ${msg}`);
+        }
+    }
+
+    private async publishSelected(ids: string[]): Promise<void> {
+        const target = this.writeTarget();
+        try {
+            const result = await sendWrite(target, `Publish ${ids.length} web resource${ids.length === 1 ? '' : 's'}?`, 'Publish',
+                confirm => this.daemon.webResourcesPublish(ids, target.environmentUrl, target.profileName, confirm), { everyTime: true });
+            if (result === 'cancelled') return;
+            const outcome = `Published ${result.publishedCount} web resource(s)`;
+            if (this.movedFrom(target, outcome)) return;
+            // Before the result, because the list that arrives sets the status text.
+            await this.reloadWebResources();
+            if (this.movedFrom(target, outcome)) return;
             this.postMessage({
                 command: 'publishResult',
                 count: result.publishedCount,
             });
         } catch (error) {
-            const msg = error instanceof Error ? error.message : String(error);
+            const msg = describeWriteError(error);
+            if (this.movedFrom(target, `Publish failed: ${msg}`, true)) return;
             this.postMessage({
                 command: 'publishResult',
                 count: 0,
@@ -397,19 +423,17 @@ export class WebResourcesPanel extends WebviewPanelBase<WebResourcesPanelWebview
     }
 
     private async publishAll(): Promise<void> {
-        const confirm = await vscode.window.showWarningMessage(
-            'Publish all customizations? This publishes everything, not just web resources.',
-            { modal: true },
-            'Publish All',
-        );
-        if (confirm !== 'Publish All') return;
+        const target = this.writeTarget();
+        if (!await askToWrite(this.daemon, target, 'Publish all customizations? This publishes everything, not just web resources.', 'Publish All')) return;
 
         try {
             this.postMessage({ command: 'loading' });
-            await this.daemon.webResourcesPublishAll(this.environmentUrl, this.profileName);
-            await this.loadWebResources();
+            await this.daemon.webResourcesPublishAll(target.environmentUrl, target.profileName, target.environmentUrl);
+            if (this.movedFrom(target, 'Published all customizations')) return;
+            await this.reloadWebResources();
         } catch (error) {
-            const msg = error instanceof Error ? error.message : String(error);
+            const msg = describeWriteError(error);
+            if (this.movedFrom(target, `Publish All failed: ${msg}`, true)) return;
             this.postMessage({ command: 'error', message: `Publish All failed: ${msg}` });
         }
     }

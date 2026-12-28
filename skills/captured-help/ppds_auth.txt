@@ -15,5 +15,5 @@ Commands:
   update  Update profile name or default environment
   name    Name or rename an existing authentication profile
   clear   Delete all profiles and cached credentials
-  who     Show the current active profile
+  who     Show the active profile, or the one named with --profile
 

@@ -41,11 +41,10 @@ public sealed class CommittedLabelWriteOutcomeSurfaceTests
 
     public static TheoryData<string, string> Commands => new()
     {
-        { "table update --solution Sol --entity new_table --display-name Renamed --publish", MetadataErrorCodes.PublishNotCompleted },
         { "attribute update --solution Sol --entity new_table --column statuscode --display-name Renamed --publish", MetadataErrorCodes.PublishNotCompleted },
         { "entity update --solution Sol --entity new_table --display-name Renamed --publish", MetadataErrorCodes.PublishNotCompleted },
-        { "table update --solution Sol --entity new_table --display-name Renamed", MetadataErrorCodes.WriteNotConfirmed },
-        { "column update --solution Sol --entity new_table --column statuscode --display-name Renamed", MetadataErrorCodes.WriteNotConfirmed },
+        { "entity update --solution Sol --entity new_table --display-name Renamed", MetadataErrorCodes.WriteNotConfirmed },
+        { "attribute update --solution Sol --entity new_table --column statuscode --display-name Renamed", MetadataErrorCodes.WriteNotConfirmed },
     };
 
     [Theory]
@@ -55,7 +54,7 @@ public sealed class CommittedLabelWriteOutcomeSurfaceTests
         var failure = code == MetadataErrorCodes.PublishNotCompleted ? PublishCancelled : ConfirmationNotRun;
         var (exit, stdout, _) = await InvokeCli(command + " --output-format json", failure);
 
-        Assert.Equal(ExitCodes.Failure, exit);
+        Assert.Equal(ExitCodes.Incomplete, exit);
         using var doc = JsonDocument.Parse(stdout);
         var error = doc.RootElement.GetProperty("error");
         Assert.Equal(code, error.GetProperty("code").GetString());
@@ -70,28 +69,28 @@ public sealed class CommittedLabelWriteOutcomeSurfaceTests
         var failure = code == MetadataErrorCodes.PublishNotCompleted ? PublishCancelled : ConfirmationNotRun;
         var (exit, _, stderr) = await InvokeCli(command, failure);
 
-        Assert.Equal(ExitCodes.Failure, exit);
+        Assert.Equal(ExitCodes.Incomplete, exit);
         Assert.Contains(failure.UserMessage, stderr);
         // The text output names the environment the change was written to before the outcome.
         Assert.Contains("fixture.example.test", stderr);
     }
 
     [Fact]
-    public async Task Rpc_UpdateColumnAndUpdateTable_ReportTheConfirmationThatDidNotRun()
+    public async Task Rpc_CreateColumnAndCreateTable_ReportTheConfirmationThatDidNotRun()
     {
         var service = new Mock<IMetadataAuthoringService>(MockBehavior.Strict);
-        service.Setup(s => s.UpdateColumnAsync(It.IsAny<UpdateColumnRequest>(), It.IsAny<IMetadataAuthoringProgressReporter?>(), It.IsAny<CancellationToken>()))
+        service.Setup(s => s.CreateColumnAsync(It.IsAny<CreateColumnRequest>(), It.IsAny<IMetadataAuthoringProgressReporter?>(), It.IsAny<CancellationToken>()))
             .ThrowsAsync(ConfirmationNotRun);
-        service.Setup(s => s.UpdateTableAsync(It.IsAny<UpdateTableRequest>(), It.IsAny<IMetadataAuthoringProgressReporter?>(), It.IsAny<CancellationToken>()))
+        service.Setup(s => s.CreateTableAsync(It.IsAny<CreateTableRequest>(), It.IsAny<IMetadataAuthoringProgressReporter?>(), It.IsAny<CancellationToken>()))
             .ThrowsAsync(ConfirmationNotRun);
         using var rpc = await RpcFixture.CreateAsync(service.Object);
 
-        var column = (await ((Func<Task>)(() => rpc.Handler.MetadataUpdateColumnAsync("Sol", "new_table", "statuscode", displayName: "Renamed")))
+        var column = (await ((Func<Task>)(() => rpc.Handler.MetadataCreateColumnAsync("Sol", "new_table", "new_column", "Column", "", "String")))
             .Should().ThrowAsync<RpcException>()).Which;
         column.StructuredErrorCode.Should().Be(MetadataErrorCodes.WriteNotConfirmed);
         column.Message.Should().Contain("the operation was cancelled before the confirmation read was sent");
 
-        var table = (await ((Func<Task>)(() => rpc.Handler.MetadataUpdateTableAsync("Sol", "new_table", displayName: "Renamed")))
+        var table = (await ((Func<Task>)(() => rpc.Handler.MetadataCreateTableAsync("Sol", "new_table", "Table", "Tables", "", "UserOwned")))
             .Should().ThrowAsync<RpcException>()).Which;
         table.StructuredErrorCode.Should().Be(MetadataErrorCodes.WriteNotConfirmed);
         table.Message.Should().Contain("Table 'new_table' was updated.");
@@ -103,7 +102,7 @@ public sealed class CommittedLabelWriteOutcomeSurfaceTests
         service.Setup(s => s.UpdateTableAsync(It.IsAny<UpdateTableRequest>(), It.IsAny<IMetadataAuthoringProgressReporter?>(), It.IsAny<CancellationToken>())).ThrowsAsync(failure);
         service.Setup(s => s.UpdateColumnAsync(It.IsAny<UpdateColumnRequest>(), It.IsAny<IMetadataAuthoringProgressReporter?>(), It.IsAny<CancellationToken>())).ThrowsAsync(failure);
 
-        Task<ServiceProvider> Provider(CancellationToken _) => Task.FromResult(new ServiceCollection()
+        Task<ServiceProvider> Provider(CancellationToken _) => Task.FromResult(new ServiceCollection().AddEnvironmentConfirmation()
             .AddSingleton(service.Object)
             .AddSingleton(new ResolvedConnectionInfo { Profile = new AuthProfile { Name = "synthetic-only" }, EnvironmentUrl = "https://fixture.example.test" })
             .BuildServiceProvider());
@@ -131,7 +130,7 @@ public sealed class CommittedLabelWriteOutcomeSurfaceTests
         private RpcFixture(string path, ProfileStore store, IMetadataAuthoringService authoring)
         {
             _path = path;
-            _auth = new ServiceCollection().AddSingleton(store).BuildServiceProvider();
+            _auth = new ServiceCollection().AddSingleton(store).AddUnprotectedEnvironments().BuildServiceProvider();
             _services = new ServiceCollection().AddSingleton(authoring).BuildServiceProvider();
             var daemon = new Mock<IDaemonConnectionPoolManager>(MockBehavior.Strict);
             daemon.Setup(p => p.GetOrCreateCurrentServiceProviderAsync(It.IsAny<PPDS.Auth.Profiles.AuthProfile>(), Url,

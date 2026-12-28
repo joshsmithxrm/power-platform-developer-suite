@@ -36,4 +36,23 @@ describe('Exporting a notebook cell', () => {
         expect(host.writeFile).toHaveBeenCalled();
         expect(host.information).toHaveBeenCalledWith(message);
     });
+
+    it.each([
+        ['csv', '"name","c.name","c.jobtitle"\n"Contoso","Anna","Buyer"'],
+        ['json', '[{"name":"Contoso","c.name":"Anna","c.jobtitle":"Buyer"}]'],
+    ] as const)('as %s keeps a joined column apart from the main one of that name', async (format, expected) => {
+        host.writeFile.mockClear();
+        const controller = {
+            getCellResults: () => ({
+                columns: [{ logicalName: 'name' }, { logicalName: 'name', linkedEntityAlias: 'c' }, { logicalName: 'jobtitle', linkedEntityAlias: 'c' }],
+                records: [{ 'name': 'Contoso', 'c.name': 'Anna', 'c.jobtitle': 'Buyer' }],
+            }),
+            getCellExecutionContext: () => undefined,
+        };
+
+        await exportCellResults(controller as unknown as DataverseNotebookController, format);
+
+        const written = new TextDecoder().decode(host.writeFile.mock.calls[0][1] as Uint8Array);
+        expect(format === 'json' ? JSON.stringify(JSON.parse(written)) : written).toBe(expected);
+    });
 });

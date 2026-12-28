@@ -1,0 +1,774 @@
+#nullable enable
+PPDS.Migration.Analysis.IDependencyGraphBuilder
+PPDS.Migration.Analysis.IDependencyGraphBuilder.Build(PPDS.Migration.Models.MigrationSchema! schema) -> PPDS.Migration.Models.DependencyGraph!
+PPDS.Migration.Analysis.IExecutionPlanBuilder
+PPDS.Migration.Analysis.IExecutionPlanBuilder.Build(PPDS.Migration.Models.DependencyGraph! graph, PPDS.Migration.Models.MigrationSchema! schema) -> PPDS.Migration.Models.ExecutionPlan!
+PPDS.Migration.DependencyInjection.MigrationOptions
+PPDS.Migration.DependencyInjection.MigrationOptions.Export.get -> PPDS.Migration.Export.ExportOptions!
+PPDS.Migration.DependencyInjection.MigrationOptions.Export.set -> void
+PPDS.Migration.DependencyInjection.MigrationOptions.Import.get -> PPDS.Migration.Import.ImportOptions!
+PPDS.Migration.DependencyInjection.MigrationOptions.Import.set -> void
+PPDS.Migration.DependencyInjection.MigrationOptions.MigrationOptions() -> void
+PPDS.Migration.DependencyInjection.ServiceCollectionExtensions
+PPDS.Migration.Export.EntityExportResult
+PPDS.Migration.Export.EntityExportResult.Duration.get -> System.TimeSpan
+PPDS.Migration.Export.EntityExportResult.Duration.set -> void
+PPDS.Migration.Export.EntityExportResult.EntityExportResult() -> void
+PPDS.Migration.Export.EntityExportResult.EntityLogicalName.get -> string!
+PPDS.Migration.Export.EntityExportResult.EntityLogicalName.set -> void
+PPDS.Migration.Export.EntityExportResult.ErrorMessage.get -> string?
+PPDS.Migration.Export.EntityExportResult.ErrorMessage.set -> void
+PPDS.Migration.Export.EntityExportResult.RecordCount.get -> int
+PPDS.Migration.Export.EntityExportResult.RecordCount.set -> void
+PPDS.Migration.Export.EntityExportResult.Success.get -> bool
+PPDS.Migration.Export.EntityExportResult.Success.set -> void
+PPDS.Migration.Export.ExportDataFormat
+PPDS.Migration.Export.ExportDataFormat.Cmt = 0 -> PPDS.Migration.Export.ExportDataFormat
+PPDS.Migration.Export.ExportDataFormat.Json = 1 -> PPDS.Migration.Export.ExportDataFormat
+PPDS.Migration.Export.ExportOptions
+PPDS.Migration.Export.ExportOptions.DegreeOfParallelism.get -> int
+PPDS.Migration.Export.ExportOptions.DegreeOfParallelism.set -> void
+PPDS.Migration.Export.ExportOptions.ExportOptions() -> void
+PPDS.Migration.Export.ExportOptions.Format.get -> PPDS.Migration.Export.ExportDataFormat
+PPDS.Migration.Export.ExportOptions.Format.set -> void
+PPDS.Migration.Export.ExportOptions.IncludeFileData.get -> bool
+PPDS.Migration.Export.ExportOptions.IncludeFileData.set -> void
+PPDS.Migration.Export.ExportOptions.MaxRecordsPerEntity.get -> int?
+PPDS.Migration.Export.ExportOptions.MaxRecordsPerEntity.set -> void
+PPDS.Migration.Export.ExportOptions.PageLevelParallelism.get -> int
+PPDS.Migration.Export.ExportOptions.PageLevelParallelism.set -> void
+PPDS.Migration.Export.ExportOptions.PageLevelParallelismThreshold.get -> int
+PPDS.Migration.Export.ExportOptions.PageLevelParallelismThreshold.set -> void
+PPDS.Migration.Export.ExportOptions.PageSize.get -> int
+PPDS.Migration.Export.ExportOptions.PageSize.set -> void
+PPDS.Migration.Export.ExportOptions.ProgressInterval.get -> int
+PPDS.Migration.Export.ExportOptions.ProgressInterval.set -> void
+PPDS.Migration.Export.ExportResult
+PPDS.Migration.Export.ExportResult.Duration.get -> System.TimeSpan
+PPDS.Migration.Export.ExportResult.Duration.set -> void
+PPDS.Migration.Export.ExportResult.EntitiesExported.get -> int
+PPDS.Migration.Export.ExportResult.EntitiesExported.set -> void
+PPDS.Migration.Export.ExportResult.EntityResults.get -> System.Collections.Generic.IReadOnlyList<PPDS.Migration.Export.EntityExportResult!>!
+PPDS.Migration.Export.ExportResult.EntityResults.set -> void
+PPDS.Migration.Export.ExportResult.Errors.get -> System.Collections.Generic.IReadOnlyList<PPDS.Migration.Progress.MigrationError!>!
+PPDS.Migration.Export.ExportResult.Errors.set -> void
+PPDS.Migration.Export.ExportResult.ExportResult() -> void
+PPDS.Migration.Export.ExportResult.OutputPath.get -> string?
+PPDS.Migration.Export.ExportResult.OutputPath.set -> void
+PPDS.Migration.Export.ExportResult.RecordsExported.get -> int
+PPDS.Migration.Export.ExportResult.RecordsExported.set -> void
+PPDS.Migration.Export.ExportResult.RecordsPerSecond.get -> double
+PPDS.Migration.Export.ExportResult.Success.get -> bool
+PPDS.Migration.Export.ExportResult.Success.set -> void
+PPDS.Migration.Export.ExportResult.Warnings.get -> System.Collections.Generic.IReadOnlyList<PPDS.Migration.Progress.ImportWarning!>!
+PPDS.Migration.Export.ExportResult.Warnings.set -> void
+PPDS.Migration.Export.ExportWarningCodes
+PPDS.Migration.Export.IExporter
+PPDS.Migration.Export.IExporter.ExportAsync(PPDS.Migration.Models.MigrationSchema! schema, string! outputPath, PPDS.Migration.Export.ExportOptions? options = null, PPDS.Migration.Progress.IProgressReporter? progress = null, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<PPDS.Migration.Export.ExportResult!>!
+PPDS.Migration.Export.IExporter.ExportAsync(string! schemaPath, string! outputPath, PPDS.Migration.Export.ExportOptions? options = null, PPDS.Migration.Progress.IProgressReporter? progress = null, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<PPDS.Migration.Export.ExportResult!>!
+PPDS.Migration.Formats.ArchiveValueFormatException
+PPDS.Migration.Formats.ArchiveValueFormatException.ColumnType.get -> string!
+PPDS.Migration.Formats.ArchiveValueFormatException.EntityName.get -> string!
+PPDS.Migration.Formats.ArchiveValueFormatException.ErrorCode.get -> string!
+PPDS.Migration.Formats.ArchiveValueFormatException.FieldName.get -> string!
+PPDS.Migration.Formats.ArchiveValueFormatException.RecordPosition.get -> int
+PPDS.Migration.Formats.ICmtDataReader
+PPDS.Migration.Formats.ICmtDataReader.ReadAsync(System.IO.Stream! stream, PPDS.Migration.Progress.IProgressReporter? progress = null, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<PPDS.Migration.Models.MigrationData!>!
+PPDS.Migration.Formats.ICmtDataReader.ReadAsync(string! path, PPDS.Migration.Progress.IProgressReporter? progress = null, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<PPDS.Migration.Models.MigrationData!>!
+PPDS.Migration.Formats.ICmtSchemaReader
+PPDS.Migration.Formats.ICmtSchemaReader.ReadAsync(System.IO.Stream! stream, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<PPDS.Migration.Models.MigrationSchema!>!
+PPDS.Migration.Formats.ICmtSchemaReader.ReadAsync(string! path, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<PPDS.Migration.Models.MigrationSchema!>!
+PPDS.Migration.Formats.ICmtSchemaWriter
+PPDS.Migration.Formats.ICmtSchemaWriter.WriteAsync(PPDS.Migration.Models.MigrationSchema! schema, System.IO.Stream! stream, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task!
+PPDS.Migration.Formats.ICmtSchemaWriter.WriteAsync(PPDS.Migration.Models.MigrationSchema! schema, string! path, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task!
+PPDS.Migration.Formats.SchemaAttributeException
+PPDS.Migration.Formats.SchemaAttributeException.AcceptedValues.get -> System.Collections.Generic.IReadOnlyList<string!>!
+PPDS.Migration.Formats.SchemaAttributeException.ArchiveEntry.get -> string?
+PPDS.Migration.Formats.SchemaAttributeException.ArchiveFile.get -> string?
+PPDS.Migration.Formats.SchemaAttributeException.AttributeName.get -> string!
+PPDS.Migration.Formats.SchemaAttributeException.EntityName.get -> string!
+PPDS.Migration.Formats.SchemaAttributeException.ErrorCode.get -> string!
+PPDS.Migration.Formats.SchemaAttributeException.ExpectedAttributeName.get -> string!
+PPDS.Migration.Formats.SchemaAttributeException.FieldName.get -> string?
+PPDS.Migration.Formats.SchemaAttributeException.InArchive(string! archiveEntry, string? archiveFile) -> PPDS.Migration.Formats.SchemaAttributeException!
+PPDS.Migration.Formats.SchemaAttributeException.InSchemaFile(string! schemaFile) -> PPDS.Migration.Formats.SchemaAttributeException!
+PPDS.Migration.Formats.SchemaAttributeException.SchemaFile.get -> string?
+PPDS.Migration.Formats.SchemaAttributeException.Value.get -> string?
+PPDS.Migration.Import.EntityImportResult
+PPDS.Migration.Import.EntityImportResult.CreatedCount.get -> int?
+PPDS.Migration.Import.EntityImportResult.CreatedCount.set -> void
+PPDS.Migration.Import.EntityImportResult.Duration.get -> System.TimeSpan
+PPDS.Migration.Import.EntityImportResult.Duration.set -> void
+PPDS.Migration.Import.EntityImportResult.EntityImportResult() -> void
+PPDS.Migration.Import.EntityImportResult.EntityLogicalName.get -> string!
+PPDS.Migration.Import.EntityImportResult.EntityLogicalName.set -> void
+PPDS.Migration.Import.EntityImportResult.Errors.get -> System.Collections.Generic.IReadOnlyList<PPDS.Migration.Progress.MigrationError!>!
+PPDS.Migration.Import.EntityImportResult.Errors.set -> void
+PPDS.Migration.Import.EntityImportResult.FailureCount.get -> int
+PPDS.Migration.Import.EntityImportResult.FailureCount.set -> void
+PPDS.Migration.Import.EntityImportResult.LaterPhasesSkipped.get -> bool
+PPDS.Migration.Import.EntityImportResult.LaterPhasesSkipped.set -> void
+PPDS.Migration.Import.EntityImportResult.NotAttemptedCount.get -> int
+PPDS.Migration.Import.EntityImportResult.NotAttemptedCount.set -> void
+PPDS.Migration.Import.EntityImportResult.OutcomeUncertain.get -> bool
+PPDS.Migration.Import.EntityImportResult.OutcomeUncertain.set -> void
+PPDS.Migration.Import.EntityImportResult.RecordCount.get -> int
+PPDS.Migration.Import.EntityImportResult.RecordCount.set -> void
+PPDS.Migration.Import.EntityImportResult.SkippedCount.get -> int
+PPDS.Migration.Import.EntityImportResult.SkippedCount.set -> void
+PPDS.Migration.Import.EntityImportResult.Success.get -> bool
+PPDS.Migration.Import.EntityImportResult.Success.set -> void
+PPDS.Migration.Import.EntityImportResult.SuccessCount.get -> int
+PPDS.Migration.Import.EntityImportResult.SuccessCount.set -> void
+PPDS.Migration.Import.EntityImportResult.TableSkipped.get -> bool
+PPDS.Migration.Import.EntityImportResult.TableSkipped.set -> void
+PPDS.Migration.Import.EntityImportResult.TierNumber.get -> int
+PPDS.Migration.Import.EntityImportResult.TierNumber.set -> void
+PPDS.Migration.Import.EntityImportResult.UnconfirmedCount.get -> int
+PPDS.Migration.Import.EntityImportResult.UpdatedCount.get -> int?
+PPDS.Migration.Import.EntityImportResult.UpdatedCount.set -> void
+PPDS.Migration.Import.FieldMetadataCollection
+PPDS.Migration.Import.FieldMetadataCollection.EntityCount.get -> int
+PPDS.Migration.Import.FieldMetadataCollection.EntityNames.get -> System.Collections.Generic.IEnumerable<string!>!
+PPDS.Migration.Import.FieldMetadataCollection.FieldMetadataCollection(System.Collections.Generic.IReadOnlyDictionary<string!, System.Collections.Generic.Dictionary<string!, PPDS.Migration.Import.FieldValidity>!>! metadata) -> void
+PPDS.Migration.Import.FieldMetadataCollection.GetFieldsForEntity(string! entityName) -> System.Collections.Generic.IReadOnlyDictionary<string!, PPDS.Migration.Import.FieldValidity>!
+PPDS.Migration.Import.FieldMetadataCollection.HasEntity(string! entityName) -> bool
+PPDS.Migration.Import.FieldMetadataCollection.TryGetFieldValidity(string! entityName, string! fieldName, out PPDS.Migration.Import.FieldValidity validity) -> bool
+PPDS.Migration.Import.FieldValidity
+PPDS.Migration.Import.FieldValidity.Deconstruct(out bool IsValidForCreate, out bool IsValidForUpdate) -> void
+PPDS.Migration.Import.FieldValidity.Equals(PPDS.Migration.Import.FieldValidity other) -> bool
+PPDS.Migration.Import.FieldValidity.FieldValidity() -> void
+PPDS.Migration.Import.FieldValidity.FieldValidity(bool IsValidForCreate, bool IsValidForUpdate) -> void
+PPDS.Migration.Import.FieldValidity.IsValidForCreate.get -> bool
+PPDS.Migration.Import.FieldValidity.IsValidForCreate.init -> void
+PPDS.Migration.Import.FieldValidity.IsValidForUpdate.get -> bool
+PPDS.Migration.Import.FieldValidity.IsValidForUpdate.init -> void
+PPDS.Migration.Import.Handlers.IPostImportHandler
+PPDS.Migration.Import.Handlers.IPostImportHandler.CanHandle(string! entityLogicalName) -> bool
+PPDS.Migration.Import.Handlers.IPostImportHandler.ExecuteAsync(string! entityLogicalName, PPDS.Migration.Import.ImportContext! context, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task!
+PPDS.Migration.Import.Handlers.IRecordFilter
+PPDS.Migration.Import.Handlers.IRecordFilter.CanHandle(string! entityLogicalName) -> bool
+PPDS.Migration.Import.Handlers.IRecordFilter.ShouldSkip(Microsoft.Xrm.Sdk.Entity! record, PPDS.Migration.Import.ImportContext! context) -> bool
+PPDS.Migration.Import.Handlers.IRecordTransformer
+PPDS.Migration.Import.Handlers.IRecordTransformer.CanHandle(string! entityLogicalName) -> bool
+PPDS.Migration.Import.Handlers.IRecordTransformer.Transform(Microsoft.Xrm.Sdk.Entity! record, PPDS.Migration.Import.ImportContext! context) -> Microsoft.Xrm.Sdk.Entity!
+PPDS.Migration.Import.Handlers.IStateTransitionHandler
+PPDS.Migration.Import.Handlers.IStateTransitionHandler.CanHandle(string! entityLogicalName) -> bool
+PPDS.Migration.Import.Handlers.IStateTransitionHandler.GetTransition(Microsoft.Xrm.Sdk.Entity! record, PPDS.Migration.Import.ImportContext! context) -> PPDS.Migration.Import.StateTransitionData?
+PPDS.Migration.Import.IImporter
+PPDS.Migration.Import.IImporter.ImportAsync(PPDS.Migration.Models.MigrationData! data, PPDS.Migration.Models.ExecutionPlan! plan, PPDS.Migration.Import.ImportOptions? options = null, PPDS.Migration.Progress.IProgressReporter? progress = null, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<PPDS.Migration.Import.ImportResult!>!
+PPDS.Migration.Import.IImporter.ImportAsync(string! dataPath, PPDS.Migration.Import.ImportOptions? options = null, PPDS.Migration.Progress.IProgressReporter? progress = null, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<PPDS.Migration.Import.ImportResult!>!
+PPDS.Migration.Import.ImportContext
+PPDS.Migration.Import.ImportContext.Data.get -> PPDS.Migration.Models.MigrationData!
+PPDS.Migration.Import.ImportContext.IdMappings.get -> PPDS.Migration.Models.IdMappingCollection!
+PPDS.Migration.Import.ImportContext.ImportContext(PPDS.Migration.Models.MigrationData! data, PPDS.Migration.Models.ExecutionPlan! plan, PPDS.Migration.Import.ImportOptions! options, PPDS.Migration.Models.IdMappingCollection! idMappings, PPDS.Migration.Import.FieldMetadataCollection! targetFieldMetadata, PPDS.Migration.Progress.IProgressReporter? progress = null) -> void
+PPDS.Migration.Import.ImportContext.Options.get -> PPDS.Migration.Import.ImportOptions!
+PPDS.Migration.Import.ImportContext.OutputManager.get -> PPDS.Migration.Progress.ImportOutputManager?
+PPDS.Migration.Import.ImportContext.OutputManager.set -> void
+PPDS.Migration.Import.ImportContext.Plan.get -> PPDS.Migration.Models.ExecutionPlan!
+PPDS.Migration.Import.ImportContext.Progress.get -> PPDS.Migration.Progress.IProgressReporter!
+PPDS.Migration.Import.ImportContext.TargetFieldMetadata.get -> PPDS.Migration.Import.FieldMetadataCollection!
+PPDS.Migration.Import.ImportContext.TargetRootBusinessUnitId.get -> System.Guid?
+PPDS.Migration.Import.ImportContext.TargetRootBusinessUnitId.set -> void
+PPDS.Migration.Import.ImportContext.Warnings.get -> PPDS.Migration.Progress.IWarningCollector!
+PPDS.Migration.Import.ImportContext.Warnings.set -> void
+PPDS.Migration.Import.ImportMode
+PPDS.Migration.Import.ImportMode.Create = 0 -> PPDS.Migration.Import.ImportMode
+PPDS.Migration.Import.ImportMode.Skip = 3 -> PPDS.Migration.Import.ImportMode
+PPDS.Migration.Import.ImportMode.Update = 1 -> PPDS.Migration.Import.ImportMode
+PPDS.Migration.Import.ImportMode.Upsert = 2 -> PPDS.Migration.Import.ImportMode
+PPDS.Migration.Import.ImportOptions
+PPDS.Migration.Import.ImportOptions.BypassCustomPlugins.get -> PPDS.Dataverse.BulkOperations.CustomLogicBypass
+PPDS.Migration.Import.ImportOptions.BypassCustomPlugins.set -> void
+PPDS.Migration.Import.ImportOptions.BypassPowerAutomateFlows.get -> bool
+PPDS.Migration.Import.ImportOptions.BypassPowerAutomateFlows.set -> void
+PPDS.Migration.Import.ImportOptions.ContinueOnError.get -> bool
+PPDS.Migration.Import.ImportOptions.ContinueOnError.set -> void
+PPDS.Migration.Import.ImportOptions.CurrentUserId.get -> System.Guid?
+PPDS.Migration.Import.ImportOptions.CurrentUserId.set -> void
+PPDS.Migration.Import.ImportOptions.ErrorCallback.get -> System.Action<PPDS.Migration.Progress.MigrationError!>?
+PPDS.Migration.Import.ImportOptions.ErrorCallback.set -> void
+PPDS.Migration.Import.ImportOptions.ImpersonateOwners.get -> bool
+PPDS.Migration.Import.ImportOptions.ImpersonateOwners.set -> void
+PPDS.Migration.Import.ImportOptions.ImportOptions() -> void
+PPDS.Migration.Import.ImportOptions.MaxParallelEntities.get -> int
+PPDS.Migration.Import.ImportOptions.MaxParallelEntities.set -> void
+PPDS.Migration.Import.ImportOptions.Mode.get -> PPDS.Migration.Import.ImportMode
+PPDS.Migration.Import.ImportOptions.Mode.set -> void
+PPDS.Migration.Import.ImportOptions.OutputManager.get -> PPDS.Migration.Progress.ImportOutputManager?
+PPDS.Migration.Import.ImportOptions.OutputManager.set -> void
+PPDS.Migration.Import.ImportOptions.RespectDisablePluginsSetting.get -> bool
+PPDS.Migration.Import.ImportOptions.RespectDisablePluginsSetting.set -> void
+PPDS.Migration.Import.ImportOptions.SkipMissingColumns.get -> bool
+PPDS.Migration.Import.ImportOptions.SkipMissingColumns.set -> void
+PPDS.Migration.Import.ImportOptions.SkipUnresolvedLookups.get -> bool
+PPDS.Migration.Import.ImportOptions.SkipUnresolvedLookups.set -> void
+PPDS.Migration.Import.ImportOptions.StripOwnerFields.get -> bool
+PPDS.Migration.Import.ImportOptions.StripOwnerFields.set -> void
+PPDS.Migration.Import.ImportOptions.SuppressDuplicateDetection.get -> bool
+PPDS.Migration.Import.ImportOptions.SuppressDuplicateDetection.set -> void
+PPDS.Migration.Import.ImportOptions.UseBulkApis.get -> bool
+PPDS.Migration.Import.ImportOptions.UseBulkApis.set -> void
+PPDS.Migration.Import.ImportOptions.UserMappings.get -> PPDS.Migration.Models.UserMappingCollection?
+PPDS.Migration.Import.ImportOptions.UserMappings.set -> void
+PPDS.Migration.Import.ImportRefusedException
+PPDS.Migration.Import.ImportRefusedException.ImportRefusedException(string! reason, string! message) -> void
+PPDS.Migration.Import.ImportRefusedException.Reason.get -> string!
+PPDS.Migration.Import.ImportResult
+PPDS.Migration.Import.ImportResult.DeferredUpdatesNotAttempted.get -> int
+PPDS.Migration.Import.ImportResult.DeferredUpdatesNotAttempted.set -> void
+PPDS.Migration.Import.ImportResult.DeferredUpdatesUnconfirmed.get -> int
+PPDS.Migration.Import.ImportResult.DeferredUpdatesUnconfirmed.set -> void
+PPDS.Migration.Import.ImportResult.Duration.get -> System.TimeSpan
+PPDS.Migration.Import.ImportResult.Duration.set -> void
+PPDS.Migration.Import.ImportResult.EntityResults.get -> System.Collections.Generic.IReadOnlyList<PPDS.Migration.Import.EntityImportResult!>!
+PPDS.Migration.Import.ImportResult.EntityResults.set -> void
+PPDS.Migration.Import.ImportResult.Errors.get -> System.Collections.Generic.IReadOnlyList<PPDS.Migration.Progress.MigrationError!>!
+PPDS.Migration.Import.ImportResult.Errors.set -> void
+PPDS.Migration.Import.ImportResult.ImportResult() -> void
+PPDS.Migration.Import.ImportResult.Phase1Duration.get -> System.TimeSpan
+PPDS.Migration.Import.ImportResult.Phase1Duration.set -> void
+PPDS.Migration.Import.ImportResult.Phase2Duration.get -> System.TimeSpan
+PPDS.Migration.Import.ImportResult.Phase2Duration.set -> void
+PPDS.Migration.Import.ImportResult.Phase3Duration.get -> System.TimeSpan
+PPDS.Migration.Import.ImportResult.Phase3Duration.set -> void
+PPDS.Migration.Import.ImportResult.PoolStatistics.get -> PPDS.Dataverse.Pooling.PoolStatistics?
+PPDS.Migration.Import.ImportResult.PoolStatistics.set -> void
+PPDS.Migration.Import.ImportResult.RecordsImported.get -> int
+PPDS.Migration.Import.ImportResult.RecordsImported.set -> void
+PPDS.Migration.Import.ImportResult.RecordsIncomplete.get -> int
+PPDS.Migration.Import.ImportResult.RecordsIncomplete.set -> void
+PPDS.Migration.Import.ImportResult.RecordsNotAttempted.get -> int
+PPDS.Migration.Import.ImportResult.RecordsNotAttempted.set -> void
+PPDS.Migration.Import.ImportResult.RecordsPerSecond.get -> double
+PPDS.Migration.Import.ImportResult.RecordsUnconfirmed.get -> int
+PPDS.Migration.Import.ImportResult.RecordsUnconfirmed.set -> void
+PPDS.Migration.Import.ImportResult.RecordsUpdated.get -> int
+PPDS.Migration.Import.ImportResult.RecordsUpdated.set -> void
+PPDS.Migration.Import.ImportResult.RelationshipsFailed.get -> int
+PPDS.Migration.Import.ImportResult.RelationshipsFailed.set -> void
+PPDS.Migration.Import.ImportResult.RelationshipsProcessed.get -> int
+PPDS.Migration.Import.ImportResult.RelationshipsProcessed.set -> void
+PPDS.Migration.Import.ImportResult.RelationshipsSkipped.get -> int
+PPDS.Migration.Import.ImportResult.RelationshipsSkipped.set -> void
+PPDS.Migration.Import.ImportResult.SourceRecordCount.get -> int
+PPDS.Migration.Import.ImportResult.SourceRecordCount.set -> void
+PPDS.Migration.Import.ImportResult.Success.get -> bool
+PPDS.Migration.Import.ImportResult.Success.set -> void
+PPDS.Migration.Import.ImportResult.TiersProcessed.get -> int
+PPDS.Migration.Import.ImportResult.TiersProcessed.set -> void
+PPDS.Migration.Import.ImportResult.UnresolvedLookupFailures.get -> int
+PPDS.Migration.Import.ImportResult.UnresolvedLookupFailures.set -> void
+PPDS.Migration.Import.ImportResult.UnresolvedLookupsSkipped.get -> int
+PPDS.Migration.Import.ImportResult.UnresolvedLookupsSkipped.set -> void
+PPDS.Migration.Import.ImportResult.Warnings.get -> System.Collections.Generic.IReadOnlyList<PPDS.Migration.Progress.ImportWarning!>!
+PPDS.Migration.Import.ImportResult.Warnings.set -> void
+PPDS.Migration.Import.SchemaMismatchException
+PPDS.Migration.Import.SchemaMismatchException.MissingColumns.get -> System.Collections.Generic.IReadOnlyDictionary<string!, System.Collections.Generic.List<string!>!>!
+PPDS.Migration.Import.SchemaMismatchException.SchemaMismatchException(string! message, System.Collections.Generic.Dictionary<string!, System.Collections.Generic.List<string!>!>! missingColumns) -> void
+PPDS.Migration.Import.SchemaMismatchException.SchemaMismatchException(string! message, System.Collections.Generic.Dictionary<string!, System.Collections.Generic.List<string!>!>! missingColumns, System.Exception! innerException) -> void
+PPDS.Migration.Import.SchemaMismatchException.TotalMissingCount.get -> int
+PPDS.Migration.Import.StateTransitionData
+PPDS.Migration.Import.StateTransitionData.EntityName.get -> string!
+PPDS.Migration.Import.StateTransitionData.EntityName.init -> void
+PPDS.Migration.Import.StateTransitionData.MessageData.get -> System.Collections.Generic.Dictionary<string!, object!>?
+PPDS.Migration.Import.StateTransitionData.MessageData.init -> void
+PPDS.Migration.Import.StateTransitionData.RecordId.get -> System.Guid
+PPDS.Migration.Import.StateTransitionData.RecordId.init -> void
+PPDS.Migration.Import.StateTransitionData.SdkMessage.get -> string?
+PPDS.Migration.Import.StateTransitionData.SdkMessage.init -> void
+PPDS.Migration.Import.StateTransitionData.StateCode.get -> int
+PPDS.Migration.Import.StateTransitionData.StateCode.init -> void
+PPDS.Migration.Import.StateTransitionData.StateTransitionData() -> void
+PPDS.Migration.Import.StateTransitionData.StatusCode.get -> int
+PPDS.Migration.Import.StateTransitionData.StatusCode.init -> void
+PPDS.Migration.Models.CircularReference
+PPDS.Migration.Models.CircularReference.CircularReference() -> void
+PPDS.Migration.Models.CircularReference.Edges.get -> System.Collections.Generic.IReadOnlyList<PPDS.Migration.Models.DependencyEdge!>!
+PPDS.Migration.Models.CircularReference.Edges.set -> void
+PPDS.Migration.Models.CircularReference.Entities.get -> System.Collections.Generic.IReadOnlyList<string!>!
+PPDS.Migration.Models.CircularReference.Entities.set -> void
+PPDS.Migration.Models.DateMode
+PPDS.Migration.Models.DateMode.Absolute = 0 -> PPDS.Migration.Models.DateMode
+PPDS.Migration.Models.DateMode.Relative = 1 -> PPDS.Migration.Models.DateMode
+PPDS.Migration.Models.DateMode.RelativeDaily = 2 -> PPDS.Migration.Models.DateMode
+PPDS.Migration.Models.DateMode.RelativeExact = 3 -> PPDS.Migration.Models.DateMode
+PPDS.Migration.Models.DeferredField
+PPDS.Migration.Models.DeferredField.DeferredField() -> void
+PPDS.Migration.Models.DeferredField.EntityLogicalName.get -> string!
+PPDS.Migration.Models.DeferredField.EntityLogicalName.set -> void
+PPDS.Migration.Models.DeferredField.FieldLogicalName.get -> string!
+PPDS.Migration.Models.DeferredField.FieldLogicalName.set -> void
+PPDS.Migration.Models.DeferredField.TargetEntity.get -> string!
+PPDS.Migration.Models.DeferredField.TargetEntity.set -> void
+PPDS.Migration.Models.DependencyEdge
+PPDS.Migration.Models.DependencyEdge.DependencyEdge() -> void
+PPDS.Migration.Models.DependencyEdge.FieldName.get -> string!
+PPDS.Migration.Models.DependencyEdge.FieldName.set -> void
+PPDS.Migration.Models.DependencyEdge.FromEntity.get -> string!
+PPDS.Migration.Models.DependencyEdge.FromEntity.set -> void
+PPDS.Migration.Models.DependencyEdge.ToEntity.get -> string!
+PPDS.Migration.Models.DependencyEdge.ToEntity.set -> void
+PPDS.Migration.Models.DependencyEdge.Type.get -> PPDS.Migration.Models.DependencyType
+PPDS.Migration.Models.DependencyEdge.Type.set -> void
+PPDS.Migration.Models.DependencyGraph
+PPDS.Migration.Models.DependencyGraph.CircularReferences.get -> System.Collections.Generic.IReadOnlyList<PPDS.Migration.Models.CircularReference!>!
+PPDS.Migration.Models.DependencyGraph.CircularReferences.set -> void
+PPDS.Migration.Models.DependencyGraph.Dependencies.get -> System.Collections.Generic.IReadOnlyList<PPDS.Migration.Models.DependencyEdge!>!
+PPDS.Migration.Models.DependencyGraph.Dependencies.set -> void
+PPDS.Migration.Models.DependencyGraph.DependencyGraph() -> void
+PPDS.Migration.Models.DependencyGraph.Entities.get -> System.Collections.Generic.IReadOnlyList<PPDS.Migration.Models.EntityNode!>!
+PPDS.Migration.Models.DependencyGraph.Entities.set -> void
+PPDS.Migration.Models.DependencyGraph.HasCircularReferences.get -> bool
+PPDS.Migration.Models.DependencyGraph.TierCount.get -> int
+PPDS.Migration.Models.DependencyGraph.Tiers.get -> System.Collections.Generic.IReadOnlyList<System.Collections.Generic.IReadOnlyList<string!>!>!
+PPDS.Migration.Models.DependencyGraph.Tiers.set -> void
+PPDS.Migration.Models.DependencyType
+PPDS.Migration.Models.DependencyType.Customer = 2 -> PPDS.Migration.Models.DependencyType
+PPDS.Migration.Models.DependencyType.Lookup = 0 -> PPDS.Migration.Models.DependencyType
+PPDS.Migration.Models.DependencyType.Owner = 1 -> PPDS.Migration.Models.DependencyType
+PPDS.Migration.Models.DependencyType.ParentChild = 3 -> PPDS.Migration.Models.DependencyType
+PPDS.Migration.Models.EntityNode
+PPDS.Migration.Models.EntityNode.DisplayName.get -> string!
+PPDS.Migration.Models.EntityNode.DisplayName.set -> void
+PPDS.Migration.Models.EntityNode.EntityNode() -> void
+PPDS.Migration.Models.EntityNode.LogicalName.get -> string!
+PPDS.Migration.Models.EntityNode.LogicalName.set -> void
+PPDS.Migration.Models.EntityNode.RecordCount.get -> int
+PPDS.Migration.Models.EntityNode.RecordCount.set -> void
+PPDS.Migration.Models.EntityNode.TierNumber.get -> int
+PPDS.Migration.Models.EntityNode.TierNumber.set -> void
+PPDS.Migration.Models.EntityNotRead
+PPDS.Migration.Models.EntityNotRead.DoesNotExist.get -> bool
+PPDS.Migration.Models.EntityNotRead.DoesNotExist.set -> void
+PPDS.Migration.Models.EntityNotRead.EntityNotRead() -> void
+PPDS.Migration.Models.EntityNotRead.Error.get -> System.Exception?
+PPDS.Migration.Models.EntityNotRead.Error.set -> void
+PPDS.Migration.Models.EntityNotRead.LogicalName.get -> string!
+PPDS.Migration.Models.EntityNotRead.LogicalName.set -> void
+PPDS.Migration.Models.EntitySchema
+PPDS.Migration.Models.EntitySchema.DisablePlugins.get -> bool
+PPDS.Migration.Models.EntitySchema.DisablePlugins.set -> void
+PPDS.Migration.Models.EntitySchema.DisplayName.get -> string!
+PPDS.Migration.Models.EntitySchema.DisplayName.set -> void
+PPDS.Migration.Models.EntitySchema.EntitySchema() -> void
+PPDS.Migration.Models.EntitySchema.FetchXmlFilter.get -> string?
+PPDS.Migration.Models.EntitySchema.FetchXmlFilter.set -> void
+PPDS.Migration.Models.EntitySchema.Fields.get -> System.Collections.Generic.IReadOnlyList<PPDS.Migration.Models.FieldSchema!>!
+PPDS.Migration.Models.EntitySchema.Fields.set -> void
+PPDS.Migration.Models.EntitySchema.ImportMode.get -> PPDS.Migration.Import.ImportMode?
+PPDS.Migration.Models.EntitySchema.ImportMode.set -> void
+PPDS.Migration.Models.EntitySchema.LogicalName.get -> string!
+PPDS.Migration.Models.EntitySchema.LogicalName.set -> void
+PPDS.Migration.Models.EntitySchema.ObjectTypeCode.get -> int?
+PPDS.Migration.Models.EntitySchema.ObjectTypeCode.set -> void
+PPDS.Migration.Models.EntitySchema.PrimaryIdField.get -> string!
+PPDS.Migration.Models.EntitySchema.PrimaryIdField.set -> void
+PPDS.Migration.Models.EntitySchema.PrimaryNameField.get -> string!
+PPDS.Migration.Models.EntitySchema.PrimaryNameField.set -> void
+PPDS.Migration.Models.EntitySchema.Relationships.get -> System.Collections.Generic.IReadOnlyList<PPDS.Migration.Models.RelationshipSchema!>!
+PPDS.Migration.Models.EntitySchema.Relationships.set -> void
+PPDS.Migration.Models.ExecutionPlan
+PPDS.Migration.Models.ExecutionPlan.DeferredFieldCount.get -> int
+PPDS.Migration.Models.ExecutionPlan.DeferredFields.get -> System.Collections.Generic.IReadOnlyDictionary<string!, System.Collections.Generic.IReadOnlyList<string!>!>!
+PPDS.Migration.Models.ExecutionPlan.DeferredFields.set -> void
+PPDS.Migration.Models.ExecutionPlan.ExecutionPlan() -> void
+PPDS.Migration.Models.ExecutionPlan.ManyToManyRelationships.get -> System.Collections.Generic.IReadOnlyList<PPDS.Migration.Models.RelationshipSchema!>!
+PPDS.Migration.Models.ExecutionPlan.ManyToManyRelationships.set -> void
+PPDS.Migration.Models.ExecutionPlan.TierCount.get -> int
+PPDS.Migration.Models.ExecutionPlan.Tiers.get -> System.Collections.Generic.IReadOnlyList<PPDS.Migration.Models.ImportTier!>!
+PPDS.Migration.Models.ExecutionPlan.Tiers.set -> void
+PPDS.Migration.Models.FieldSchema
+PPDS.Migration.Models.FieldSchema.DateMode.get -> PPDS.Migration.Models.DateMode
+PPDS.Migration.Models.FieldSchema.DateMode.set -> void
+PPDS.Migration.Models.FieldSchema.DisplayName.get -> string!
+PPDS.Migration.Models.FieldSchema.DisplayName.set -> void
+PPDS.Migration.Models.FieldSchema.FieldSchema() -> void
+PPDS.Migration.Models.FieldSchema.IsCustomField.get -> bool
+PPDS.Migration.Models.FieldSchema.IsCustomField.set -> void
+PPDS.Migration.Models.FieldSchema.IsFileColumn.get -> bool
+PPDS.Migration.Models.FieldSchema.IsLookup.get -> bool
+PPDS.Migration.Models.FieldSchema.IsPolymorphicLookup.get -> bool
+PPDS.Migration.Models.FieldSchema.IsPrimaryKey.get -> bool
+PPDS.Migration.Models.FieldSchema.IsPrimaryKey.set -> void
+PPDS.Migration.Models.FieldSchema.IsRequired.get -> bool
+PPDS.Migration.Models.FieldSchema.IsRequired.set -> void
+PPDS.Migration.Models.FieldSchema.IsValidForCreate.get -> bool
+PPDS.Migration.Models.FieldSchema.IsValidForCreate.set -> void
+PPDS.Migration.Models.FieldSchema.IsValidForUpdate.get -> bool
+PPDS.Migration.Models.FieldSchema.IsValidForUpdate.set -> void
+PPDS.Migration.Models.FieldSchema.LogicalName.get -> string!
+PPDS.Migration.Models.FieldSchema.LogicalName.set -> void
+PPDS.Migration.Models.FieldSchema.LookupEntity.get -> string?
+PPDS.Migration.Models.FieldSchema.LookupEntity.set -> void
+PPDS.Migration.Models.FieldSchema.MaxFileSizeKB.get -> int?
+PPDS.Migration.Models.FieldSchema.MaxFileSizeKB.set -> void
+PPDS.Migration.Models.FieldSchema.MaxLength.get -> int?
+PPDS.Migration.Models.FieldSchema.MaxLength.set -> void
+PPDS.Migration.Models.FieldSchema.Precision.get -> int?
+PPDS.Migration.Models.FieldSchema.Precision.set -> void
+PPDS.Migration.Models.FieldSchema.Type.get -> string!
+PPDS.Migration.Models.FieldSchema.Type.set -> void
+PPDS.Migration.Models.FileColumnData
+PPDS.Migration.Models.FileColumnData.Data.get -> byte[]!
+PPDS.Migration.Models.FileColumnData.Data.set -> void
+PPDS.Migration.Models.FileColumnData.FieldName.get -> string!
+PPDS.Migration.Models.FileColumnData.FieldName.set -> void
+PPDS.Migration.Models.FileColumnData.FileColumnData() -> void
+PPDS.Migration.Models.FileColumnData.FileName.get -> string!
+PPDS.Migration.Models.FileColumnData.FileName.set -> void
+PPDS.Migration.Models.FileColumnData.MimeType.get -> string!
+PPDS.Migration.Models.FileColumnData.MimeType.set -> void
+PPDS.Migration.Models.FileColumnData.RecordId.get -> System.Guid
+PPDS.Migration.Models.FileColumnData.RecordId.set -> void
+PPDS.Migration.Models.IdMappingCollection
+PPDS.Migration.Models.IdMappingCollection.AddMapping(string! entityLogicalName, System.Guid oldId, System.Guid newId) -> void
+PPDS.Migration.Models.IdMappingCollection.GetMappedEntities() -> System.Collections.Generic.IEnumerable<string!>!
+PPDS.Migration.Models.IdMappingCollection.GetMappingCount(string! entityLogicalName) -> int
+PPDS.Migration.Models.IdMappingCollection.GetMappingsForEntity(string! entityLogicalName) -> System.Collections.Generic.IReadOnlyDictionary<System.Guid, System.Guid>!
+PPDS.Migration.Models.IdMappingCollection.GetNewId(string! entityLogicalName, System.Guid oldId) -> System.Guid
+PPDS.Migration.Models.IdMappingCollection.IdMappingCollection() -> void
+PPDS.Migration.Models.IdMappingCollection.TotalMappingCount.get -> int
+PPDS.Migration.Models.IdMappingCollection.TryGetNewId(string! entityLogicalName, System.Guid oldId, out System.Guid newId) -> bool
+PPDS.Migration.Models.ImportTier
+PPDS.Migration.Models.ImportTier.Entities.get -> System.Collections.Generic.IReadOnlyList<string!>!
+PPDS.Migration.Models.ImportTier.Entities.set -> void
+PPDS.Migration.Models.ImportTier.HasCircularReferences.get -> bool
+PPDS.Migration.Models.ImportTier.HasCircularReferences.set -> void
+PPDS.Migration.Models.ImportTier.ImportTier() -> void
+PPDS.Migration.Models.ImportTier.RequiresWait.get -> bool
+PPDS.Migration.Models.ImportTier.RequiresWait.set -> void
+PPDS.Migration.Models.ImportTier.TierNumber.get -> int
+PPDS.Migration.Models.ImportTier.TierNumber.set -> void
+PPDS.Migration.Models.ManyToManyRelationshipData
+PPDS.Migration.Models.ManyToManyRelationshipData.ManyToManyRelationshipData() -> void
+PPDS.Migration.Models.ManyToManyRelationshipData.RelationshipName.get -> string!
+PPDS.Migration.Models.ManyToManyRelationshipData.RelationshipName.set -> void
+PPDS.Migration.Models.ManyToManyRelationshipData.SourceEntityName.get -> string!
+PPDS.Migration.Models.ManyToManyRelationshipData.SourceEntityName.set -> void
+PPDS.Migration.Models.ManyToManyRelationshipData.SourceId.get -> System.Guid
+PPDS.Migration.Models.ManyToManyRelationshipData.SourceId.set -> void
+PPDS.Migration.Models.ManyToManyRelationshipData.TargetEntityName.get -> string!
+PPDS.Migration.Models.ManyToManyRelationshipData.TargetEntityName.set -> void
+PPDS.Migration.Models.ManyToManyRelationshipData.TargetEntityPrimaryKey.get -> string!
+PPDS.Migration.Models.ManyToManyRelationshipData.TargetEntityPrimaryKey.set -> void
+PPDS.Migration.Models.ManyToManyRelationshipData.TargetIds.get -> System.Collections.Generic.List<System.Guid>!
+PPDS.Migration.Models.ManyToManyRelationshipData.TargetIds.set -> void
+PPDS.Migration.Models.MigrationData
+PPDS.Migration.Models.MigrationData.EntityData.get -> System.Collections.Generic.IReadOnlyDictionary<string!, System.Collections.Generic.IReadOnlyList<Microsoft.Xrm.Sdk.Entity!>!>!
+PPDS.Migration.Models.MigrationData.EntityData.set -> void
+PPDS.Migration.Models.MigrationData.ExportedAt.get -> System.DateTime
+PPDS.Migration.Models.MigrationData.ExportedAt.set -> void
+PPDS.Migration.Models.MigrationData.FileData.get -> System.Collections.Generic.IReadOnlyDictionary<string!, System.Collections.Generic.IReadOnlyList<PPDS.Migration.Models.FileColumnData!>!>!
+PPDS.Migration.Models.MigrationData.FileData.set -> void
+PPDS.Migration.Models.MigrationData.MigrationData() -> void
+PPDS.Migration.Models.MigrationData.RelationshipData.get -> System.Collections.Generic.IReadOnlyDictionary<string!, System.Collections.Generic.IReadOnlyList<PPDS.Migration.Models.ManyToManyRelationshipData!>!>!
+PPDS.Migration.Models.MigrationData.RelationshipData.set -> void
+PPDS.Migration.Models.MigrationData.Schema.get -> PPDS.Migration.Models.MigrationSchema!
+PPDS.Migration.Models.MigrationData.Schema.set -> void
+PPDS.Migration.Models.MigrationData.SourceEnvironment.get -> string?
+PPDS.Migration.Models.MigrationData.SourceEnvironment.set -> void
+PPDS.Migration.Models.MigrationData.TotalRecordCount.get -> int
+PPDS.Migration.Models.MigrationSchema
+PPDS.Migration.Models.MigrationSchema.Entities.get -> System.Collections.Generic.IReadOnlyList<PPDS.Migration.Models.EntitySchema!>!
+PPDS.Migration.Models.MigrationSchema.Entities.set -> void
+PPDS.Migration.Models.MigrationSchema.EntitiesNotRead.get -> System.Collections.Generic.IReadOnlyList<PPDS.Migration.Models.EntityNotRead!>!
+PPDS.Migration.Models.MigrationSchema.EntitiesNotRead.set -> void
+PPDS.Migration.Models.MigrationSchema.GeneratedAt.get -> System.DateTime?
+PPDS.Migration.Models.MigrationSchema.GeneratedAt.set -> void
+PPDS.Migration.Models.MigrationSchema.GetAllLookupFields() -> System.Collections.Generic.IEnumerable<(PPDS.Migration.Models.EntitySchema! Entity, PPDS.Migration.Models.FieldSchema! Field)>!
+PPDS.Migration.Models.MigrationSchema.GetAllManyToManyRelationships() -> System.Collections.Generic.IEnumerable<PPDS.Migration.Models.RelationshipSchema!>!
+PPDS.Migration.Models.MigrationSchema.GetEntity(string! logicalName) -> PPDS.Migration.Models.EntitySchema?
+PPDS.Migration.Models.MigrationSchema.MigrationSchema() -> void
+PPDS.Migration.Models.MigrationSchema.Version.get -> string!
+PPDS.Migration.Models.MigrationSchema.Version.set -> void
+PPDS.Migration.Models.RelationshipSchema
+PPDS.Migration.Models.RelationshipSchema.Entity1.get -> string!
+PPDS.Migration.Models.RelationshipSchema.Entity1.set -> void
+PPDS.Migration.Models.RelationshipSchema.Entity1Attribute.get -> string!
+PPDS.Migration.Models.RelationshipSchema.Entity1Attribute.set -> void
+PPDS.Migration.Models.RelationshipSchema.Entity2.get -> string!
+PPDS.Migration.Models.RelationshipSchema.Entity2.set -> void
+PPDS.Migration.Models.RelationshipSchema.Entity2Attribute.get -> string!
+PPDS.Migration.Models.RelationshipSchema.Entity2Attribute.set -> void
+PPDS.Migration.Models.RelationshipSchema.IntersectEntity.get -> string?
+PPDS.Migration.Models.RelationshipSchema.IntersectEntity.set -> void
+PPDS.Migration.Models.RelationshipSchema.IsManyToMany.get -> bool
+PPDS.Migration.Models.RelationshipSchema.IsManyToMany.set -> void
+PPDS.Migration.Models.RelationshipSchema.IsReflexive.get -> bool
+PPDS.Migration.Models.RelationshipSchema.IsReflexive.set -> void
+PPDS.Migration.Models.RelationshipSchema.Name.get -> string!
+PPDS.Migration.Models.RelationshipSchema.Name.set -> void
+PPDS.Migration.Models.RelationshipSchema.RelationshipSchema() -> void
+PPDS.Migration.Models.RelationshipSchema.TargetEntityPrimaryKey.get -> string?
+PPDS.Migration.Models.RelationshipSchema.TargetEntityPrimaryKey.set -> void
+PPDS.Migration.Models.UserMapping
+PPDS.Migration.Models.UserMapping.SourceUserId.get -> System.Guid
+PPDS.Migration.Models.UserMapping.SourceUserId.set -> void
+PPDS.Migration.Models.UserMapping.SourceUserName.get -> string?
+PPDS.Migration.Models.UserMapping.SourceUserName.set -> void
+PPDS.Migration.Models.UserMapping.TargetUserId.get -> System.Guid
+PPDS.Migration.Models.UserMapping.TargetUserId.set -> void
+PPDS.Migration.Models.UserMapping.TargetUserName.get -> string?
+PPDS.Migration.Models.UserMapping.TargetUserName.set -> void
+PPDS.Migration.Models.UserMapping.UserMapping() -> void
+PPDS.Migration.Models.UserMappingCollection
+PPDS.Migration.Models.UserMappingCollection.DefaultUserId.get -> System.Guid?
+PPDS.Migration.Models.UserMappingCollection.DefaultUserId.set -> void
+PPDS.Migration.Models.UserMappingCollection.Mappings.get -> System.Collections.Generic.Dictionary<System.Guid, PPDS.Migration.Models.UserMapping!>!
+PPDS.Migration.Models.UserMappingCollection.Mappings.set -> void
+PPDS.Migration.Models.UserMappingCollection.TryGetMappedUserId(System.Guid sourceUserId, out System.Guid targetUserId) -> bool
+PPDS.Migration.Models.UserMappingCollection.UseCurrentUserAsDefault.get -> bool
+PPDS.Migration.Models.UserMappingCollection.UseCurrentUserAsDefault.set -> void
+PPDS.Migration.Models.UserMappingCollection.UserMappingCollection() -> void
+PPDS.Migration.Progress.IProgressReporter
+PPDS.Migration.Progress.IProgressReporter.Complete(PPDS.Migration.Progress.MigrationResult! result) -> void
+PPDS.Migration.Progress.IProgressReporter.Error(System.Exception! exception, string? context = null) -> void
+PPDS.Migration.Progress.IProgressReporter.OperationName.get -> string!
+PPDS.Migration.Progress.IProgressReporter.OperationName.set -> void
+PPDS.Migration.Progress.IProgressReporter.Report(PPDS.Migration.Progress.ProgressEventArgs! args) -> void
+PPDS.Migration.Progress.IProgressReporter.Reset() -> void
+PPDS.Migration.Progress.IProgressReporter.Silent.get -> PPDS.Migration.Progress.IProgressReporter!
+PPDS.Migration.Progress.IWarningCollector
+PPDS.Migration.Progress.IWarningCollector.AddWarning(PPDS.Migration.Progress.ImportWarning! warning) -> void
+PPDS.Migration.Progress.IWarningCollector.Count.get -> int
+PPDS.Migration.Progress.IWarningCollector.GetWarnings() -> System.Collections.Generic.IReadOnlyList<PPDS.Migration.Progress.ImportWarning!>!
+PPDS.Migration.Progress.ImportExecutionContext
+PPDS.Migration.Progress.ImportExecutionContext.BypassPlugins.get -> bool
+PPDS.Migration.Progress.ImportExecutionContext.BypassPlugins.set -> void
+PPDS.Migration.Progress.ImportExecutionContext.CliVersion.get -> string!
+PPDS.Migration.Progress.ImportExecutionContext.CliVersion.set -> void
+PPDS.Migration.Progress.ImportExecutionContext.ImportExecutionContext() -> void
+PPDS.Migration.Progress.ImportExecutionContext.ImportMode.get -> string!
+PPDS.Migration.Progress.ImportExecutionContext.ImportMode.set -> void
+PPDS.Migration.Progress.ImportExecutionContext.Platform.get -> string!
+PPDS.Migration.Progress.ImportExecutionContext.Platform.set -> void
+PPDS.Migration.Progress.ImportExecutionContext.RuntimeVersion.get -> string!
+PPDS.Migration.Progress.ImportExecutionContext.RuntimeVersion.set -> void
+PPDS.Migration.Progress.ImportExecutionContext.SdkVersion.get -> string!
+PPDS.Migration.Progress.ImportExecutionContext.SdkVersion.set -> void
+PPDS.Migration.Progress.ImportExecutionContext.StripOwnerFields.get -> bool
+PPDS.Migration.Progress.ImportExecutionContext.StripOwnerFields.set -> void
+PPDS.Migration.Progress.ImportExecutionContext.UserMappingProvided.get -> bool
+PPDS.Migration.Progress.ImportExecutionContext.UserMappingProvided.set -> void
+PPDS.Migration.Progress.ImportOutputManager
+PPDS.Migration.Progress.ImportOutputManager.Dispose() -> void
+PPDS.Migration.Progress.ImportOutputManager.DisposeAsync() -> System.Threading.Tasks.ValueTask
+PPDS.Migration.Progress.ImportOutputManager.ErrorCount.get -> int
+PPDS.Migration.Progress.ImportOutputManager.ErrorsPath.get -> string!
+PPDS.Migration.Progress.ImportOutputManager.ImportOutputManager(string! basePath) -> void
+PPDS.Migration.Progress.ImportOutputManager.LogEntityError(string! entityLogicalName, int failedRecords, string! errorSummary) -> void
+PPDS.Migration.Progress.ImportOutputManager.LogEntityProgress(string! entityLogicalName, int processed, int total, double recordsPerSecond) -> void
+PPDS.Migration.Progress.ImportOutputManager.LogError(PPDS.Migration.Progress.MigrationError! error) -> void
+PPDS.Migration.Progress.ImportOutputManager.LogProgress(string! message) -> void
+PPDS.Migration.Progress.ImportOutputManager.LogTierStart(int tierNumber, string![]! entityNames) -> void
+PPDS.Migration.Progress.ImportOutputManager.ProgressPath.get -> string!
+PPDS.Migration.Progress.ImportOutputManager.SummaryPath.get -> string!
+PPDS.Migration.Progress.ImportOutputManager.WriteSummaryAsync(PPDS.Migration.Import.ImportResult! result, string? sourceFile, string? targetEnvironment, PPDS.Migration.Progress.ImportExecutionContext? executionContext = null, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task!
+PPDS.Migration.Progress.ImportWarning
+PPDS.Migration.Progress.ImportWarning.Code.get -> string!
+PPDS.Migration.Progress.ImportWarning.Code.init -> void
+PPDS.Migration.Progress.ImportWarning.Entity.get -> string?
+PPDS.Migration.Progress.ImportWarning.Entity.init -> void
+PPDS.Migration.Progress.ImportWarning.Impact.get -> string?
+PPDS.Migration.Progress.ImportWarning.Impact.init -> void
+PPDS.Migration.Progress.ImportWarning.ImportWarning() -> void
+PPDS.Migration.Progress.ImportWarning.Message.get -> string!
+PPDS.Migration.Progress.ImportWarning.Message.init -> void
+PPDS.Migration.Progress.ImportWarningCodes
+PPDS.Migration.Progress.MigrationError
+PPDS.Migration.Progress.MigrationError.Diagnostics.get -> System.Collections.Generic.IReadOnlyList<PPDS.Dataverse.BulkOperations.BatchFailureDiagnostic!>?
+PPDS.Migration.Progress.MigrationError.Diagnostics.set -> void
+PPDS.Migration.Progress.MigrationError.EntityLogicalName.get -> string?
+PPDS.Migration.Progress.MigrationError.EntityLogicalName.set -> void
+PPDS.Migration.Progress.MigrationError.ErrorCode.get -> int?
+PPDS.Migration.Progress.MigrationError.ErrorCode.set -> void
+PPDS.Migration.Progress.MigrationError.IsUnconfirmed.get -> bool
+PPDS.Migration.Progress.MigrationError.IsUnconfirmed.init -> void
+PPDS.Migration.Progress.MigrationError.Message.get -> string!
+PPDS.Migration.Progress.MigrationError.Message.set -> void
+PPDS.Migration.Progress.MigrationError.MigrationError() -> void
+PPDS.Migration.Progress.MigrationError.Phase.get -> PPDS.Migration.Progress.MigrationPhase
+PPDS.Migration.Progress.MigrationError.Phase.set -> void
+PPDS.Migration.Progress.MigrationError.RecordId.get -> System.Guid?
+PPDS.Migration.Progress.MigrationError.RecordId.set -> void
+PPDS.Migration.Progress.MigrationError.RecordIndex.get -> int?
+PPDS.Migration.Progress.MigrationError.RecordIndex.set -> void
+PPDS.Migration.Progress.MigrationError.RefusedBatch.get -> PPDS.Dataverse.BulkOperations.RefusedBatch?
+PPDS.Migration.Progress.MigrationError.RefusedBatch.set -> void
+PPDS.Migration.Progress.MigrationError.Timestamp.get -> System.DateTime
+PPDS.Migration.Progress.MigrationError.Timestamp.set -> void
+PPDS.Migration.Progress.MigrationPhase
+PPDS.Migration.Progress.MigrationPhase.Analyzing = 0 -> PPDS.Migration.Progress.MigrationPhase
+PPDS.Migration.Progress.MigrationPhase.Complete = 6 -> PPDS.Migration.Progress.MigrationPhase
+PPDS.Migration.Progress.MigrationPhase.Error = 7 -> PPDS.Migration.Progress.MigrationPhase
+PPDS.Migration.Progress.MigrationPhase.Exporting = 1 -> PPDS.Migration.Progress.MigrationPhase
+PPDS.Migration.Progress.MigrationPhase.Finalizing = 8 -> PPDS.Migration.Progress.MigrationPhase
+PPDS.Migration.Progress.MigrationPhase.Importing = 2 -> PPDS.Migration.Progress.MigrationPhase
+PPDS.Migration.Progress.MigrationPhase.ProcessingDeferredFields = 3 -> PPDS.Migration.Progress.MigrationPhase
+PPDS.Migration.Progress.MigrationPhase.ProcessingFiles = 9 -> PPDS.Migration.Progress.MigrationPhase
+PPDS.Migration.Progress.MigrationPhase.ProcessingRelationships = 5 -> PPDS.Migration.Progress.MigrationPhase
+PPDS.Migration.Progress.MigrationPhase.ProcessingStateTransitions = 4 -> PPDS.Migration.Progress.MigrationPhase
+PPDS.Migration.Progress.MigrationResult
+PPDS.Migration.Progress.MigrationResult.CreatedCount.get -> int?
+PPDS.Migration.Progress.MigrationResult.CreatedCount.set -> void
+PPDS.Migration.Progress.MigrationResult.DeferredUpdatesNotAttempted.get -> int?
+PPDS.Migration.Progress.MigrationResult.DeferredUpdatesNotAttempted.set -> void
+PPDS.Migration.Progress.MigrationResult.DeferredUpdatesUnconfirmed.get -> int?
+PPDS.Migration.Progress.MigrationResult.DeferredUpdatesUnconfirmed.set -> void
+PPDS.Migration.Progress.MigrationResult.Duration.get -> System.TimeSpan
+PPDS.Migration.Progress.MigrationResult.Duration.set -> void
+PPDS.Migration.Progress.MigrationResult.EmptyTables.get -> System.Collections.Generic.IReadOnlyList<string!>!
+PPDS.Migration.Progress.MigrationResult.EmptyTables.set -> void
+PPDS.Migration.Progress.MigrationResult.EntityFailureCount.get -> int?
+PPDS.Migration.Progress.MigrationResult.EntityFailureCount.set -> void
+PPDS.Migration.Progress.MigrationResult.Errors.get -> System.Collections.Generic.IReadOnlyList<PPDS.Migration.Progress.MigrationError!>!
+PPDS.Migration.Progress.MigrationResult.Errors.set -> void
+PPDS.Migration.Progress.MigrationResult.FailureCount.get -> int
+PPDS.Migration.Progress.MigrationResult.FailureCount.set -> void
+PPDS.Migration.Progress.MigrationResult.FilteredRecordCount.get -> int?
+PPDS.Migration.Progress.MigrationResult.FilteredRecordCount.set -> void
+PPDS.Migration.Progress.MigrationResult.M2MCount.get -> int?
+PPDS.Migration.Progress.MigrationResult.M2MCount.set -> void
+PPDS.Migration.Progress.MigrationResult.MigrationResult() -> void
+PPDS.Migration.Progress.MigrationResult.NotAttemptedCount.get -> int?
+PPDS.Migration.Progress.MigrationResult.NotAttemptedCount.set -> void
+PPDS.Migration.Progress.MigrationResult.PoolStatistics.get -> PPDS.Dataverse.Pooling.PoolStatistics?
+PPDS.Migration.Progress.MigrationResult.PoolStatistics.set -> void
+PPDS.Migration.Progress.MigrationResult.RecordsIncomplete.get -> int?
+PPDS.Migration.Progress.MigrationResult.RecordsIncomplete.set -> void
+PPDS.Migration.Progress.MigrationResult.RecordsPerSecond.get -> double
+PPDS.Migration.Progress.MigrationResult.RecordsProcessed.get -> int
+PPDS.Migration.Progress.MigrationResult.RecordsProcessed.set -> void
+PPDS.Migration.Progress.MigrationResult.RecordsUnconfirmed.get -> int?
+PPDS.Migration.Progress.MigrationResult.RecordsUnconfirmed.set -> void
+PPDS.Migration.Progress.MigrationResult.RelationshipsFailed.get -> int?
+PPDS.Migration.Progress.MigrationResult.RelationshipsFailed.set -> void
+PPDS.Migration.Progress.MigrationResult.RelationshipsSkipped.get -> int?
+PPDS.Migration.Progress.MigrationResult.RelationshipsSkipped.set -> void
+PPDS.Migration.Progress.MigrationResult.SkippedRecordCount.get -> int?
+PPDS.Migration.Progress.MigrationResult.SkippedRecordCount.set -> void
+PPDS.Migration.Progress.MigrationResult.SkippedTables.get -> System.Collections.Generic.IReadOnlyList<string!>!
+PPDS.Migration.Progress.MigrationResult.SkippedTables.set -> void
+PPDS.Migration.Progress.MigrationResult.SourceRecordCount.get -> int?
+PPDS.Migration.Progress.MigrationResult.SourceRecordCount.set -> void
+PPDS.Migration.Progress.MigrationResult.Success.get -> bool
+PPDS.Migration.Progress.MigrationResult.Success.set -> void
+PPDS.Migration.Progress.MigrationResult.SuccessCount.get -> int
+PPDS.Migration.Progress.MigrationResult.SuccessCount.set -> void
+PPDS.Migration.Progress.MigrationResult.UnresolvedLookupFailures.get -> int?
+PPDS.Migration.Progress.MigrationResult.UnresolvedLookupFailures.set -> void
+PPDS.Migration.Progress.MigrationResult.UnresolvedLookupsSkipped.get -> int?
+PPDS.Migration.Progress.MigrationResult.UnresolvedLookupsSkipped.set -> void
+PPDS.Migration.Progress.MigrationResult.UpdatedCount.get -> int?
+PPDS.Migration.Progress.MigrationResult.UpdatedCount.set -> void
+PPDS.Migration.Progress.ProgressEventArgs
+PPDS.Migration.Progress.ProgressEventArgs.Current.get -> int
+PPDS.Migration.Progress.ProgressEventArgs.Current.set -> void
+PPDS.Migration.Progress.ProgressEventArgs.CurrentEntityIndex.get -> int?
+PPDS.Migration.Progress.ProgressEventArgs.CurrentEntityIndex.set -> void
+PPDS.Migration.Progress.ProgressEventArgs.Entity.get -> string?
+PPDS.Migration.Progress.ProgressEventArgs.Entity.set -> void
+PPDS.Migration.Progress.ProgressEventArgs.ErrorSamples.get -> System.Collections.Generic.IReadOnlyList<PPDS.Migration.Progress.MigrationError!>?
+PPDS.Migration.Progress.ProgressEventArgs.ErrorSamples.set -> void
+PPDS.Migration.Progress.ProgressEventArgs.EstimatedRemaining.get -> System.TimeSpan?
+PPDS.Migration.Progress.ProgressEventArgs.EstimatedRemaining.set -> void
+PPDS.Migration.Progress.ProgressEventArgs.FailureCount.get -> int
+PPDS.Migration.Progress.ProgressEventArgs.FailureCount.set -> void
+PPDS.Migration.Progress.ProgressEventArgs.Field.get -> string?
+PPDS.Migration.Progress.ProgressEventArgs.Field.set -> void
+PPDS.Migration.Progress.ProgressEventArgs.FilterApplied.get -> bool
+PPDS.Migration.Progress.ProgressEventArgs.FilterApplied.set -> void
+PPDS.Migration.Progress.ProgressEventArgs.FilterDescription.get -> string?
+PPDS.Migration.Progress.ProgressEventArgs.FilterDescription.set -> void
+PPDS.Migration.Progress.ProgressEventArgs.Message.get -> string?
+PPDS.Migration.Progress.ProgressEventArgs.Message.set -> void
+PPDS.Migration.Progress.ProgressEventArgs.OverallPercentComplete.get -> double
+PPDS.Migration.Progress.ProgressEventArgs.OverallProcessed.get -> long?
+PPDS.Migration.Progress.ProgressEventArgs.OverallProcessed.set -> void
+PPDS.Migration.Progress.ProgressEventArgs.OverallTotal.get -> long?
+PPDS.Migration.Progress.ProgressEventArgs.OverallTotal.set -> void
+PPDS.Migration.Progress.ProgressEventArgs.PercentComplete.get -> double
+PPDS.Migration.Progress.ProgressEventArgs.Phase.get -> PPDS.Migration.Progress.MigrationPhase
+PPDS.Migration.Progress.ProgressEventArgs.Phase.set -> void
+PPDS.Migration.Progress.ProgressEventArgs.ProgressEventArgs() -> void
+PPDS.Migration.Progress.ProgressEventArgs.RecordsPerSecond.get -> double?
+PPDS.Migration.Progress.ProgressEventArgs.RecordsPerSecond.set -> void
+PPDS.Migration.Progress.ProgressEventArgs.Relationship.get -> string?
+PPDS.Migration.Progress.ProgressEventArgs.Relationship.set -> void
+PPDS.Migration.Progress.ProgressEventArgs.SuccessCount.get -> int
+PPDS.Migration.Progress.ProgressEventArgs.SuccessCount.set -> void
+PPDS.Migration.Progress.ProgressEventArgs.TierNumber.get -> int?
+PPDS.Migration.Progress.ProgressEventArgs.TierNumber.set -> void
+PPDS.Migration.Progress.ProgressEventArgs.Timestamp.get -> System.DateTime
+PPDS.Migration.Progress.ProgressEventArgs.Timestamp.set -> void
+PPDS.Migration.Progress.ProgressEventArgs.Total.get -> int
+PPDS.Migration.Progress.ProgressEventArgs.Total.set -> void
+PPDS.Migration.Progress.ProgressEventArgs.TotalEntities.get -> int?
+PPDS.Migration.Progress.ProgressEventArgs.TotalEntities.set -> void
+PPDS.Migration.Progress.ProgressEventArgs.TotalTiers.get -> int?
+PPDS.Migration.Progress.ProgressEventArgs.TotalTiers.set -> void
+PPDS.Migration.Schema.EntityInfo
+PPDS.Migration.Schema.EntityInfo.DisplayName.get -> string!
+PPDS.Migration.Schema.EntityInfo.DisplayName.set -> void
+PPDS.Migration.Schema.EntityInfo.EntityInfo() -> void
+PPDS.Migration.Schema.EntityInfo.IsCustomEntity.get -> bool
+PPDS.Migration.Schema.EntityInfo.IsCustomEntity.set -> void
+PPDS.Migration.Schema.EntityInfo.LogicalName.get -> string!
+PPDS.Migration.Schema.EntityInfo.LogicalName.set -> void
+PPDS.Migration.Schema.EntityInfo.ObjectTypeCode.get -> int
+PPDS.Migration.Schema.EntityInfo.ObjectTypeCode.set -> void
+PPDS.Migration.Schema.ISchemaGenerator
+PPDS.Migration.Schema.ISchemaGenerator.GenerateAsync(System.Collections.Generic.IEnumerable<string!>! entityLogicalNames, PPDS.Migration.Schema.SchemaGeneratorOptions? options = null, PPDS.Migration.Progress.IProgressReporter? progress = null, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<PPDS.Migration.Models.MigrationSchema!>!
+PPDS.Migration.Schema.ISchemaGenerator.GetAvailableEntitiesAsync(System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<System.Collections.Generic.IReadOnlyList<PPDS.Migration.Schema.EntityInfo!>!>!
+PPDS.Migration.Schema.SchemaGeneratorOptions
+PPDS.Migration.Schema.SchemaGeneratorOptions.CustomFieldsOnly.get -> bool
+PPDS.Migration.Schema.SchemaGeneratorOptions.CustomFieldsOnly.set -> void
+PPDS.Migration.Schema.SchemaGeneratorOptions.DisablePluginsByDefault.get -> bool
+PPDS.Migration.Schema.SchemaGeneratorOptions.DisablePluginsByDefault.set -> void
+PPDS.Migration.Schema.SchemaGeneratorOptions.EntityFilters.get -> System.Collections.Generic.IReadOnlyDictionary<string!, string!>?
+PPDS.Migration.Schema.SchemaGeneratorOptions.EntityFilters.set -> void
+PPDS.Migration.Schema.SchemaGeneratorOptions.ExcludeAttributes.get -> System.Collections.Generic.IReadOnlyList<string!>?
+PPDS.Migration.Schema.SchemaGeneratorOptions.ExcludeAttributes.set -> void
+PPDS.Migration.Schema.SchemaGeneratorOptions.IncludeAllFields.get -> bool
+PPDS.Migration.Schema.SchemaGeneratorOptions.IncludeAllFields.set -> void
+PPDS.Migration.Schema.SchemaGeneratorOptions.IncludeAttributes.get -> System.Collections.Generic.IReadOnlyList<string!>?
+PPDS.Migration.Schema.SchemaGeneratorOptions.IncludeAttributes.set -> void
+PPDS.Migration.Schema.SchemaGeneratorOptions.IncludeAuditFields.get -> bool
+PPDS.Migration.Schema.SchemaGeneratorOptions.IncludeAuditFields.set -> void
+PPDS.Migration.Schema.SchemaGeneratorOptions.SchemaGeneratorOptions() -> void
+PPDS.Migration.Schema.SchemaGeneratorOptions.ShouldIncludeAttribute(string! attributeName, bool isPrimaryKey) -> bool
+const PPDS.Migration.Export.ExportWarningCodes.CountFailedSequentialFallback = "COUNT_FAILED_SEQUENTIAL_FALLBACK" -> string!
+const PPDS.Migration.Formats.ArchiveValueFormatException.Code = "Validation.ArchiveValueInvalid" -> string!
+const PPDS.Migration.Formats.SchemaAttributeException.Code = "Validation.SchemaAttributeInvalid" -> string!
+const PPDS.Migration.Progress.ImportWarningCodes.BulkNotSupported = "BULK_NOT_SUPPORTED" -> string!
+const PPDS.Migration.Progress.ImportWarningCodes.ColumnSkipped = "COLUMN_SKIPPED" -> string!
+const PPDS.Migration.Progress.ImportWarningCodes.DefaultOnCreate = "DEFAULT_ON_CREATE" -> string!
+const PPDS.Migration.Progress.ImportWarningCodes.InactiveInTarget = "INACTIVE_IN_TARGET" -> string!
+const PPDS.Migration.Progress.ImportWarningCodes.LaterPhasesSkipped = "LATER_PHASES_SKIPPED" -> string!
+const PPDS.Migration.Progress.ImportWarningCodes.PluginReenableFailed = "PLUGIN_REENABLE_FAILED" -> string!
+const PPDS.Migration.Progress.ImportWarningCodes.ReferencesNotSent = "REFERENCES_NOT_SENT" -> string!
+const PPDS.Migration.Progress.ImportWarningCodes.RoleMappingSkipped = "ROLE_MAPPING_SKIPPED" -> string!
+const PPDS.Migration.Progress.ImportWarningCodes.SchemaMismatch = "SCHEMA_MISMATCH" -> string!
+const PPDS.Migration.Progress.ImportWarningCodes.SkipUpdateIgnored = "SKIP_UPDATE_IGNORED" -> string!
+const PPDS.Migration.Progress.ImportWarningCodes.SourceSkipped = "LINK_SOURCE_SKIPPED" -> string!
+const PPDS.Migration.Progress.ImportWarningCodes.StateNotSet = "STATE_NOT_SET" -> string!
+const PPDS.Migration.Progress.ImportWarningCodes.TablesNotStarted = "TABLES_NOT_STARTED" -> string!
+const PPDS.Migration.Progress.ImportWarningCodes.TeamReferenceNotImported = "TEAM_REFERENCE_NOT_IMPORTED" -> string!
+const PPDS.Migration.Progress.ImportWarningCodes.UnresolvedLookupSkipped = "UNRESOLVED_LOOKUP_SKIPPED" -> string!
+const PPDS.Migration.Progress.ImportWarningCodes.UserMappingFallback = "USER_MAPPING_FALLBACK" -> string!
+override PPDS.Migration.Import.FieldValidity.GetHashCode() -> int
+override PPDS.Migration.Models.CircularReference.ToString() -> string!
+override PPDS.Migration.Models.DeferredField.ToString() -> string!
+override PPDS.Migration.Models.DependencyEdge.ToString() -> string!
+override PPDS.Migration.Models.EntityNode.ToString() -> string!
+override PPDS.Migration.Models.EntitySchema.ToString() -> string!
+override PPDS.Migration.Models.FieldSchema.ToString() -> string!
+override PPDS.Migration.Models.ImportTier.ToString() -> string!
+override PPDS.Migration.Models.RelationshipSchema.ToString() -> string!
+static PPDS.Migration.DependencyInjection.ServiceCollectionExtensions.AddDataverseMigration(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services) -> Microsoft.Extensions.DependencyInjection.IServiceCollection!
+static PPDS.Migration.DependencyInjection.ServiceCollectionExtensions.AddDataverseMigration(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services, System.Action<PPDS.Migration.DependencyInjection.MigrationOptions!>? configure = null) -> Microsoft.Extensions.DependencyInjection.IServiceCollection!
+static PPDS.Migration.Import.FieldValidity.operator !=(PPDS.Migration.Import.FieldValidity left, PPDS.Migration.Import.FieldValidity right) -> bool
+static PPDS.Migration.Import.FieldValidity.operator ==(PPDS.Migration.Import.FieldValidity left, PPDS.Migration.Import.FieldValidity right) -> bool
+~override PPDS.Migration.Import.FieldValidity.Equals(object obj) -> bool
+~override PPDS.Migration.Import.FieldValidity.ToString() -> string

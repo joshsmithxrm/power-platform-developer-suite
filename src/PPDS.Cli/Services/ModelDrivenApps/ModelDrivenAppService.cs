@@ -20,13 +20,11 @@ namespace PPDS.Cli.Services.ModelDrivenApps;
 /// </summary>
 public sealed class ModelDrivenAppService : IModelDrivenAppService
 {
-    private readonly IShakedownGuard _shakedown;
     private readonly IDataverseConnectionPool _pool;
     private readonly ICachedMetadataProvider _metadata;
     private readonly SitemapXmlValidator _validator;
     private readonly ILogger<ModelDrivenAppService> _logger;
-    private readonly IEnvironmentConfigService _envConfig;
-    private readonly ResolvedConnectionInfo _connectionInfo;
+    private readonly IEnvironmentConfirmationService _confirmation;
 
     private const int ComponentTypeEntity = 1;
     private const int ComponentTypeView = 26;
@@ -42,41 +40,24 @@ public sealed class ModelDrivenAppService : IModelDrivenAppService
     /// Initializes a new instance of the <see cref="ModelDrivenAppService"/> class.
     /// </summary>
     public ModelDrivenAppService(
-        IShakedownGuard shakedown,
         IDataverseConnectionPool pool,
         ICachedMetadataProvider metadata,
         SitemapXmlValidator validator,
         ILogger<ModelDrivenAppService> logger,
-        IEnvironmentConfigService envConfig,
-        ResolvedConnectionInfo connectionInfo)
+        IEnvironmentConfirmationService confirmation)
     {
-        _shakedown = shakedown ?? throw new ArgumentNullException(nameof(shakedown));
         _pool = pool ?? throw new ArgumentNullException(nameof(pool));
         _metadata = metadata ?? throw new ArgumentNullException(nameof(metadata));
         _validator = validator ?? throw new ArgumentNullException(nameof(validator));
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
-        _envConfig = envConfig ?? throw new ArgumentNullException(nameof(envConfig));
-        _connectionInfo = connectionInfo ?? throw new ArgumentNullException(nameof(connectionInfo));
+        _confirmation = confirmation ?? throw new ArgumentNullException(nameof(confirmation));
     }
 
     // ── Production write protection (issue #1195) ───────────────────────────────
 
-    /// <summary>
-    /// Mirrors the <c>ppds api request</c> guard for SDK-based writes: blocks a mutating operation on a
-    /// Production-flagged environment unless the caller passed --confirm. Protection-level resolution is
-    /// shared with the api-request path via <see cref="WriteProtectionResolver"/> (no divergent copy).
-    /// </summary>
-    private async Task EnsureWriteAllowedAsync(bool confirm, CancellationToken ct)
-    {
-        _shakedown.EnsureCanMutate("modeldrivenapps.modify");
-        var config = await _envConfig.GetConfigAsync(_connectionInfo.EnvironmentUrl, ct);
-        if (WebApiWriteGuard.IsBlocked(WriteProtectionResolver.ResolveForConfirmation(config), confirm))
-        {
-            throw new PpdsException(
-                ModelDrivenAppErrorCodes.WriteBlockedOnProduction,
-                WebApiWriteGuard.DescribeBlocked(_connectionInfo.EnvironmentUrl, WriteProtectionResolver.ExplainMissingType(config)));
-        }
-    }
+    /// <summary>Refuses a write to a protected environment that was not confirmed (#1195, #1015).</summary>
+    private Task EnsureWriteAllowedAsync(CancellationToken ct)
+        => _confirmation.EnsureConfirmedAsync("modeldrivenapps.modify", cancellationToken: ct);
 
     /// <inheritdoc />
     public async Task<IReadOnlyList<ModelDrivenAppSummary>> ListAppsAsync(CancellationToken ct)
@@ -123,6 +104,8 @@ public sealed class ModelDrivenAppService : IModelDrivenAppService
 
         var (appModuleId, _) = await ResolveAppAsync(appName, client, ct);
 
+        // An app that was never published has no published record, so a plain RetrieveMultiple does not return it, as
+        // ResolveAppRecordAsync explains. The publisher is read on its own: it is not a publishable table.
         var query = new QueryExpression("appmodule")
         {
             ColumnSet = new ColumnSet("appmoduleid", "name", "uniquename", "description", "publisherid"),
@@ -130,24 +113,36 @@ public sealed class ModelDrivenAppService : IModelDrivenAppService
         };
         query.Criteria.AddCondition("appmoduleid", ConditionOperator.Equal, appModuleId);
 
-        var publisherLink = query.AddLink("publisher", "publisherid", "publisherid", JoinOperator.LeftOuter);
-        publisherLink.EntityAlias = "pub";
-        publisherLink.Columns.AddColumn("friendlyname");
-
-        EntityCollection appResult;
+        Entity? appEntity;
+        string? publisherName = null;
         try
         {
-            appResult = await client.RetrieveMultipleAsync(query, ct);
+            var request = new RetrieveUnpublishedMultipleRequest { Query = query };
+            var response = (RetrieveUnpublishedMultipleResponse)await client.ExecuteAsync(request, ct);
+            appEntity = response.EntityCollection.Entities.FirstOrDefault();
+
+            if (appEntity?.GetAttributeValue<EntityReference>("publisherid") is { } publisher)
+            {
+                var publisherQuery = new QueryExpression("publisher")
+                {
+                    ColumnSet = new ColumnSet("friendlyname"),
+                    TopCount = 1
+                };
+                publisherQuery.Criteria.AddCondition("publisherid", ConditionOperator.Equal, publisher.Id);
+                var publishers = await client.RetrieveMultipleAsync(publisherQuery, ct);
+                publisherName = publishers.Entities.FirstOrDefault()?.GetAttributeValue<string>("friendlyname");
+            }
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
             throw new PpdsException(ModelDrivenAppErrorCodes.GetFailed, $"Failed to retrieve details for app '{appName}'.", ex);
         }
 
-        var appEntity = appResult.Entities.FirstOrDefault()
-            ?? throw new PpdsException(ModelDrivenAppErrorCodes.AppNotFound, $"App '{appName}' not found.");
+        if (appEntity == null)
+        {
+            throw new PpdsException(ModelDrivenAppErrorCodes.AppNotFound, $"App '{appName}' not found.");
+        }
 
-        var publisherName = appEntity.GetAttributeValue<AliasedValue>("pub.friendlyname")?.Value as string;
         var description = appEntity.GetAttributeValue<string>("description");
 
         var counts = await GetComponentCountsForAppAsync(client, appModuleId, ct);
@@ -214,12 +209,12 @@ public sealed class ModelDrivenAppService : IModelDrivenAppService
         progress?.ReportPhase("Updating sitemap", appName);
 
         await using var client = await _pool.GetClientAsync(cancellationToken: ct);
-        var (appModuleId, uniqueName) = await ResolveAppAsync(appName, client, ct);
-        await EnsureWriteAllowedAsync(options.Confirm, ct);
+        var (appModuleId, displayName, uniqueName) = await ResolveAppRecordAsync(appName, client, ct);
+        await EnsureWriteAllowedAsync(ct);
         var sitemapId = await GetSitemapIdAsync(client, appModuleId, ct);
 
-        var (_, rowVersion) = await ReadSitemapForWriteAsync(client, sitemapId, ct);
-        await PatchSitemapAsync(client, sitemapId, xml, rowVersion, ct);
+        var (_, rowVersion, hasName) = await ReadSitemapForWriteAsync(client, sitemapId, ct);
+        await PatchSitemapAsync(client, sitemapId, xml, rowVersion, hasName ? null : SitemapName(displayName, uniqueName), ct);
 
         if (options.Solution != null)
         {
@@ -241,12 +236,12 @@ public sealed class ModelDrivenAppService : IModelDrivenAppService
         var entityLookup = entitySummaries.ToDictionary(e => e.LogicalName, StringComparer.OrdinalIgnoreCase);
 
         await using var client = await _pool.GetClientAsync(cancellationToken: ct);
-        var (appModuleId, uniqueName) = await ResolveAppAsync(appName, client, ct);
-        await EnsureWriteAllowedAsync(options.Confirm, ct);
+        var (appModuleId, displayName, uniqueName) = await ResolveAppRecordAsync(appName, client, ct);
+        await EnsureWriteAllowedAsync(ct);
         var existingSitemapId = await TryGetSitemapIdAsync(client, appModuleId, ct);
-        var (sitemapXml, rowVersion) = existingSitemapId.HasValue
+        var (sitemapXml, rowVersion, hasName) = existingSitemapId.HasValue
             ? await ReadSitemapForWriteAsync(client, existingSitemapId.Value, ct)
-            : ("<SiteMap />", null);
+            : ("<SiteMap />", null, false);
 
         var doc = XDocument.Parse(sitemapXml);
         var siteMapEl = doc.Root!;
@@ -348,13 +343,14 @@ public sealed class ModelDrivenAppService : IModelDrivenAppService
         if (existingSitemapId.HasValue)
         {
             progress?.ReportPhase("Updating sitemap");
-            await PatchSitemapAsync(client, existingSitemapId.Value, updatedXml, rowVersion, ct);
+            await PatchSitemapAsync(client, existingSitemapId.Value, updatedXml, rowVersion,
+                hasName ? null : SitemapName(displayName, uniqueName), ct);
             sitemapId = existingSitemapId.Value;
         }
         else
         {
             progress?.ReportPhase("Creating sitemap");
-            sitemapId = await CreateSitemapForAppAsync(client, appModuleId, uniqueName, updatedXml, ct);
+            sitemapId = await CreateSitemapForAppAsync(client, appModuleId, displayName, uniqueName, updatedXml, ct);
         }
 
         if (entityComponents.Count > 0)
@@ -380,23 +376,25 @@ public sealed class ModelDrivenAppService : IModelDrivenAppService
         progress?.ReportPhase("Loading app", appName);
 
         await using var client = await _pool.GetClientAsync(cancellationToken: ct);
-        var (appModuleId, uniqueName) = await ResolveAppAsync(appName, client, ct);
-        await EnsureWriteAllowedAsync(options.Confirm, ct);
+        var (appModuleId, displayName, uniqueName) = await ResolveAppRecordAsync(appName, client, ct);
+        await EnsureWriteAllowedAsync(ct);
         var sitemapId = await GetSitemapIdAsync(client, appModuleId, ct);
-        var (sitemapXml, rowVersion) = await ReadSitemapForWriteAsync(client, sitemapId, ct);
+        var (sitemapXml, rowVersion, hasName) = await ReadSitemapForWriteAsync(client, sitemapId, ct);
 
         var doc = XDocument.Parse(sitemapXml);
-        var subAreaEl = doc.Descendants("SubArea")
-            .FirstOrDefault(s => string.Equals(s.Attribute("Entity")?.Value, entity, StringComparison.OrdinalIgnoreCase));
+        // The navigation can list a table more than once, for example under two areas.
+        var subAreaEls = doc.Descendants("SubArea")
+            .Where(s => string.Equals(s.Attribute("Entity")?.Value, entity, StringComparison.OrdinalIgnoreCase))
+            .ToList();
 
-        if (subAreaEl != null)
+        if (subAreaEls.Count > 0)
         {
-            subAreaEl.Remove();
+            subAreaEls.ForEach(s => s.Remove());
             var updatedXml = doc.ToString(SaveOptions.DisableFormatting);
             _validator.Validate(XDocument.Parse(updatedXml));
 
             progress?.ReportPhase("Updating sitemap");
-            await PatchSitemapAsync(client, sitemapId, updatedXml, rowVersion, ct);
+            await PatchSitemapAsync(client, sitemapId, updatedXml, rowVersion, hasName ? null : SitemapName(displayName, uniqueName), ct);
         }
 
         progress?.ReportPhase("Removing components");
@@ -411,7 +409,7 @@ public sealed class ModelDrivenAppService : IModelDrivenAppService
             throw new PpdsException(code,
                 $"Table '{entity}' is no longer in the sitemap, but some of its components may still be in app '{appName}'. Run the command again to remove them. {ex.Message}", ex);
         }
-        if (subAreaEl == null && !removedComponents)
+        if (subAreaEls.Count == 0 && !removedComponents)
             throw new PpdsException(ModelDrivenAppErrorCodes.EntityNotInApp, $"Table '{entity}' is not in app '{appName}'.");
 
         if (options.Solution != null)
@@ -432,7 +430,7 @@ public sealed class ModelDrivenAppService : IModelDrivenAppService
 
         await using var client = await _pool.GetClientAsync(cancellationToken: ct);
         var (appModuleId, uniqueName) = await ResolveAppAsync(appName, client, ct);
-        await EnsureWriteAllowedAsync(options.Confirm, ct);
+        await EnsureWriteAllowedAsync(ct);
 
         await EnsureEntityInSitemapAsync(client, appModuleId, entity, appName, ct);
 
@@ -464,7 +462,7 @@ public sealed class ModelDrivenAppService : IModelDrivenAppService
 
         await using var client = await _pool.GetClientAsync(cancellationToken: ct);
         var (appModuleId, uniqueName) = await ResolveAppAsync(appName, client, ct);
-        await EnsureWriteAllowedAsync(options.Confirm, ct);
+        await EnsureWriteAllowedAsync(ct);
 
         await EnsureEntityInSitemapAsync(client, appModuleId, entity, appName, ct);
 
@@ -496,7 +494,7 @@ public sealed class ModelDrivenAppService : IModelDrivenAppService
 
         await using var client = await _pool.GetClientAsync(cancellationToken: ct);
         var (appModuleId, uniqueName) = await ResolveAppAsync(appName, client, ct);
-        await EnsureWriteAllowedAsync(options.Confirm, ct);
+        await EnsureWriteAllowedAsync(ct);
 
         await EnsureEntityInSitemapAsync(client, appModuleId, entity, appName, ct);
 
@@ -567,17 +565,17 @@ public sealed class ModelDrivenAppService : IModelDrivenAppService
                 throw new PpdsException(ModelDrivenAppErrorCodes.CopilotAppUnsupported,
                     $"App '{appName}' does not support the model-driven app assistant agent: {eligibilityReason} " +
                     "See https://learn.microsoft.com/en-us/power-apps/maker/model-driven-apps/add-app-assistant-agent (Limitations). " +
-                    "Re-run with --force to wire it anyway.");
+                    "Re-run with --ignore-eligibility to wire it anyway.");
             }
 
             forced = true;
             // Surface the override on stderr (command) and the daemon/RPC log.
             _logger.LogWarning(
-                "add-copilot eligibility check overridden by --force for app '{App}': {Reason}", appName, eligibilityReason);
+                "add-copilot eligibility check overridden by --ignore-eligibility for app '{App}': {Reason}", appName, eligibilityReason);
         }
 
-        // Production write protection (issue #1195): block on a Production-flagged env without --confirm.
-        await EnsureWriteAllowedAsync(options.Confirm, ct);
+        // A protected environment has to be confirmed first (#1195, #1015).
+        await EnsureWriteAllowedAsync(ct);
 
         progress?.ReportPhase("Wiring Copilot", botName);
         Guid appElementId;
@@ -628,8 +626,8 @@ public sealed class ModelDrivenAppService : IModelDrivenAppService
                 bindings[0].AppElementId, bindings[0].UniqueName, DryRun: true, Published: false);
         }
 
-        // Production write protection (issue #1195): block on a Production-flagged env without --confirm.
-        await EnsureWriteAllowedAsync(options.Confirm, ct);
+        // A protected environment has to be confirmed first (#1195, #1015).
+        await EnsureWriteAllowedAsync(ct);
 
         progress?.ReportPhase("Removing Copilot", botName);
         foreach (var binding in bindings)
@@ -748,8 +746,7 @@ public sealed class ModelDrivenAppService : IModelDrivenAppService
         // so both draft and published apps are visible. Filter server-side to avoid over-fetching.
         var query = new QueryExpression("appmodule")
         {
-            ColumnSet = new ColumnSet("appmoduleid", "uniquename", "name"),
-            TopCount = 1
+            ColumnSet = new ColumnSet("appmoduleid", "uniquename", "name")
         };
 
         var nameFilter = new FilterExpression(LogicalOperator.Or);
@@ -769,13 +766,31 @@ public sealed class ModelDrivenAppService : IModelDrivenAppService
             throw new PpdsException(ModelDrivenAppErrorCodes.GetFailed, $"Failed to resolve app '{appName}'.", ex);
         }
 
-        var match = result.Entities.FirstOrDefault();
+        var matches = result.Entities.DistinctBy(e => e.GetAttributeValue<Guid>("appmoduleid")).ToList();
 
-        if (match == null)
+        if (matches.Count == 0)
         {
             throw new PpdsException(ModelDrivenAppErrorCodes.AppNotFound,
                 $"Model-driven app '{appName}' not found. Run 'ppds model-driven-app list' to see available apps.");
         }
+
+        // Display names are not unique, and one app's display name can be another app's unique name.
+        var byUniqueName = matches
+            .Where(e => string.Equals(e.GetAttributeValue<string>("uniquename"), appName, StringComparison.OrdinalIgnoreCase))
+            .ToList();
+        if (byUniqueName.Count == 1)
+        {
+            matches = byUniqueName;
+        }
+
+        if (matches.Count > 1)
+        {
+            var candidates = matches.Select(e => e.GetAttributeValue<string>("uniquename")).Order(StringComparer.OrdinalIgnoreCase);
+            throw new PpdsException(ModelDrivenAppErrorCodes.AppAmbiguous,
+                $"More than one model-driven app matches '{appName}'. Use its unique name. Candidates: {string.Join(", ", candidates)}.");
+        }
+
+        var match = matches[0];
 
         return (
             match.GetAttributeValue<Guid>("appmoduleid"),
@@ -888,7 +903,7 @@ public sealed class ModelDrivenAppService : IModelDrivenAppService
 
     // Known first-party / template apps that do not support the model-driven app assistant agent (#1192).
     // Matched case-insensitively against the app display name AND unique name. The support matrix changes,
-    // so this is best-effort and bypassable with --force; Microsoft's doc remains the source of truth.
+    // so this is best-effort and bypassable with --ignore-eligibility; Microsoft's doc remains the source of truth.
     // More specific tokens precede their substrings so the reported reason names the closest match.
     // Ref: https://learn.microsoft.com/en-us/power-apps/maker/model-driven-apps/add-app-assistant-agent
     private static readonly string[] UnsupportedAppTokens =
@@ -1161,7 +1176,10 @@ public sealed class ModelDrivenAppService : IModelDrivenAppService
         }
     }
 
-    private async Task<Guid> CreateSitemapForAppAsync(IPooledClient client, Guid appModuleId, string appUniqueName, string sitemapXml, CancellationToken ct)
+    private static string SitemapName(string appName, string appUniqueName) =>
+        string.IsNullOrWhiteSpace(appName) ? appUniqueName : appName;
+
+    private async Task<Guid> CreateSitemapForAppAsync(IPooledClient client, Guid appModuleId, string appName, string appUniqueName, string sitemapXml, CancellationToken ct)
     {
         if (string.IsNullOrEmpty(appUniqueName))
         {
@@ -1175,6 +1193,8 @@ public sealed class ModelDrivenAppService : IModelDrivenAppService
             // it this way means a subsequent run finds it via Tier 2 instead of creating a second
             // sitemap, which Dataverse rejects with "App can't have multiple site maps" (0x80050111).
             ["sitemapnameunique"] = appUniqueName,
+            // Dataverse accepts and exports a sitemap without a name, but refuses to import it (GH #2406).
+            ["sitemapname"] = SitemapName(appName, appUniqueName),
             ["sitemapxml"] = sitemapXml
         };
 
@@ -1198,7 +1218,7 @@ public sealed class ModelDrivenAppService : IModelDrivenAppService
         return (await FetchSitemapXmlByIdAsync(client, sitemapId, ct, unpublished)).Xml;
     }
 
-    private async Task<(string Xml, string? RowVersion)> ReadSitemapForWriteAsync(IPooledClient client, Guid sitemapId, CancellationToken ct)
+    private async Task<(string Xml, string? RowVersion, bool HasName)> ReadSitemapForWriteAsync(IPooledClient client, Guid sitemapId, CancellationToken ct)
     {
         Entity? version;
         try
@@ -1211,10 +1231,10 @@ public sealed class ModelDrivenAppService : IModelDrivenAppService
         }
 
         var draft = await FetchSitemapXmlByIdAsync(client, sitemapId, ct, unpublished: true);
-        return (draft.Xml, version is null ? draft.RowVersion : version.RowVersion);
+        return (draft.Xml, version is null ? draft.RowVersion : version.RowVersion, draft.HasName);
     }
 
-    private async Task<(string Xml, string? RowVersion)> FetchSitemapXmlByIdAsync(IPooledClient client, Guid sitemapId, CancellationToken ct, bool unpublished = false)
+    private async Task<(string Xml, string? RowVersion, bool HasName)> FetchSitemapXmlByIdAsync(IPooledClient client, Guid sitemapId, CancellationToken ct, bool unpublished = false)
     {
         Entity sitemap;
         try
@@ -1224,7 +1244,7 @@ public sealed class ModelDrivenAppService : IModelDrivenAppService
                 // RetrieveUnpublished is not supported for sitemap entities; use RetrieveUnpublishedMultiple instead.
                 var query = new QueryExpression("sitemap")
                 {
-                    ColumnSet = new ColumnSet("sitemapxml", "versionnumber"),
+                    ColumnSet = new ColumnSet("sitemapxml", "sitemapname", "versionnumber"),
                     TopCount = 1
                 };
                 query.Criteria.AddCondition("sitemapid", ConditionOperator.Equal, sitemapId);
@@ -1232,11 +1252,11 @@ public sealed class ModelDrivenAppService : IModelDrivenAppService
                 var multipleRequest = new RetrieveUnpublishedMultipleRequest { Query = query };
                 var multipleResponse = (RetrieveUnpublishedMultipleResponse)await client.ExecuteAsync(multipleRequest, ct);
                 sitemap = multipleResponse.EntityCollection.Entities.FirstOrDefault()
-                    ?? throw new InvalidOperationException($"Sitemap record {sitemapId} not found.");
+                    ?? throw new PpdsException(ModelDrivenAppErrorCodes.GetFailed, $"Sitemap record {sitemapId} not found.");
             }
             else
             {
-                sitemap = await client.RetrieveAsync("sitemap", sitemapId, new ColumnSet("sitemapxml"), ct);
+                sitemap = await client.RetrieveAsync("sitemap", sitemapId, new ColumnSet("sitemapxml", "sitemapname"), ct);
             }
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
@@ -1244,15 +1264,19 @@ public sealed class ModelDrivenAppService : IModelDrivenAppService
             throw new PpdsException(ModelDrivenAppErrorCodes.GetFailed, "Failed to retrieve sitemap XML.", ex);
         }
 
-        return (sitemap.GetAttributeValue<string>("sitemapxml") ?? "<SiteMap />", sitemap.RowVersion);
+        return (sitemap.GetAttributeValue<string>("sitemapxml") ?? "<SiteMap />", sitemap.RowVersion,
+            !string.IsNullOrWhiteSpace(sitemap.GetAttributeValue<string>("sitemapname")));
     }
 
-    private async Task PatchSitemapAsync(IPooledClient client, Guid sitemapId, string xml, string? rowVersion, CancellationToken ct)
+    private async Task PatchSitemapAsync(IPooledClient client, Guid sitemapId, string xml, string? rowVersion, string? missingName, CancellationToken ct)
     {
         var update = new Entity("sitemap", sitemapId)
         {
             ["sitemapxml"] = xml
         };
+        // PPDS once created sitemaps without a name. A solution with one cannot be imported (GH #2406).
+        if (missingName is not null)
+            update["sitemapname"] = missingName;
         try
         {
             await ConditionalUpdate.SendAsync(client, update, rowVersion, "sitemap", ModelDrivenAppErrorCodes.StaleDraft, ct);
@@ -1335,10 +1359,10 @@ public sealed class ModelDrivenAppService : IModelDrivenAppService
         var appIdArray = appModuleIds.Select(id => (object)id).ToArray();
         appLink.LinkCriteria.AddCondition("appmoduleid", ConditionOperator.In, appIdArray);
 
-        EntityCollection result;
+        List<Entity> components;
         try
         {
-            result = await client.RetrieveMultipleAsync(query, ct);
+            components = await RetrieveAllComponentsAsync(client, query, ct);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
@@ -1346,7 +1370,7 @@ public sealed class ModelDrivenAppService : IModelDrivenAppService
         }
 
         var counts = new Dictionary<Guid, Dictionary<int, int>>();
-        foreach (var e in result.Entities)
+        foreach (var e in components)
         {
             if (e.GetAttributeValue<AliasedValue>("am.appmoduleid")?.Value is not Guid appId)
             {
@@ -1380,19 +1404,36 @@ public sealed class ModelDrivenAppService : IModelDrivenAppService
         var appLink = query.AddLink("appmodule", "appmoduleidunique", "appmoduleidunique", JoinOperator.Inner);
         appLink.LinkCriteria.AddCondition("appmoduleid", ConditionOperator.Equal, appModuleId);
 
-        EntityCollection result;
+        List<Entity> components;
         try
         {
-            result = await client.RetrieveMultipleAsync(query, ct);
+            components = await RetrieveAllComponentsAsync(client, query, ct);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
             throw new PpdsException(ModelDrivenAppErrorCodes.GetFailed, "Failed to retrieve component counts.", ex);
         }
 
-        return result.Entities
+        return components
             .GroupBy(e => e.GetAttributeValue<OptionSetValue>("componenttype")?.Value ?? 0)
             .ToDictionary(g => g.Key, g => g.Count());
+    }
+
+    // Dataverse returns at most 5,000 rows per page.
+    private static async Task<List<Entity>> RetrieveAllComponentsAsync(IPooledClient client, QueryExpression query, CancellationToken ct)
+    {
+        query.AddOrder("appmodulecomponentid", OrderType.Ascending);
+        query.PageInfo = new PagingInfo { Count = 5000, PageNumber = 1 };
+        var records = new List<Entity>();
+        while (true)
+        {
+            ct.ThrowIfCancellationRequested();
+            var page = await client.RetrieveMultipleAsync(query, ct);
+            records.AddRange(page.Entities);
+            if (!page.MoreRecords) return records;
+            query.PageInfo.PageNumber++;
+            query.PageInfo.PagingCookie = page.PagingCookie;
+        }
     }
 
     private static SitemapStructure ParseSitemapStructure(string xml)

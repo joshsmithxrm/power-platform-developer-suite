@@ -84,6 +84,13 @@ public sealed class QueryResult
     public bool IsAggregate { get; init; }
 
     /// <summary>
+    /// The page was read by its number, without the paging cookie that the caller gave, because Dataverse loses rows
+    /// when it pages such a query with the cookie.
+    /// </summary>
+    [JsonIgnore]
+    internal bool PagedByNumberOnly { get; init; }
+
+    /// <summary>
     /// Creates an empty result with no records.
     /// </summary>
     public static QueryResult Empty(string entityLogicalName) => new()

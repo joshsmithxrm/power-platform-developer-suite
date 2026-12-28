@@ -194,40 +194,6 @@ public sealed class DaemonPoolProfileIdentityTests
     }
 
     [Fact]
-    public async Task ProfilesDelete_InvalidatesThePoolsOfTheDeletedProfile()
-    {
-        var pools = new Mock<IDaemonConnectionPoolManager>();
-        var profiles = new Mock<IProfileService>();
-        profiles.Setup(p => p.DeleteProfileAsync("dev", It.IsAny<CancellationToken>())).ReturnsAsync(true);
-        await using var services = new ServiceCollection().AddSingleton(profiles.Object).BuildServiceProvider();
-        using var handler = new RpcMethodHandler(pools.Object, services);
-
-        await handler.ProfilesDeleteAsync(name: "dev");
-
-        pools.Verify(p => p.InvalidateProfile("dev"), Times.Once);
-    }
-
-    [Fact]
-    public async Task ProfilesRename_InvalidatesThePoolsFoundUnderTheOldName()
-    {
-        var pools = new Mock<IDaemonConnectionPoolManager>();
-        var profiles = new Mock<IProfileService>();
-        profiles.Setup(p => p.UpdateProfileAsync("dev", "prod", null, It.IsAny<CancellationToken>()))
-            .ReturnsAsync(new ProfileSummary
-            {
-                Index = 3, Name = "prod", DisplayIdentifier = "[3] prod", AuthMethod = AuthMethod.ClientSecret,
-                Cloud = "Public", Identity = "app"
-            });
-        await using var services = new ServiceCollection().AddSingleton(profiles.Object).BuildServiceProvider();
-        using var handler = new RpcMethodHandler(pools.Object, services);
-
-        await handler.ProfilesRenameAsync("dev", "prod");
-
-        pools.Verify(p => p.InvalidateProfile("dev"), Times.Once);
-        pools.Verify(p => p.InvalidateProfile("3"), Times.Once);
-    }
-
-    [Fact]
     public async Task ProfileFileChangedByAnotherProcess_NextRequestResolvesTheProfileAsItIsNow()
     {
         var directory = Path.Combine(Path.GetTempPath(), "ppds-1723-" + Guid.NewGuid().ToString("N"));

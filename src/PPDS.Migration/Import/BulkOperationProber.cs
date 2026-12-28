@@ -26,7 +26,7 @@ namespace PPDS.Migration.Import
     /// repeated probe attempts for known-unsupported entities.
     /// </para>
     /// </remarks>
-    public class BulkOperationProber
+    internal class BulkOperationProber
     {
         private readonly IBulkOperationExecutor _bulkExecutor;
         private readonly ILogger<BulkOperationProber>? _logger;
@@ -156,20 +156,20 @@ namespace PPDS.Migration.Import
             if (records.Count > 1)
             {
                 var remainingRecords = records.Skip(1).ToList();
-                var capture = preservePartial == null && returned == null ? null : new BatchProgress(progress);
+                var capture = new BatchProgress(progress, probeResult);
                 BulkOperationResult remainingResult;
                 try
                 {
                     remainingResult = await ExecuteBulkOperationAsync(
-                        entityName, remainingRecords, operationType, options, clientOptions, capture ?? progress, cancellationToken).ConfigureAwait(false);
+                        entityName, remainingRecords, operationType, options, clientOptions, capture, cancellationToken).ConfigureAwait(false);
                 }
                 catch
                 {
                     // Preserve all completed parts without counting an unstarted batch or losing
                     // the probe offset. The original exception remains the reason the import stops.
-                    if (capture?.Completed is { } partial)
+                    if (capture.Completed is { } partial)
                         returned?.Invoke(partial);
-                    preservePartial?.Invoke(capture?.Completed is { } completed
+                    preservePartial?.Invoke(capture.Completed is { } completed
                         ? MergeBulkResults(probeResult, completed)
                         : probeResult);
                     throw;
@@ -185,13 +185,22 @@ namespace PPDS.Migration.Import
         }
 
         // The executor publishes a partial result synchronously only if a batch sequence throws.
-        // Ordinary progress and successful return values continue along their existing paths.
-        private sealed class BatchProgress(IProgress<ProgressSnapshot>? progress)
+        // Ordinary progress continues to the caller, with the probe record counted in.
+        private sealed class BatchProgress(IProgress<ProgressSnapshot>? progress, BulkOperationResult probe)
             : IProgress<ProgressSnapshot>, IProgress<BulkOperationResult>
         {
             public BulkOperationResult? Completed { get; private set; }
 
-            public void Report(ProgressSnapshot value) => progress?.Report(value);
+            public void Report(ProgressSnapshot value) => progress?.Report(new ProgressSnapshot
+            {
+                Succeeded = value.Succeeded + probe.SuccessCount,
+                Failed = value.Failed + probe.FailureCount,
+                Total = value.Total + 1,
+                Elapsed = value.Elapsed,
+                OverallRatePerSecond = value.OverallRatePerSecond,
+                InstantRatePerSecond = value.InstantRatePerSecond,
+                EstimatedRemaining = value.EstimatedRemaining
+            });
             public void Report(BulkOperationResult value) => Completed = value;
         }
 
@@ -237,11 +246,7 @@ namespace PPDS.Migration.Import
         /// When detected, callers should fallback to individual operations.
         /// </para>
         /// <para>
-        /// Error messages vary by entity:
-        /// <list type="bullet">
-        ///   <item>"is not enabled on the entity" (team)</item>
-        ///   <item>"does not support entities of type" (queue)</item>
-        /// </list>
+        /// Error messages vary by entity, see <see cref="BulkMessageRefusal"/>.
         /// </para>
         /// </remarks>
         /// <param name="result">The bulk operation result.</param>
@@ -257,12 +262,7 @@ namespace PPDS.Migration.Import
             // Check if first error indicates bulk operation not supported
             // Different entities return different error messages
             var firstError = result.Errors[0];
-            var message = firstError.Message;
-            if (string.IsNullOrEmpty(message))
-                return false;
-
-            return message.Contains("is not enabled on the entity", StringComparison.OrdinalIgnoreCase) ||
-                   message.Contains("does not support entities of type", StringComparison.OrdinalIgnoreCase);
+            return BulkMessageRefusal.IsMissingMessage(firstError.Message);
         }
 
         /// <summary>
@@ -286,6 +286,7 @@ namespace PPDS.Migration.Import
                     FieldName = e.FieldName,
                     FieldValueDescription = e.FieldValueDescription,
                     SharedUpdateTargetCounts = e.SharedUpdateTargetCounts,
+                    RefusedBatch = e.RefusedBatch,
                     Diagnostics = e.Diagnostics
                 })
                 .ToList();
@@ -308,7 +309,7 @@ namespace PPDS.Migration.Import
     /// <summary>
     /// The type of bulk operation to execute.
     /// </summary>
-    public enum BulkOperationType
+    internal enum BulkOperationType
     {
         /// <summary>Create new records.</summary>
         Create,

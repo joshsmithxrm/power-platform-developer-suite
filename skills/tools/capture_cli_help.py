@@ -61,11 +61,11 @@ def parse_subcommands(help_text: str) -> list[str]:
         name_col = re.split(r"\s{2,}", token)[0]
         # Strip <arg> placeholders: "import <path>" -> "import"
         name_part = name_col.split("<")[0].strip()
-        # "ls, list" -> canonical long alias is the last one
+        # "plugin-traces, plugintraces" -> the name comes first, old names follow
         aliases = [a.strip() for a in name_part.split(",") if a.strip()]
         if not aliases:
             continue
-        canonical = aliases[-1]
+        canonical = aliases[0]
         if canonical.startswith("-"):
             continue
         subs.append(canonical)

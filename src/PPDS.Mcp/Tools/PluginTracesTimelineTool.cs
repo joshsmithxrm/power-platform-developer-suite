@@ -35,10 +35,7 @@ public sealed class PluginTracesTimelineTool : McpToolBase
     {
         try
         {
-            if (!Guid.TryParse(correlationId, out var id))
-            {
-                throw new ArgumentException($"Invalid correlation ID format: '{correlationId}'. Expected a GUID.", nameof(correlationId));
-            }
+            var id = ReadRecordId(correlationId, nameof(correlationId));
 
             await using var serviceProvider = await CreateScopeAsync(cancellationToken, (nameof(correlationId), correlationId)).ConfigureAwait(false);
             var traceService = serviceProvider.GetRequiredService<IPluginTraceService>();
@@ -59,8 +56,8 @@ public sealed class PluginTracesTimelineTool : McpToolBase
         }
         catch (Exception ex) when (ex is not OperationCanceledException && ex is not ArgumentException)
         {
-            McpToolErrorHelper.ThrowStructuredError(ex);
-            throw; // unreachable — ThrowStructuredError always throws
+            McpToolErrorHelper.ThrowReadError(ex);
+            throw; // unreachable — ThrowReadError always throws
         }
     }
 

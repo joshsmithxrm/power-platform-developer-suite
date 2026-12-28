@@ -3,6 +3,7 @@ using System.Text.Json;
 using Microsoft.Extensions.DependencyInjection;
 using PPDS.Cli.Infrastructure;
 using PPDS.Cli.Infrastructure.Errors;
+using PPDS.Cli.Infrastructure.InputRules;
 using PPDS.Cli.Infrastructure.Output;
 using PPDS.Dataverse.Metadata;
 using PPDS.Dataverse.Metadata.Authoring;
@@ -44,7 +45,7 @@ public static class AttributeCommandGroup
             Required = true
         };
 
-        var entityOption = new Option<string>("--entity", "-e")
+        var entityOption = new Option<string>("--entity")
         {
             Description = "Logical name of the entity to add the attribute to",
             Required = true
@@ -107,12 +108,9 @@ public static class AttributeCommandGroup
         {
             Description = "DateTime behavior: UserLocal, DateOnly, or TimeZoneIndependent"
         };
-
-        var optionSetNameOption = new Option<string?>("--option-set-name")
-        {
-            Description = "[Deprecated alias for --choice] Name of an existing global option set",
-            Hidden = true
-        };
+        OptionValueRules.Add(dateTimeBehaviorOption, value => DateTimeBehaviorText.Read(value) is null
+            ? $"{OptionValueRules.Quote(value)} is not a date behaviour; use UserLocal, DateOnly or TimeZoneIndependent"
+            : null);
 
         var choiceOption = new Option<string?>("--choice")
         {
@@ -181,7 +179,6 @@ public static class AttributeCommandGroup
             precisionOption,
             formatOption,
             dateTimeBehaviorOption,
-            optionSetNameOption,
             choiceOption,
             optionsOption,
             optionOption,
@@ -193,6 +190,7 @@ public static class AttributeCommandGroup
             dryRunOption,
             publishOption,
             MetadataCommandGroup.ProfileOption,
+            EnvironmentConfirmation.Option,
             MetadataCommandGroup.EnvironmentOption
         };
 
@@ -213,7 +211,6 @@ public static class AttributeCommandGroup
             var precision = parseResult.GetValue(precisionOption);
             var format = parseResult.GetValue(formatOption);
             var dateTimeBehavior = parseResult.GetValue(dateTimeBehaviorOption);
-            var optionSetName = parseResult.GetValue(optionSetNameOption);
             var choice = parseResult.GetValue(choiceOption);
             var optionsRaw = parseResult.GetValue(optionsOption);
             var optionArgs = parseResult.GetValue(optionOption);
@@ -230,10 +227,9 @@ public static class AttributeCommandGroup
 
             var writer = ServiceFactory.CreateOutputWriter(globalOptions);
 
-            // --choice (or legacy --option-set-name) attaches a GLOBAL option set; it is mutually
-            // exclusive with the local-option inputs (--option/--options/--options-file). (#1161, AC-53)
-            var resolvedChoice = !string.IsNullOrWhiteSpace(choice) ? choice : optionSetName;
-            var hasGlobal = !string.IsNullOrWhiteSpace(resolvedChoice);
+            // --choice attaches a GLOBAL option set; it is mutually exclusive with the local-option
+            // inputs (--option/--options/--options-file). (#1161, AC-53)
+            var hasGlobal = !string.IsNullOrWhiteSpace(choice);
             var hasLocal = (optionArgs is { Length: > 0 })
                            || !string.IsNullOrWhiteSpace(optionsFile)
                            || !string.IsNullOrWhiteSpace(optionsRaw);
@@ -241,9 +237,9 @@ public static class AttributeCommandGroup
             if (hasGlobal && hasLocal)
             {
                 writer.WriteError(StructuredError.Create(
-                    "INVALID_CONSTRAINT",
+                    ErrorCodes.Validation.InvalidValue,
                     "--choice attaches an existing global option set and cannot be combined with --option/--options/--options-file (which define a local option set)."));
-                return ExitCodes.ValidationError;
+                return ExitCodes.InvalidArguments;
             }
 
             OptionDefinition[]? options;
@@ -257,14 +253,14 @@ public static class AttributeCommandGroup
             }
             catch (Exception ex)
             {
-                writer.WriteError(StructuredError.Create("INVALID_CONSTRAINT", ex.Message));
-                return ExitCodes.ValidationError;
+                writer.WriteError(StructuredError.Create(ErrorCodes.Validation.InvalidValue, ex.Message));
+                return ExitCodes.InvalidArguments;
             }
 
             return await ExecuteCreateAsync(
                 solution, entity, name, displayName, type, description,
                 requiredLevel, maxLength, minValue, maxValue, precision, format,
-                dateTimeBehavior, resolvedChoice, options, defaultValue,
+                dateTimeBehavior, hasGlobal ? choice : null, options, defaultValue,
                 trueLabel, falseLabel, maxSizeInKB, dryRun, publish,
                 profileVal, environmentVal, globalOptions, cancellationToken, serviceProviderFactory);
         });
@@ -385,9 +381,8 @@ public static class AttributeCommandGroup
         if (!File.Exists(path))
             throw new FileNotFoundException($"--options-file not found: {path}");
 
-        using var stream = File.OpenRead(path);
         var entries = JsonSerializer.Deserialize<List<OptionFileEntry>>(
-            stream, new JsonSerializerOptions { PropertyNameCaseInsensitive = true });
+            TextFile.Read(path), new JsonSerializerOptions { PropertyNameCaseInsensitive = true });
 
         if (entries == null || entries.Count == 0)
             return null;
@@ -445,6 +440,8 @@ public static class AttributeCommandGroup
                     profile, environment, globalOptions.Verbose, globalOptions.Debug,
                     ProfileServiceFactory.DefaultDeviceCodeCallback, cancellationToken)
                 : await serviceProviderFactory(cancellationToken);
+            if (!dryRun)
+                await EnvironmentConfirmation.EnsureAsync(serviceProvider, "metadata.attribute.create", globalOptions, cancellationToken);
 
             var authoringService = serviceProvider.GetRequiredService<IMetadataAuthoringService>();
 
@@ -518,7 +515,7 @@ public static class AttributeCommandGroup
         {
             var error = StructuredError.Create(ex.ErrorCode, ex.Message);
             writer.WriteError(error);
-            return ExitCodes.ValidationError;
+            return ExceptionMapper.ToExitCode(ex);
         }
         catch (Exception ex)
         {
@@ -538,7 +535,7 @@ public static class AttributeCommandGroup
             Required = true
         };
 
-        var entityOption = new Option<string>("--entity", "-e")
+        var entityOption = new Option<string>("--entity")
         {
             Description = "Logical name of the entity containing the attribute",
             Required = true
@@ -594,6 +591,7 @@ public static class AttributeCommandGroup
             dryRunOption,
             publishOption,
             MetadataCommandGroup.ProfileOption,
+            EnvironmentConfirmation.Option,
             MetadataCommandGroup.EnvironmentOption
         };
 
@@ -649,6 +647,8 @@ public static class AttributeCommandGroup
                 ProfileServiceFactory.DefaultDeviceCodeCallback,
                 cancellationToken)
                 : await serviceProviderFactory(cancellationToken);
+            if (!dryRun)
+                await EnvironmentConfirmation.EnsureAsync(serviceProvider, "metadata.attribute.update", globalOptions, cancellationToken);
 
             var authoringService = serviceProvider.GetRequiredService<IMetadataAuthoringService>();
 
@@ -711,7 +711,7 @@ public static class AttributeCommandGroup
         {
             var error = StructuredError.Create(ex.ErrorCode, ex.Message);
             writer.WriteError(error);
-            return ExitCodes.ValidationError;
+            return ExceptionMapper.ToExitCode(ex);
         }
         catch (Exception ex)
         {
@@ -731,7 +731,7 @@ public static class AttributeCommandGroup
             Required = true
         };
 
-        var entityOption = new Option<string>("--entity", "-e")
+        var entityOption = new Option<string>("--entity")
         {
             Description = "Logical name of the entity containing the attribute",
             Required = true
@@ -763,6 +763,7 @@ public static class AttributeCommandGroup
             forceOption,
             dryRunOption,
             MetadataCommandGroup.ProfileOption,
+            EnvironmentConfirmation.Option,
             MetadataCommandGroup.EnvironmentOption
         };
 
@@ -810,6 +811,8 @@ public static class AttributeCommandGroup
                 ProfileServiceFactory.DefaultDeviceCodeCallback,
                 cancellationToken)
                 : await serviceProviderFactory(cancellationToken);
+            if (!dryRun)
+                await EnvironmentConfirmation.EnsureAsync(serviceProvider, "metadata.attribute.delete", globalOptions, cancellationToken);
 
             var authoringService = serviceProvider.GetRequiredService<IMetadataAuthoringService>();
 
@@ -851,7 +854,7 @@ public static class AttributeCommandGroup
                 else
                 {
                     writer.WriteError(StructuredError.Create(
-                        "CONFIRMATION_REQUIRED",
+                        ErrorCodes.Operation.ConfirmationRequired,
                         "Use --force to skip confirmation in non-interactive mode"));
                     return ExitCodes.ConfirmationRequired;
                 }
@@ -887,7 +890,7 @@ public static class AttributeCommandGroup
         {
             var error = StructuredError.Create(ex.ErrorCode, ex.Message);
             writer.WriteError(error);
-            return ExitCodes.ValidationError;
+            return ExceptionMapper.ToExitCode(ex);
         }
         catch (Exception ex)
         {
@@ -923,7 +926,7 @@ public static class AttributeCommandGroup
     internal static Command CreateAddOptionCommand(Func<CancellationToken, Task<ServiceProvider>>? serviceProviderFactory)
     {
         var solutionOption = new Option<string?>("--solution", "-s") { Description = "Solution unique name (required for value derivation when --option has no explicit value)" };
-        var entityOption = new Option<string>("--entity", "-e") { Description = "Logical name of the entity", Required = true };
+        var entityOption = new Option<string>("--entity") { Description = "Logical name of the entity", Required = true };
         var columnOption = new Option<string>("--column", "-c") { Description = "Logical name of the Choice/Choices column", Required = true };
         var optionOption = new Option<string>("--option") { Description = "Option to add: \"Label[:Value][:#Color]\"", Required = true };
         var publishOption = new Option<bool>("--publish") { Description = "Publish the entity after the change", DefaultValueFactory = _ => false };
@@ -932,7 +935,7 @@ public static class AttributeCommandGroup
         var command = new Command("add-option", "Add an option to a column's local option set")
         {
             solutionOption, entityOption, columnOption, optionOption, publishOption, dryRunOption,
-            MetadataCommandGroup.ProfileOption, MetadataCommandGroup.EnvironmentOption
+            MetadataCommandGroup.ProfileOption, EnvironmentConfirmation.Option, MetadataCommandGroup.EnvironmentOption
         };
         GlobalOptions.AddToCommand(command);
 
@@ -951,17 +954,17 @@ public static class AttributeCommandGroup
 
             string label; int? value; string? color;
             try { (label, value, color) = ParseOptionSpecNullable(spec); }
-            catch (Exception ex) { writer.WriteError(StructuredError.Create("INVALID_CONSTRAINT", ex.Message)); return ExitCodes.ValidationError; }
+            catch (Exception ex) { writer.WriteError(StructuredError.Create(ErrorCodes.Validation.InvalidValue, ex.Message)); return ExitCodes.InvalidArguments; }
 
             if (string.IsNullOrWhiteSpace(label))
             {
-                writer.WriteError(StructuredError.Create("INVALID_CONSTRAINT", "--option requires a non-empty label."));
-                return ExitCodes.ValidationError;
+                writer.WriteError(StructuredError.Create(ErrorCodes.Validation.InvalidValue, "--option requires a non-empty label."));
+                return ExitCodes.InvalidArguments;
             }
             if (!value.HasValue && string.IsNullOrWhiteSpace(solution))
             {
-                writer.WriteError(StructuredError.Create("MISSING_REQUIRED_FIELD", "Provide an explicit value (Label:Value) or --solution to derive the option value."));
-                return ExitCodes.ValidationError;
+                writer.WriteError(StructuredError.Create(ErrorCodes.Validation.RequiredField, "Provide an explicit value (Label:Value) or --solution to derive the option value."));
+                return ExitCodes.InvalidArguments;
             }
 
             try
@@ -971,6 +974,8 @@ public static class AttributeCommandGroup
                     profile, environment, globalOptions.Verbose, globalOptions.Debug,
                     ProfileServiceFactory.DefaultDeviceCodeCallback, cancellationToken)
                 : await serviceProviderFactory(cancellationToken);
+                if (!dryRun)
+                    await EnvironmentConfirmation.EnsureAsync(serviceProvider, "metadata.attribute.add-option", globalOptions, cancellationToken);
                 var authoringService = serviceProvider.GetRequiredService<IMetadataAuthoringService>();
 
                 if (!globalOptions.IsJsonMode)
@@ -1004,7 +1009,7 @@ public static class AttributeCommandGroup
             catch (MetadataValidationException ex)
             {
                 writer.WriteError(StructuredError.Create(ex.ErrorCode, ex.Message));
-                return ExitCodes.ValidationError;
+                return ExceptionMapper.ToExitCode(ex);
             }
             catch (Exception ex)
             {
@@ -1021,7 +1026,7 @@ public static class AttributeCommandGroup
     internal static Command CreateUpdateOptionCommand(Func<CancellationToken, Task<ServiceProvider>>? serviceProviderFactory)
     {
         var solutionOption = new Option<string?>("--solution", "-s") { Description = "Solution unique name" };
-        var entityOption = new Option<string>("--entity", "-e") { Description = "Logical name of the entity", Required = true };
+        var entityOption = new Option<string>("--entity") { Description = "Logical name of the entity", Required = true };
         var columnOption = new Option<string>("--column", "-c") { Description = "Logical name of the Choice/Choices column", Required = true };
         var valueOption = new Option<int?>("--value") { Description = "Target option by value (mutually exclusive with --label)" };
         var labelOption = new Option<string?>("--label") { Description = "Target option by current label (mutually exclusive with --value)" };
@@ -1033,7 +1038,7 @@ public static class AttributeCommandGroup
         var command = new Command("update-option", "Update an option (label/color) on a column's local option set")
         {
             solutionOption, entityOption, columnOption, valueOption, labelOption, newLabelOption, colorOption, publishOption, dryRunOption,
-            MetadataCommandGroup.ProfileOption, MetadataCommandGroup.EnvironmentOption
+            MetadataCommandGroup.ProfileOption, EnvironmentConfirmation.Option, MetadataCommandGroup.EnvironmentOption
         };
         GlobalOptions.AddToCommand(command);
 
@@ -1055,19 +1060,19 @@ public static class AttributeCommandGroup
 
             if (!value.HasValue && string.IsNullOrEmpty(label))
             {
-                writer.WriteError(StructuredError.Create("MISSING_REQUIRED_FIELD", "Exactly one of --value or --label is required to identify the option."));
-                return ExitCodes.ValidationError;
+                writer.WriteError(StructuredError.Create(ErrorCodes.Validation.RequiredField, "Exactly one of --value or --label is required to identify the option."));
+                return ExitCodes.InvalidArguments;
             }
             if (value.HasValue && !string.IsNullOrEmpty(label))
             {
-                writer.WriteError(StructuredError.Create("INVALID_CONSTRAINT", "--value and --label are mutually exclusive."));
-                return ExitCodes.ValidationError;
+                writer.WriteError(StructuredError.Create(ErrorCodes.Validation.InvalidValue, "--value and --label are mutually exclusive."));
+                return ExitCodes.InvalidArguments;
             }
 
             if (newLabel == null && string.IsNullOrEmpty(color))
             {
-                writer.WriteError(StructuredError.Create("MISSING_REQUIRED_FIELD", "Nothing to update: provide --new-label or --color."));
-                return ExitCodes.ValidationError;
+                writer.WriteError(StructuredError.Create(ErrorCodes.Validation.RequiredField, "Nothing to update: provide --new-label or --color."));
+                return ExitCodes.InvalidArguments;
             }
 
             try
@@ -1077,6 +1082,8 @@ public static class AttributeCommandGroup
                     profile, environment, globalOptions.Verbose, globalOptions.Debug,
                     ProfileServiceFactory.DefaultDeviceCodeCallback, cancellationToken)
                 : await serviceProviderFactory(cancellationToken);
+                if (!dryRun)
+                    await EnvironmentConfirmation.EnsureAsync(serviceProvider, "metadata.attribute.update-option", globalOptions, cancellationToken);
                 var authoringService = serviceProvider.GetRequiredService<IMetadataAuthoringService>();
 
                 if (!globalOptions.IsJsonMode)
@@ -1117,7 +1124,7 @@ public static class AttributeCommandGroup
             catch (MetadataValidationException ex)
             {
                 writer.WriteError(StructuredError.Create(ex.ErrorCode, ex.Message));
-                return ExitCodes.ValidationError;
+                return ExceptionMapper.ToExitCode(ex);
             }
             catch (Exception ex)
             {
@@ -1134,7 +1141,7 @@ public static class AttributeCommandGroup
     internal static Command CreateRemoveOptionCommand(Func<CancellationToken, Task<ServiceProvider>>? serviceProviderFactory)
     {
         var solutionOption = new Option<string?>("--solution", "-s") { Description = "Solution unique name" };
-        var entityOption = new Option<string>("--entity", "-e") { Description = "Logical name of the entity", Required = true };
+        var entityOption = new Option<string>("--entity") { Description = "Logical name of the entity", Required = true };
         var columnOption = new Option<string>("--column", "-c") { Description = "Logical name of the Choice/Choices column", Required = true };
         var valueOption = new Option<int?>("--value") { Description = "Target option by value (mutually exclusive with --label)" };
         var labelOption = new Option<string?>("--label") { Description = "Target option by label (mutually exclusive with --value)" };
@@ -1145,7 +1152,7 @@ public static class AttributeCommandGroup
         var command = new Command("remove-option", "Remove an option from a column's local option set")
         {
             solutionOption, entityOption, columnOption, valueOption, labelOption, forceOption, publishOption, dryRunOption,
-            MetadataCommandGroup.ProfileOption, MetadataCommandGroup.EnvironmentOption
+            MetadataCommandGroup.ProfileOption, EnvironmentConfirmation.Option, MetadataCommandGroup.EnvironmentOption
         };
         GlobalOptions.AddToCommand(command);
 
@@ -1166,13 +1173,13 @@ public static class AttributeCommandGroup
 
             if (!value.HasValue && string.IsNullOrEmpty(label))
             {
-                writer.WriteError(StructuredError.Create("MISSING_REQUIRED_FIELD", "Exactly one of --value or --label is required to identify the option."));
-                return ExitCodes.ValidationError;
+                writer.WriteError(StructuredError.Create(ErrorCodes.Validation.RequiredField, "Exactly one of --value or --label is required to identify the option."));
+                return ExitCodes.InvalidArguments;
             }
             if (value.HasValue && !string.IsNullOrEmpty(label))
             {
-                writer.WriteError(StructuredError.Create("INVALID_CONSTRAINT", "--value and --label are mutually exclusive."));
-                return ExitCodes.ValidationError;
+                writer.WriteError(StructuredError.Create(ErrorCodes.Validation.InvalidValue, "--value and --label are mutually exclusive."));
+                return ExitCodes.InvalidArguments;
             }
 
             var target = value.HasValue ? $"value {value}" : $"label '{label}'";
@@ -1194,7 +1201,7 @@ public static class AttributeCommandGroup
                 }
                 else
                 {
-                    writer.WriteError(StructuredError.Create("CONFIRMATION_REQUIRED", "Use --force to skip confirmation in non-interactive mode"));
+                    writer.WriteError(StructuredError.Create(ErrorCodes.Operation.ConfirmationRequired, "Use --force to skip confirmation in non-interactive mode"));
                     return ExitCodes.ConfirmationRequired;
                 }
             }
@@ -1206,6 +1213,8 @@ public static class AttributeCommandGroup
                     profile, environment, globalOptions.Verbose, globalOptions.Debug,
                     ProfileServiceFactory.DefaultDeviceCodeCallback, cancellationToken)
                     : await serviceProviderFactory(cancellationToken);
+                if (!dryRun)
+                    await EnvironmentConfirmation.EnsureAsync(serviceProvider, "metadata.attribute.remove-option", globalOptions, cancellationToken);
                 var authoringService = serviceProvider.GetRequiredService<IMetadataAuthoringService>();
 
                 if (!globalOptions.IsJsonMode)
@@ -1237,7 +1246,7 @@ public static class AttributeCommandGroup
             catch (MetadataValidationException ex)
             {
                 writer.WriteError(StructuredError.Create(ex.ErrorCode, ex.Message));
-                return ExitCodes.ValidationError;
+                return ExceptionMapper.ToExitCode(ex);
             }
             catch (Exception ex)
             {

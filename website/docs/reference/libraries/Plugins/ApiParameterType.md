@@ -106,4 +106,3 @@ Maps to the Dataverse String type.
 
 String array (11). A collection of text values.
 Maps to the Dataverse StringArray type.
-

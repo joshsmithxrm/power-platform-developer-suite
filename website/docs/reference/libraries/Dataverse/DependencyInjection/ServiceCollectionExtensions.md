@@ -54,4 +54,3 @@ Called by both library registration and CLI ProfileServiceFactory.
 - Param `services`: The service collection.
 
 - Returns: The service collection for chaining.
-

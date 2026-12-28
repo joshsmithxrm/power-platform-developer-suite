@@ -82,4 +82,3 @@ Required.
 
 Gets or sets the unique name of the parameter including the publisher prefix.
 If not specified, the Name is used.
-

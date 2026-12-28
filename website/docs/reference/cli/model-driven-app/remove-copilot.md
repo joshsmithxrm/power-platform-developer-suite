@@ -16,7 +16,7 @@ ppds model-driven-app remove-copilot [options]
 | --- | --- | --- | --- | --- |
 | `--app` |  | `string` |  | [Required] App display name or unique name |
 | `--bot` |  | `string` |  | [Required] Copilot agent (bot) display name, schema name, or id |
-| `--confirm` |  | `bool` |  | Bypass write protection on production-flagged environments |
+| `--confirm-env` |  | `string` |  | Confirm writing to this environment, by its full URL. Not needed for a sandbox, developer or trial environment, unless it is saved as Production |
 | `--correlation-id` |  | `string` |  | Correlation ID for distributed tracing |
 | `--debug` |  | `bool` |  | Show trace-level diagnostic output |
 | `--dry-run` |  | `bool` |  | Preview the binding that would be removed; makes no changes |

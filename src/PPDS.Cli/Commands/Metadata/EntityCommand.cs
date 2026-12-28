@@ -255,7 +255,7 @@ public static class EntityCommand
     };
 
     /// <summary>Creates the optional --entity flag for authoring verbs (back-compat with the original flag-only surface).</summary>
-    private static Option<string?> CreateEntityOption() => new("--entity", "-e")
+    private static Option<string?> CreateEntityOption() => new("--entity")
     {
         Description = "Logical name of the entity (alternative to the positional <entity>)"
     };
@@ -292,11 +292,7 @@ public static class EntityCommand
     }
 
     // -------------------------------------------------------------------------
-    // Table authoring subcommands (ported from TableCommandGroup)
-    // CreateCreateCommand / CreateUpdateCommand / CreateDeleteCommand are public
-    // so the deprecated TableCommandGroup shim can call them.
-    // ExecuteCreateAsync / ExecuteUpdateAsync / ExecuteDeleteAsync are internal
-    // so the deprecated shim can delegate to them.
+    // Table authoring subcommands
     // -------------------------------------------------------------------------
 
     /// <summary>Creates the 'entity create' subcommand.</summary>
@@ -363,6 +359,7 @@ public static class EntityCommand
             dryRunOption,
             publishOption,
             MetadataCommandGroup.ProfileOption,
+            EnvironmentConfirmation.Option,
             MetadataCommandGroup.EnvironmentOption
         };
 
@@ -416,6 +413,8 @@ public static class EntityCommand
                 ProfileServiceFactory.DefaultDeviceCodeCallback,
                 cancellationToken)
                 : await serviceProviderFactory(cancellationToken);
+            if (!dryRun)
+                await EnvironmentConfirmation.EnsureAsync(serviceProvider, "metadata.entity.create", globalOptions, cancellationToken);
 
             var authoringService = serviceProvider.GetRequiredService<IMetadataAuthoringService>();
 
@@ -468,7 +467,7 @@ public static class EntityCommand
         {
             var error = StructuredError.Create(ex.ErrorCode, ex.Message);
             writer.WriteError(error);
-            return ExitCodes.ValidationError;
+            return ExceptionMapper.ToExitCode(ex);
         }
         catch (Exception ex)
         {
@@ -549,6 +548,7 @@ public static class EntityCommand
             dryRunOption,
             publishOption,
             MetadataCommandGroup.ProfileOption,
+            EnvironmentConfirmation.Option,
             MetadataCommandGroup.EnvironmentOption
         };
 
@@ -608,6 +608,8 @@ public static class EntityCommand
                 ProfileServiceFactory.DefaultDeviceCodeCallback,
                 cancellationToken)
                 : await serviceProviderFactory(cancellationToken);
+            if (!dryRun)
+                await EnvironmentConfirmation.EnsureAsync(serviceProvider, "metadata.entity.update", globalOptions, cancellationToken);
 
             var authoringService = serviceProvider.GetRequiredService<IMetadataAuthoringService>();
 
@@ -670,7 +672,7 @@ public static class EntityCommand
         {
             var error = StructuredError.Create(ex.ErrorCode, ex.Message);
             writer.WriteError(error);
-            return ExitCodes.ValidationError;
+            return ExceptionMapper.ToExitCode(ex);
         }
         catch (Exception ex)
         {
@@ -715,6 +717,7 @@ public static class EntityCommand
             forceOption,
             dryRunOption,
             MetadataCommandGroup.ProfileOption,
+            EnvironmentConfirmation.Option,
             MetadataCommandGroup.EnvironmentOption
         };
 
@@ -761,6 +764,8 @@ public static class EntityCommand
                 ProfileServiceFactory.DefaultDeviceCodeCallback,
                 cancellationToken)
                 : await serviceProviderFactory(cancellationToken);
+            if (!dryRun)
+                await EnvironmentConfirmation.EnsureAsync(serviceProvider, "metadata.entity.delete", globalOptions, cancellationToken);
 
             var authoringService = serviceProvider.GetRequiredService<IMetadataAuthoringService>();
 
@@ -802,7 +807,7 @@ public static class EntityCommand
                 else
                 {
                     writer.WriteError(StructuredError.Create(
-                        "CONFIRMATION_REQUIRED",
+                        ErrorCodes.Operation.ConfirmationRequired,
                         "Use --force to skip confirmation in non-interactive mode"));
                     return ExitCodes.ConfirmationRequired;
                 }
@@ -837,7 +842,7 @@ public static class EntityCommand
         {
             var error = StructuredError.Create(ex.ErrorCode, ex.Message);
             writer.WriteError(error);
-            return ExitCodes.ValidationError;
+            return ExceptionMapper.ToExitCode(ex);
         }
         catch (Exception ex)
         {
@@ -876,13 +881,12 @@ public static class EntityCommand
 
         var stateOption = new Option<string?>("--state")
         {
-            Description = "State the reason belongs to: Active or Inactive (use this OR --state-code, not both)"
+            Description = "Name of the state the reason belongs to, as the table calls it: Active or Inactive on most tables (use this OR --state-code, not both)"
         };
-        stateOption.AcceptOnlyFromAmong("Active", "Inactive");
 
         var stateCodeOption = new Option<int?>("--state-code")
         {
-            Description = "State code directly: 0 (Active) or 1 (Inactive) (use this OR --state, not both)"
+            Description = "State code directly: 0 or 1, usually Active and Inactive (use this OR --state, not both)"
         };
 
         var colorOption = new Option<string?>("--color")
@@ -915,6 +919,7 @@ public static class EntityCommand
             publishOption,
             dryRunOption,
             MetadataCommandGroup.ProfileOption,
+            EnvironmentConfirmation.Option,
             MetadataCommandGroup.EnvironmentOption
         };
 
@@ -945,26 +950,26 @@ public static class EntityCommand
             if (!hasState && !hasStateCode)
             {
                 writer.WriteError(StructuredError.Create(
-                    "MISSING_REQUIRED_FIELD",
+                    ErrorCodes.Validation.RequiredField,
                     "Exactly one of --state or --state-code is required."));
-                return ExitCodes.ValidationError;
+                return ExitCodes.InvalidArguments;
             }
 
             if (hasState && hasStateCode)
             {
                 writer.WriteError(StructuredError.Create(
-                    "INVALID_CONSTRAINT",
+                    ErrorCodes.Validation.InvalidValue,
                     "--state and --state-code are mutually exclusive; provide exactly one."));
-                return ExitCodes.ValidationError;
+                return ExitCodes.InvalidArguments;
             }
 
             // --state-code, when supplied directly, must be a valid state code (0 or 1).
             if (hasStateCode && stateCode!.Value != 0 && stateCode.Value != 1)
             {
                 writer.WriteError(StructuredError.Create(
-                    "INVALID_CONSTRAINT",
-                    "--state-code must be 0 (Active) or 1 (Inactive)."));
-                return ExitCodes.ValidationError;
+                    ErrorCodes.Validation.InvalidValue,
+                    "--state-code must be 0 or 1. Name any other state with --state."));
+                return ExitCodes.InvalidArguments;
             }
 
             // Exactly one of --value / --solution required
@@ -974,26 +979,21 @@ public static class EntityCommand
             if (!hasValue && !hasSolution)
             {
                 writer.WriteError(StructuredError.Create(
-                    "MISSING_REQUIRED_FIELD",
+                    ErrorCodes.Validation.RequiredField,
                     "Exactly one of --value or --solution is required to determine the option value."));
-                return ExitCodes.ValidationError;
+                return ExitCodes.InvalidArguments;
             }
 
             if (hasValue && hasSolution)
             {
                 writer.WriteError(StructuredError.Create(
-                    "INVALID_CONSTRAINT",
+                    ErrorCodes.Validation.InvalidValue,
                     "--value and --solution are mutually exclusive; provide exactly one."));
-                return ExitCodes.ValidationError;
+                return ExitCodes.InvalidArguments;
             }
 
-            // Resolve state code
-            int resolvedStateCode = hasStateCode
-                ? stateCode!.Value
-                : state == "Active" ? 0 : 1;
-
             return await ExecuteAddStatusReasonAsync(
-                entity, label, value, solution, resolvedStateCode, color, publish, dryRun,
+                entity, label, value, solution, state, stateCode, color, publish, dryRun,
                 profile, environment, globalOptions, cancellationToken, serviceProviderFactory);
         });
 
@@ -1005,7 +1005,8 @@ public static class EntityCommand
         string label,
         int? value,
         string? solution,
-        int stateCode,
+        string? state,
+        int? requestedStateCode,
         string? color,
         bool publish,
         bool dryRun,
@@ -1026,6 +1027,8 @@ public static class EntityCommand
                 ProfileServiceFactory.DefaultDeviceCodeCallback,
                 cancellationToken)
                 : await serviceProviderFactory(cancellationToken);
+            if (!dryRun)
+                await EnvironmentConfirmation.EnsureAsync(serviceProvider, "metadata.entity.add-statusreason", globalOptions, cancellationToken);
 
             var authoringService = serviceProvider.GetRequiredService<IMetadataAuthoringService>();
 
@@ -1039,6 +1042,8 @@ public static class EntityCommand
                     : $"Adding status reason '{label}' to '{entity}'...");
             }
 
+            var stateCode = requestedStateCode
+                ?? await authoringService.ResolveStateCodeAsync(entity, state!, cancellationToken);
             var request = new AddStatusReasonRequest
             {
                 EntityLogicalName = entity,
@@ -1083,7 +1088,7 @@ public static class EntityCommand
         {
             var error = StructuredError.Create(ex.ErrorCode, ex.Message);
             writer.WriteError(error);
-            return ExitCodes.ValidationError;
+            return ExceptionMapper.ToExitCode(ex);
         }
         catch (Exception ex)
         {
@@ -1179,7 +1184,7 @@ public static class EntityCommand
         {
             var error = StructuredError.Create(ex.ErrorCode, ex.Message);
             writer.WriteError(error);
-            return ExitCodes.ValidationError;
+            return ExceptionMapper.ToExitCode(ex);
         }
         catch (Exception ex)
         {
@@ -1238,6 +1243,7 @@ public static class EntityCommand
             solutionOption,
             publishOption,
             MetadataCommandGroup.ProfileOption,
+            EnvironmentConfirmation.Option,
             MetadataCommandGroup.EnvironmentOption
         };
 
@@ -1266,23 +1272,23 @@ public static class EntityCommand
             if (!hasValue && !hasLabel)
             {
                 writer.WriteError(StructuredError.Create(
-                    "MISSING_REQUIRED_FIELD",
+                    ErrorCodes.Validation.RequiredField,
                     "Exactly one of --value or --label is required to identify the status reason to update."));
-                return ExitCodes.ValidationError;
+                return ExitCodes.InvalidArguments;
             }
 
             if (hasValue && hasLabel)
             {
                 writer.WriteError(StructuredError.Create(
-                    "INVALID_CONSTRAINT",
+                    ErrorCodes.Validation.InvalidValue,
                     "--value and --label are mutually exclusive; provide exactly one to identify the target."));
-                return ExitCodes.ValidationError;
+                return ExitCodes.InvalidArguments;
             }
 
             if (newLabel == null && string.IsNullOrEmpty(color))
             {
-                writer.WriteError(StructuredError.Create("MISSING_REQUIRED_FIELD", "Nothing to update: provide --new-label or --color."));
-                return ExitCodes.ValidationError;
+                writer.WriteError(StructuredError.Create(ErrorCodes.Validation.RequiredField, "Nothing to update: provide --new-label or --color."));
+                return ExitCodes.InvalidArguments;
             }
 
             return await ExecuteUpdateStatusReasonAsync(
@@ -1318,6 +1324,7 @@ public static class EntityCommand
                 ProfileServiceFactory.DefaultDeviceCodeCallback,
                 cancellationToken)
                 : await serviceProviderFactory(cancellationToken);
+            await EnvironmentConfirmation.EnsureAsync(serviceProvider, "metadata.entity.update-statusreason", globalOptions, cancellationToken);
 
             var authoringService = serviceProvider.GetRequiredService<IMetadataAuthoringService>();
 
@@ -1366,7 +1373,7 @@ public static class EntityCommand
         {
             var error = StructuredError.Create(ex.ErrorCode, ex.Message);
             writer.WriteError(error);
-            return ExitCodes.ValidationError;
+            return ExceptionMapper.ToExitCode(ex);
         }
         catch (Exception ex)
         {
@@ -1420,6 +1427,7 @@ public static class EntityCommand
             forceOption,
             publishOption,
             MetadataCommandGroup.ProfileOption,
+            EnvironmentConfirmation.Option,
             MetadataCommandGroup.EnvironmentOption
         };
 
@@ -1447,17 +1455,17 @@ public static class EntityCommand
             if (!hasValue && !hasLabel)
             {
                 writer.WriteError(StructuredError.Create(
-                    "MISSING_REQUIRED_FIELD",
+                    ErrorCodes.Validation.RequiredField,
                     "Exactly one of --value or --label is required to identify the status reason to remove."));
-                return ExitCodes.ValidationError;
+                return ExitCodes.InvalidArguments;
             }
 
             if (hasValue && hasLabel)
             {
                 writer.WriteError(StructuredError.Create(
-                    "INVALID_CONSTRAINT",
+                    ErrorCodes.Validation.InvalidValue,
                     "--value and --label are mutually exclusive; provide exactly one to identify the target."));
-                return ExitCodes.ValidationError;
+                return ExitCodes.InvalidArguments;
             }
 
             return await ExecuteRemoveStatusReasonAsync(
@@ -1492,6 +1500,7 @@ public static class EntityCommand
                 ProfileServiceFactory.DefaultDeviceCodeCallback,
                 cancellationToken)
                 : await serviceProviderFactory(cancellationToken);
+            await EnvironmentConfirmation.EnsureAsync(serviceProvider, "metadata.entity.remove-statusreason", globalOptions, cancellationToken);
 
             var authoringService = serviceProvider.GetRequiredService<IMetadataAuthoringService>();
 
@@ -1526,7 +1535,7 @@ public static class EntityCommand
                 else
                 {
                     writer.WriteError(StructuredError.Create(
-                        "CONFIRMATION_REQUIRED",
+                        ErrorCodes.Operation.ConfirmationRequired,
                         "Use --force to skip confirmation in non-interactive mode"));
                     return ExitCodes.ConfirmationRequired;
                 }
@@ -1570,7 +1579,7 @@ public static class EntityCommand
         {
             var error = StructuredError.Create(ex.ErrorCode, ex.Message);
             writer.WriteError(error);
-            return ExitCodes.ValidationError;
+            return ExceptionMapper.ToExitCode(ex);
         }
         catch (Exception ex)
         {

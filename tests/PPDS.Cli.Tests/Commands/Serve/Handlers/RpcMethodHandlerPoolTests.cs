@@ -28,14 +28,14 @@ public class RpcMethodHandlerPoolTests
     #region ProfilesInvalidate Tests
 
     [Fact]
-    public void ProfilesInvalidate_CallsPoolManagerInvalidate()
+    public async Task ProfilesInvalidate_CallsPoolManagerInvalidate()
     {
         // Arrange
         var mockPoolManager = new Mock<IDaemonConnectionPoolManager>();
         var handler = new RpcMethodHandler(mockPoolManager.Object, CreateAuthServices());
 
         // Act
-        var result = handler.ProfilesInvalidate("dev");
+        var result = await handler.ProfilesInvalidateAsync("dev");
 
         // Assert
         mockPoolManager.Verify(m => m.InvalidateProfile("dev"), Times.Once);
@@ -47,22 +47,22 @@ public class RpcMethodHandlerPoolTests
     [InlineData(null)]
     [InlineData("")]
     [InlineData("   ")]
-    public void ProfilesInvalidate_EmptyProfileName_ThrowsRpcException(string? profileName)
+    public async Task ProfilesInvalidate_EmptyProfileName_ThrowsRpcException(string? profileName)
     {
         // Arrange
         var mockPoolManager = new Mock<IDaemonConnectionPoolManager>();
         var handler = new RpcMethodHandler(mockPoolManager.Object, CreateAuthServices());
 
         // Act
-        var act = () => handler.ProfilesInvalidate(profileName!);
+        var act = () => handler.ProfilesInvalidateAsync(profileName!);
 
         // Assert
-        act.Should().Throw<RpcException>()
+        (await act.Should().ThrowAsync<RpcException>())
             .Which.StructuredErrorCode.Should().Be(ErrorCodes.Validation.RequiredField);
     }
 
     [Fact]
-    public void ProfilesInvalidate_DoesNotCallPoolManager_WhenProfileNameEmpty()
+    public async Task ProfilesInvalidate_DoesNotCallPoolManager_WhenProfileNameEmpty()
     {
         // Arrange
         var mockPoolManager = new Mock<IDaemonConnectionPoolManager>();
@@ -71,7 +71,7 @@ public class RpcMethodHandlerPoolTests
         // Act
         try
         {
-            handler.ProfilesInvalidate("");
+            await handler.ProfilesInvalidateAsync("");
         }
         catch (RpcException)
         {

@@ -2,24 +2,22 @@ Description:
   Create a new global option set
 
 Usage:
-  ppds metadata optionset [<name>] create [options]
-
-Arguments:
-  <name>  The option set name (e.g., 'new_customstatus')
+  ppds metadata optionset create [options]
 
 Options:
-  -s, --solution <solution>          [Required] Solution unique name to add the option set to
-  --name <name>                      [Required] Schema name for the global option set
-  --display-name <display-name>      [Required] Display name of the global option set
-  --options <options>                [Required] Option definitions: "Label1=1,Label2=2"
-  --description <description>        Description of the global option set
-  --dry-run                          Validate only, do not persist changes
-  -p, --profile <profile>            Authentication profile name
-  -env, --environment <environment>  Override the environment URL. Takes precedence over profile's bound environment.
-  -q, --quiet                        Show only warnings and errors
-  -v, --verbose                      Show detailed output including debug messages
-  --debug                            Show trace-level diagnostic output
-  --correlation-id <correlation-id>  Correlation ID for distributed tracing
-  -f, --output-format <Text|Json>    Output format [default: Text]
-  -?, -h, --help                     Show help and usage information
+  -s, --solution <solution>              [Required] Solution unique name to add the option set to
+  --name <name>                          [Required] Schema name for the global option set
+  --display-name <display-name>          [Required] Display name of the global option set
+  --options <options>                    [Required] Option definitions: "Label1,Label2=718980001"; omitted values derive from the solution publisher
+  --description <description>            Description of the global option set
+  --dry-run                              Validate inputs and solution publisher information only. Target existence, dependencies and server feasibility are not checked. No changes persisted.
+  -p, --profile <profile>                Authentication profile name
+  --confirm-env <confirm-env>            Confirm writing to this environment, by its full URL. Not needed for a sandbox, developer or trial environment, unless it is saved as Production
+  -e, -env, --environment <environment>  Override the environment URL. Takes precedence over profile's bound environment.
+  -q, --quiet                            Show only warnings and errors
+  -v, --verbose                          Show detailed output including debug messages
+  --debug                                Show trace-level diagnostic output
+  --correlation-id <correlation-id>      Correlation ID for distributed tracing
+  -f, --output-format <Text|Json>        Output format [default: Text]
+  -?, -h, --help                         Show help and usage information
 

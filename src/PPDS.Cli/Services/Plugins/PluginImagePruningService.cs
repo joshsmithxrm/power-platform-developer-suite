@@ -245,7 +245,7 @@ internal static class PluginImagePruningService
         }
         catch (OperationCanceledException ex)
         {
-            result.Status = "cancelled";
+            result.Status = ExceptionMapper.WasCancelled(ex, ct) ? "cancelled" : "failed";
             Retain(ex);
             throw;
         }
@@ -356,7 +356,7 @@ internal static class PluginImagePruningService
         if (collisions.Count == 0) return;
         Require(false,
             "Image cleanup cannot select duplicate image names within a step. In the environment, these stored images " +
-            "on one step have names equal ignoring case: " +
+            $"on one step have names equal {PluginImageNames.Ignoring}: " +
             string.Join("; ", collisions.Select(g =>
             {
                 var rows = string.Join(", ", g.Select(i => $"'{i.Name}' ({i.Id:D})"));
@@ -414,7 +414,7 @@ internal static class PluginImagePruningService
                 RequiresReauthentication = ex is PPDS.Dataverse.Resilience.DataverseAuthenticationException { RequiresReauthentication: true }
             };
 
-        var code = exitCode == ExitCodes.ConnectionError ? mapped.Code : ErrorCodes.Validation.InvalidValue;
+        var code = mapped.Code;
         return new PpdsException(code, userMessage, ex);
     }
 

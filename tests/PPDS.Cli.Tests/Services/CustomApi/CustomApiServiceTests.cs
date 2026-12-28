@@ -674,6 +674,57 @@ public class CustomApiServiceTests
         Assert.Equal(newPluginTypeId, pluginTypeRef.Id);
     }
 
+    [Theory]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    public async Task UpdateAsync_RefusesAChangedIsFunction_BeforeItWrites(bool stored, bool requested)
+    {
+        var id = Guid.NewGuid();
+        var entity = BuildApiEntity(id, "MyApi", "My API", isManaged: false);
+        entity[CustomAPI.Fields.IsFunction] = stored;
+        _retrieveMultipleResult = new EntityCollection { Entities = { entity } };
+
+        var ex = await Assert.ThrowsAsync<PpdsException>(
+            () => _sut.UpdateAsync(id, new CustomApiUpdateRequest(DisplayName: "New Name", IsFunction: requested)));
+
+        Assert.Equal(ErrorCodes.CustomApi.ValidationFailed, ex.ErrorCode);
+        Assert.Contains($"isFunction is {stored} and cannot be changed to {requested}", ex.UserMessage);
+        Assert.Contains("only when the Custom API is created", ex.UserMessage);
+        Assert.Null(_updatedEntity);
+    }
+
+    [Fact]
+    public async Task UpdateAsync_RefusesAChangedAllowedProcessingStepType_BeforeItWrites()
+    {
+        var id = Guid.NewGuid();
+        var entity = BuildApiEntity(id, "MyApi", "My API", isManaged: false);
+        _retrieveMultipleResult = new EntityCollection { Entities = { entity } };
+
+        var ex = await Assert.ThrowsAsync<PpdsException>(
+            () => _sut.UpdateAsync(id, new CustomApiUpdateRequest(AllowedProcessingStepType: "SyncAndAsync")));
+
+        Assert.Equal(ErrorCodes.CustomApi.ValidationFailed, ex.ErrorCode);
+        Assert.Contains("allowedProcessingStepType is None and cannot be changed to SyncAndAsync", ex.UserMessage);
+        Assert.Null(_updatedEntity);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task UpdateAsync_AcceptsFixedValuesThatAreAlreadyStored(bool isFunction)
+    {
+        var id = Guid.NewGuid();
+        var entity = BuildApiEntity(id, "MyApi", "My API", isManaged: false);
+        entity[CustomAPI.Fields.IsFunction] = isFunction;
+        _retrieveMultipleResult = new EntityCollection { Entities = { entity } };
+
+        await _sut.UpdateAsync(id, new CustomApiUpdateRequest(
+            DisplayName: "New Name", IsFunction: isFunction, AllowedProcessingStepType: "None"));
+
+        Assert.NotNull(_updatedEntity);
+        Assert.Equal("New Name", _updatedEntity!.GetAttributeValue<string>(CustomAPI.Fields.DisplayName));
+    }
+
     #endregion
 
     #region UnregisterAsync
@@ -777,7 +828,7 @@ public class CustomApiServiceTests
     #region AddParameterAsync
 
     [Fact]
-    public async Task AddParameterAsync_ThrowsValidation_WhenTypeIsEntityAndNoLogicalEntityName()
+    public async Task AddParameterAsync_ThrowsValidation_WhenTypeIsEntityReferenceAndNoLogicalEntityName()
     {
         var apiId = Guid.NewGuid();
         var param = new CustomApiParameterRegistration(
@@ -785,13 +836,35 @@ public class CustomApiServiceTests
             DisplayName: "Parameter 1",
             Name: null,
             Description: null,
-            Type: "Entity",
+            Type: "EntityReference",
             LogicalEntityName: null, // missing
             IsOptional: false,
             Direction: "Request");
 
         var ex = await Assert.ThrowsAsync<PpdsException>(() => _sut.AddParameterAsync(apiId, param));
         Assert.Equal(ErrorCodes.CustomApi.ValidationFailed, ex.ErrorCode);
+        Assert.Contains("LogicalEntityName is required", ex.UserMessage);
+    }
+
+    // https://learn.microsoft.com/power-apps/developer/data-platform/use-open-types
+    [Theory]
+    [InlineData("Entity", 3)]
+    [InlineData("EntityCollection", 4)]
+    public async Task AddParameterAsync_CreatesAnOpenType_WhenNoLogicalEntityNameIsGiven(string type, int expectedType)
+    {
+        Entity? created = null;
+        _mockClient
+            .Setup(s => s.CreateAsync(It.IsAny<Entity>(), It.IsAny<CancellationToken>()))
+            .Callback<Entity, CancellationToken>((e, _) => created = e)
+            .ReturnsAsync(Guid.NewGuid());
+
+        await _sut.AddParameterAsync(Guid.NewGuid(), new CustomApiParameterRegistration(
+            UniqueName: "Result", DisplayName: "Result", Name: null, Description: null, Type: type,
+            LogicalEntityName: null, IsOptional: false, Direction: "Response"));
+
+        Assert.Equal(CustomAPIResponseProperty.EntityLogicalName, created!.LogicalName);
+        Assert.Equal(expectedType, created.GetAttributeValue<OptionSetValue>(CustomAPIResponseProperty.Fields.Type).Value);
+        Assert.False(created.Contains(CustomAPIResponseProperty.Fields.LogicalEntityName));
     }
 
     [Fact]

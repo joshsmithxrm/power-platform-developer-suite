@@ -1,6 +1,7 @@
 using FluentAssertions;
 using Microsoft.Extensions.DependencyInjection;
 using Moq;
+using PPDS.Cli.Infrastructure.Errors;
 using PPDS.Auth.Cloud;
 using PPDS.Auth.Credentials;
 using PPDS.Auth.Profiles;
@@ -58,7 +59,7 @@ public class DaemonConnectionPoolManagerTests
     }
 
     [Fact]
-    public async Task OriginalConstructor_PreservesNoInteractivePolicy()
+    public async Task WithoutInteractivePolicy_KeepsTheProviderDefault()
     {
         await using var manager = new DaemonConnectionPoolManager(null, null, null);
         using var source = manager.CreateConnectionSource(CreateProfileWithEnvId(), "https://org.crm.dynamics.com",
@@ -68,10 +69,6 @@ public class DaemonConnectionPoolManagerTests
         var field = typeof(PPDS.Auth.Pooling.ProfileConnectionSource).GetField("_beforeInteractiveAuth",
             System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!;
         field.GetValue(source).Should().BeNull();
-        typeof(DaemonConnectionPoolManager).GetConstructor([
-            typeof(Microsoft.Extensions.Logging.ILoggerFactory),
-            typeof(Func<CancellationToken, Task<ProfileCollection>>), typeof(TimeSpan?)
-        ]).Should().NotBeNull("the existing public constructor must remain binary compatible");
     }
 
     [Fact]
@@ -299,7 +296,7 @@ public class DaemonConnectionPoolManagerTests
                 new[] { "nonexistent" },
                 "https://test.crm.dynamics.com");
         }
-        catch (InvalidOperationException)
+        catch (PpdsException)
         {
             // Expected - profile not found
         }
@@ -309,7 +306,7 @@ public class DaemonConnectionPoolManagerTests
     }
 
     [Fact]
-    public async Task GetOrCreatePoolAsync_ProfileNotFound_ThrowsInvalidOperationException()
+    public async Task GetOrCreatePoolAsync_ProfileNotFound_SaysSo()
     {
         // Arrange
         Func<CancellationToken, Task<ProfileCollection>> customLoader =
@@ -323,8 +320,9 @@ public class DaemonConnectionPoolManagerTests
             "https://test.crm.dynamics.com");
 
         // Assert
-        await act.Should().ThrowAsync<InvalidOperationException>()
-            .WithMessage("*Profile 'nonexistent' not found*");
+        await act.Should().ThrowAsync<PpdsException>()
+            .WithMessage("*Profile 'nonexistent' not found*")
+            .Where(ex => ex.ErrorCode == ErrorCodes.Profile.NotFound);
     }
 
     #endregion
@@ -422,7 +420,7 @@ public class DaemonConnectionPoolManagerTests
                 new[] { "test" },
                 "https://test.crm.dynamics.com");
         }
-        catch (InvalidOperationException)
+        catch (PpdsException)
         {
             // Expected - profile not found, but proves loader was called again
         }

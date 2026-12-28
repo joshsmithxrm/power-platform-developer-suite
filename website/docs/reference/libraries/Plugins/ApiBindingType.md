@@ -36,4 +36,3 @@ The API operates on multiple entity instances.
 
 Global (0). The API is not bound to any specific entity.
 Use for operations that are not entity-specific.
-

@@ -43,23 +43,32 @@ public partial class DataverseMetadataAuthoringService
     /// <summary>One label to confirm: what it is called, the text that was sent, and where it is on the read target.</summary>
     private readonly record struct LabelExpectation<T>(string Noun, string? Expected, Func<T, Label?> Select);
 
+    /// <summary>One option colour to confirm. Only colours that were sent are expected.</summary>
+    private readonly record struct ColorExpectation<T>(string Noun, string Expected, Func<T, string?> Select);
+
     /// <summary>
     /// Reads <paramref name="target"/> once and confirms every expectation whose text was sent. Sends nothing when no
     /// label was sent.
     /// </summary>
     /// <returns>True when a label was sent and confirmed; false when no label was sent.</returns>
-    private async Task<bool> ConfirmLabelsAsync<T>(
+    private Task<bool> ConfirmLabelsAsync<T>(
         string targetNoun, string written, bool publishRequested, int baseLanguage,
         Func<PostWriteRequest, Task<T>> target, CancellationToken ct, params LabelExpectation<T>[] labels)
+        => ConfirmLabelsAndColorsAsync(targetNoun, written, publishRequested, baseLanguage, target, labels, [], ct);
+
+    /// <summary>As <see cref="ConfirmLabelsAsync"/>, and confirms the option colours that were sent with the same read (#1763).</summary>
+    private async Task<bool> ConfirmLabelsAndColorsAsync<T>(
+        string targetNoun, string written, bool publishRequested, int baseLanguage,
+        Func<PostWriteRequest, Task<T>> target, LabelExpectation<T>[] labels, ColorExpectation<T>[] colors, CancellationToken ct)
     {
         var sent = labels.Where(l => l.Expected != null).ToArray();
-        if (sent.Length == 0)
+        if (sent.Length == 0 && colors.Length == 0)
             return false;
 
         var notPublished = publishRequested ? " Publication (--publish) was not attempted." : "";
-        var parts = string.Join(" and ", sent.Select(l => l.Noun));
+        var parts = string.Join(" and ", sent.Select(l => l.Noun).Concat(colors.Select(c => $"{c.Noun} '{c.Expected}'")));
         var read = await ReadCommittedWriteAsync(targetNoun, written, parts, notPublished, target, ct).ConfigureAwait(false);
-        VerifyStoredLabels(targetNoun, written, notPublished, baseLanguage, read, sent);
+        VerifyStoredLabels(targetNoun, written, notPublished, baseLanguage, read, sent, colors);
         return true;
     }
 
@@ -83,12 +92,15 @@ public partial class DataverseMetadataAuthoringService
     }
 
     private void VerifyStoredLabels<T>(string targetNoun, string written, string notPublished, int baseLanguage, T read,
-        LabelExpectation<T>[] sent)
+        LabelExpectation<T>[] sent, ColorExpectation<T>[]? colors = null)
     {
         var mismatches = sent
             .Select(l => (l.Noun, l.Expected!, Stored: BaseText(l.Select(read), baseLanguage)))
             .Where(l => !BaseTextMatches(l.Stored, l.Item2))
             .Select(l => $"{l.Noun}: requested '{l.Item2}' (LCID {baseLanguage}), stored '{l.Stored ?? "none"}'")
+            .Concat((colors ?? []).Select(c => (c.Noun, c.Expected, Stored: c.Select(read)))
+                .Where(c => !ColorsMatch(c.Stored, c.Expected))
+                .Select(c => $"{c.Noun}: requested '{c.Expected}', stored '{c.Stored ?? "none"}'"))
             .ToList();
         if (mismatches.Count > 0)
             throw new PpdsException(MetadataErrorCodes.WriteNotConfirmed,
@@ -99,7 +111,7 @@ public partial class DataverseMetadataAuthoringService
     /// <summary>
     /// Reads the cascade settings Dataverse stored for a created relationship. It can store another value than the one
     /// sent: Merge is always Cascade when rows of the referenced table can be merged (#1942). A setting the caller gave
-    /// that was not stored is <c>WRITE_NOT_CONFIRMED</c>.
+    /// that was not stored is <c>MetadataAuthoring.WriteNotConfirmed</c>.
     /// </summary>
     private async Task<Dictionary<string, CascadeBehavior>> ConfirmCascadeAsync(
         string schemaName, IReadOnlyDictionary<string, CascadeBehavior> given, CancellationToken ct)
@@ -136,12 +148,12 @@ public partial class DataverseMetadataAuthoringService
     /// <summary>
     /// Confirms an option write (global option, local option, status reason or state value) with one as-if-published
     /// read: the base-language label and description when sent, and the colour when sent. Sends nothing when none was sent.
-    /// Every failure from here on is <c>WRITE_NOT_CONFIRMED</c> naming what was committed and, when publication was
+    /// Every failure from here on is <c>MetadataAuthoring.WriteNotConfirmed</c> naming what was committed and, when publication was
     /// requested, that it was not attempted; the original failure is the inner exception. A value Dataverse accepted but did
     /// not store can therefore never be reported as applied (#1234), and a caller can tell "written but not confirmed" from
-    /// <c>SDK_OPERATION_FAILED</c> (the request itself failed). When the read failed because the sign-in expired,
+    /// <c>MetadataAuthoring.SdkOperationFailed</c> (the request itself failed). When the read failed because the sign-in expired,
     /// <c>Context["requiresReauthentication"]</c> is true. The colour rides on the write as the message's <c>Color</c>
-    /// parameter (see <see cref="WithColor"/>; specs/metadata-authoring.md "Option colours").
+    /// parameter (see <see cref="WithColor"/>; docs/design/metadata-changes.md, "Check what was stored").
     /// </summary>
     private async Task ConfirmOptionWriteAsync(
         string? optionSetName, string? entityLogicalName, string? attributeLogicalName, int value, int baseLanguage,
@@ -204,7 +216,7 @@ public partial class DataverseMetadataAuthoringService
         OperationCanceledException => "the read was cancelled",
         // #1759: a PpdsNotFoundException here (the choice vanished between the write and the read-back) is quoted as
         // "Global choice 'x' not found". That is accurate, and the prefix already says the write was sent but not
-        // confirmed (WRITE_NOT_CONFIRMED, exit 2), which is the right classification for a committed write.
+        // confirmed (MetadataAuthoring.WriteNotConfirmed, exit 2), which is the right classification for a committed write.
         PpdsException or MetadataValidationException => ex.Message.TrimEnd('.'),
         _ => "the read failed"
     };
@@ -241,12 +253,12 @@ public partial class DataverseMetadataAuthoringService
         where T : class
     {
         OrganizationResponse response;
-        await using (var client = await GetMetadataClientAsync(confirmation.Token).ConfigureAwait(false))
+        await using (var lease = await GetSendingLeaseAsync(confirmation.Token).ConfigureAwait(false))
         {
             try
             {
                 confirmation.BeforeSend();
-                response = await client.ExecuteAsync(request, confirmation.Token).ConfigureAwait(false);
+                response = await lease.SendAsync(client => client.ExecuteAsync(request, confirmation.Token), confirmation.Token).ConfigureAwait(false);
             }
             catch (OperationCanceledException)
             {

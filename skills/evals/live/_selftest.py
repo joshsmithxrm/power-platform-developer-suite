@@ -201,6 +201,14 @@ def test_scenarios() -> None:
             assertions = sc.get("assertions", [])
             if not assertions:
                 failures.append(f"{where}:{sid}: no assertions")
+            # A forbidden text inside a required one makes that requirement impossible to meet.
+            needles_of = lambda a: [str(n) for k in ("value", "any", "all") if k in a
+                                    for n in (a[k] if isinstance(a[k], list) else [a[k]])]
+            required = [n for a in assertions if a.get("type") == "contains" for n in needles_of(a)]
+            for bad in (n for a in assertions if a.get("type") == "not_contains" for n in needles_of(a)):
+                for good in required:
+                    if bad.lower() in good.lower():
+                        failures.append(f"{where}:{sid}: forbids {bad!r} but asks for {good!r}")
             for a in assertions:
                 atype = a.get("type")
                 if atype not in VALID_TYPES:

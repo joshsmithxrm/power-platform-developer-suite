@@ -209,7 +209,7 @@ public class AuthCommandE2ETests : CliE2ETestBase
 
     #region auth clear
 
-    [CliE2EFact]
+    [CliE2EAuthClearFact]
     public async Task AuthClear_NoProfiles_Succeeds()
     {
         // Clear should succeed even when there are no profiles
@@ -219,7 +219,7 @@ public class AuthCommandE2ETests : CliE2ETestBase
         result.ExitCode.Should().Be(0);
     }
 
-    [CliE2EWithCredentials]
+    [CliE2EAuthClearFact(needsCredentials: true)]
     [Trait("Category", "SecureStorage")]
     public async Task AuthClear_ClearsStoredCredentials()
     {
@@ -250,7 +250,7 @@ public class AuthCommandE2ETests : CliE2ETestBase
 
         clearResult.ExitCode.Should().Be(0);
         // Status messages go to stderr per output conventions
-        clearResult.StdErr.Should().Contain("stored credentials removed");
+        clearResult.StdErr.Should().Contain("Stored credentials removed");
 
         // Credential file should be deleted by ClearAsync
         File.Exists(credentialFile).Should().BeFalse("credential file should be deleted after auth clear");

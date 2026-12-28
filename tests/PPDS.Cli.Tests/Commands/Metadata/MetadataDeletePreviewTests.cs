@@ -8,11 +8,8 @@ using Moq;
 using PPDS.Auth.Profiles;
 using PPDS.Cli.Commands.Metadata;
 using PPDS.Cli.Commands.Metadata.Attribute;
-using PPDS.Cli.Commands.Metadata.Choice;
-using PPDS.Cli.Commands.Metadata.Column;
 using PPDS.Cli.Commands.Metadata.Key;
 using PPDS.Cli.Commands.Metadata.Relationship;
-using PPDS.Cli.Commands.Metadata.Table;
 using PPDS.Cli.Infrastructure;
 using PPDS.Cli.Infrastructure.Errors;
 using PPDS.Cli.Infrastructure.Output;
@@ -32,7 +29,7 @@ public sealed class MetadataDeletePreviewTests
 {
     public static IEnumerable<object[]> SchemaCases => new[]
     {
-        "entity", "attribute", "relationship", "optionset", "key", "table", "column", "choice"
+        "entity", "attribute", "relationship", "optionset", "key"
     }.SelectMany(noun => new[] { new object[] { noun, false }, new object[] { noun, true } });
 
     [Theory]
@@ -52,10 +49,7 @@ public sealed class MetadataDeletePreviewTests
             Assert.True(data.GetProperty("dryRun").GetBoolean());
             AssertScope(data.GetProperty("preview"), "delete-dependencies", true, dependencies: true);
             Assert.DoesNotContain("[Dry-Run]", result.Error);
-            if (noun is "table" or "column" or "choice")
-                Assert.Contains("deprecated", result.Error);
-            else
-                Assert.Empty(result.Error);
+            Assert.Empty(result.Error);
         }
         else
         {
@@ -104,9 +98,6 @@ public sealed class MetadataDeletePreviewTests
     [InlineData("relationship")]
     [InlineData("optionset")]
     [InlineData("key")]
-    [InlineData("table")]
-    [InlineData("column")]
-    [InlineData("choice")]
     [InlineData("global-option")]
     [InlineData("local-option")]
     public void PreviewHelp_StatesLimitations(string noun)
@@ -125,10 +116,10 @@ public sealed class MetadataDeletePreviewTests
     {
         using var fixture = new Fixture { IncludeOption = false };
         var result = await fixture.RunAsync(noun, true, true);
-        Assert.Equal(ExitCodes.ValidationError, result.Exit);
+        Assert.Equal(ExitCodes.NotFoundError, result.Exit);
         using var document = JsonDocument.Parse(result.Out);
         Assert.False(document.RootElement.GetProperty("success").GetBoolean());
-        Assert.Equal("OPTION_NOT_FOUND", document.RootElement.GetProperty("error").GetProperty("code").GetString());
+        Assert.Equal("MetadataAuthoring.OptionNotFound", document.RootElement.GetProperty("error").GetProperty("code").GetString());
         Assert.DoesNotContain("[Dry-Run]", result.Error);
         Assert.Single(fixture.Requests);
         Assert.True(fixture.Requests[0] is RetrieveOptionSetRequest or RetrieveAttributeRequest);
@@ -172,22 +163,19 @@ public sealed class MetadataDeletePreviewTests
     {
         using var fixture = new Fixture();
         var result = await fixture.RunAsync("entity", true, true, blankSolution: true);
-        Assert.Equal(ExitCodes.ValidationError, result.Exit);
+        Assert.Equal(ExitCodes.InvalidArguments, result.Exit);
         using var document = JsonDocument.Parse(result.Out);
         Assert.False(document.RootElement.GetProperty("success").GetBoolean());
-        Assert.Equal("MISSING_REQUIRED_FIELD", document.RootElement.GetProperty("error").GetProperty("code").GetString());
+        Assert.Equal("Validation.RequiredField", document.RootElement.GetProperty("error").GetProperty("code").GetString());
         Assert.Empty(fixture.Requests);
         fixture.VerifySchemaReads();
     }
 
     [Theory]
     [InlineData("entity", "DeleteEntity")]
-    [InlineData("table", "DeleteEntity")]
     [InlineData("attribute", "DeleteAttribute")]
-    [InlineData("column", "DeleteAttribute")]
     [InlineData("relationship", "DeleteRelationship")]
     [InlineData("optionset", "DeleteOptionSet")]
-    [InlineData("choice", "DeleteOptionSet")]
     [InlineData("key", "DeleteEntityKey")]
     public async Task SchemaDelete_RealFlowRetainsDeleteResult(string noun, string requestName)
     {
@@ -215,7 +203,7 @@ public sealed class MetadataDeletePreviewTests
         if (Console.IsInputRedirected)
         {
             using var document = JsonDocument.Parse(result.Out);
-            Assert.Equal("CONFIRMATION_REQUIRED", document.RootElement.GetProperty("error").GetProperty("code").GetString());
+            Assert.Equal("Operation.ConfirmationRequired", document.RootElement.GetProperty("error").GetProperty("code").GetString());
         }
     }
 
@@ -227,7 +215,7 @@ public sealed class MetadataDeletePreviewTests
         Assert.False(scope.GetProperty("deletionFeasibilityChecked").GetBoolean());
     }
 
-    private static string IdentityName(string noun) => noun switch { "entity" or "table" => "Entity", "attribute" or "column" => "Attribute", "relationship" => "Relationship", "key" => "EntityKey", _ => "OptionSet" };
+    private static string IdentityName(string noun) => noun switch { "entity" => "Entity", "attribute" => "Attribute", "relationship" => "Relationship", "key" => "EntityKey", _ => "OptionSet" };
 
     private sealed class Fixture : IDisposable
     {
@@ -245,10 +233,10 @@ public sealed class MetadataDeletePreviewTests
         {
             if (_noun is not "global-option" and not "local-option")
             {
-                var family = _noun switch { "entity" or "table" => "table", "attribute" or "column" => "column", "optionset" or "choice" => "choice", _ => _noun };
+                var family = _noun switch { "entity" => "table", "attribute" => "column", "optionset" => "choice", _ => _noun };
                 _schema = new DependencyFixture(family) { AllowDelete = true };
                 _schema.BindOperationToken(ct);
-                return Task.FromResult(new ServiceCollection().AddSingleton<IMetadataAuthoringService>(_schema.Service)
+                return Task.FromResult(new ServiceCollection().AddEnvironmentConfirmation().AddSingleton<IMetadataAuthoringService>(_schema.Service)
                     .AddSingleton(new ResolvedConnectionInfo { Profile = new AuthProfile { Name = "synthetic-only" }, EnvironmentUrl = "https://fixture.example.test" }).BuildServiceProvider());
             }
             Pool.Setup(p => p.GetClientAsync(null, null, It.IsAny<CancellationToken>())).ReturnsAsync(Client.Object);
@@ -266,7 +254,7 @@ public sealed class MetadataDeletePreviewTests
                     };
                     return Task.FromResult(response);
                 });
-            var services = new ServiceCollection();
+            var services = new ServiceCollection().AddEnvironmentConfirmation();
             services.AddSingleton<IMetadataAuthoringService>(new DataverseMetadataAuthoringService(Pool.Object, new SchemaValidator(), new InactiveFakeShakedownGuard(), baseLanguage: new FixedOrganizationBaseLanguage(1033)));
             services.AddSingleton(new ResolvedConnectionInfo { Profile = new AuthProfile { Name = "offline-test" }, EnvironmentUrl = "https://example.invalid" });
             return Task.FromResult(services.BuildServiceProvider());
@@ -275,12 +263,9 @@ public sealed class MetadataDeletePreviewTests
         public Command Command(string noun) => noun switch
         {
             "entity" => EntityCommand.CreateDeleteCommand(Provider),
-            "table" => TableCommandGroup.CreateDeleteCommand(Provider),
             "attribute" => AttributeCommandGroup.CreateDeleteCommand(Provider),
-            "column" => ColumnCommandGroup.CreateDeleteCommand(Provider),
             "relationship" => RelationshipCommandGroup.CreateDeleteCommand(Provider),
             "optionset" => OptionSetCommand.CreateDeleteCommand(Provider),
-            "choice" => ChoiceCommandGroup.CreateDeleteCommand(Provider),
             "key" => KeyCommandGroup.CreateDeleteCommand(Provider),
             "global-option" => OptionSetCommand.CreateRemoveOptionCommand(Provider),
             "local-option" => AttributeCommandGroup.CreateRemoveOptionCommand(Provider),
@@ -291,9 +276,9 @@ public sealed class MetadataDeletePreviewTests
         {
             _noun = noun;
             var args = new List<string> { "--solution", blankSolution ? " " : "SyntheticSolution" };
-            if (noun is "entity" or "table" or "attribute" or "column" or "key" or "local-option") args.AddRange(["--entity", "new_table"]);
-            if (noun is "attribute" or "column" or "local-option") args.AddRange(["--column", "new_column"]);
-            if (noun is "relationship" or "optionset" or "choice" or "key" or "global-option") args.AddRange(["--name", "new_name"]);
+            if (noun is "entity" or "attribute" or "key" or "local-option") args.AddRange(["--entity", "new_table"]);
+            if (noun is "attribute" or "local-option") args.AddRange(["--column", "new_column"]);
+            if (noun is "relationship" or "optionset" or "key" or "global-option") args.AddRange(["--name", "new_name"]);
             if (noun is "global-option" or "local-option") args.AddRange(["--value", "42"]);
             if (dryRun) args.Add("--dry-run");
             else if (force) args.Add("--force");

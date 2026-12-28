@@ -35,4 +35,3 @@ Only available in Post-operation stage.
 
 Pre-image (0). Snapshot of the entity before the operation.
 Available in Pre-operation and Post-operation stages.
-

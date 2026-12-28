@@ -4,26 +4,41 @@
 
 **Power Platform Developer Suite (PPDS)** gives developers and AI agents tools to query Microsoft Dataverse, investigate plug-in failures, and move data between environments. Explore a problem in VS Code, repeat the work from a terminal, or embed it in a C# application.
 
-[Install PPDS for VS Code](https://marketplace.visualstudio.com/items?itemName=JoshSmithXRM.power-platform-developer-suite) · [Read the docs](https://joshsmithxrm.github.io/ppds-docs/) · [Set up an AI agent](https://joshsmithxrm.github.io/ppds-docs/docs/getting-started/ai-agent-skills)
+[Install PPDS for VS Code](https://marketplace.visualstudio.com/items?itemName=JoshSmithXRM.power-platform-developer-suite) · [Read the docs](https://joshsmithxrm.github.io/power-platform-developer-suite/) · [Use PPDS with an AI agent](https://joshsmithxrm.github.io/power-platform-developer-suite/docs/getting-started/ai-agent-skills)
 
 [![Build](https://github.com/joshsmithxrm/power-platform-developer-suite/actions/workflows/build.yml/badge.svg)](https://github.com/joshsmithxrm/power-platform-developer-suite/actions/workflows/build.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-486337)](LICENSE)
 
 > [!NOTE]
-> **This branch is PPDS 2.0, which is not released yet.** The Marketplace and NuGet have PPDS 1.x. For the source and guides that match them, use the [Extension-v1.6.2](https://github.com/joshsmithxrm/power-platform-developer-suite/tree/Extension-v1.6.2) or [Cli-v1.4.2](https://github.com/joshsmithxrm/power-platform-developer-suite/tree/Cli-v1.4.2) tag.
+> **Coming from PPDS 1.x?** Read the [upgrade guide](website/docs/guides/upgrade-to-2.0.md) first. For the source and guides of 1.x, use the [Extension-v1.6.3](https://github.com/joshsmithxrm/power-platform-developer-suite/tree/Extension-v1.6.3) or [Cli-v1.4.3](https://github.com/joshsmithxrm/power-platform-developer-suite/tree/Cli-v1.4.3) tag.
 
 > [!WARNING]
-> **Data-correctness notice: SQL in PPDS 1.x.** SQL run through PPDS can return rows the statement did not ask for, and an UPDATE or DELETE can change rows the WHERE clause did not select. This affects PPDS CLI 1.4.2 and earlier, the VS Code extension 1.6.2 and earlier, the MCP server 1.2.2 and earlier, and PPDS.Query 1.0.2 and earlier. There is no fixed 1.x version. Do not run SQL INSERT, UPDATE, DELETE or MERGE with these versions. [Read the full notice](https://github.com/joshsmithxrm/power-platform-developer-suite/issues/1678#issuecomment-7927497135).
+> **Using PPDS 1.x? Update to 2.0.** SQL in 1.x can return or change the wrong rows, deleting plug-in traces can remove more than you asked for, and a profiles file that 1.x cannot read is deleted. All three are fixed in 2.0.0. Read the notices about [SQL](website/docs/reference/releases/data-correctness-1x.md), [plug-in traces](website/docs/reference/releases/trace-deletion-1x.md) and [saved profiles](website/docs/reference/releases/saved-profiles-1x.md).
+
+> [!WARNING]
+> **Did you use PPDS before 2.1.0? Update and check your data.** Some commands and panels could change something other than what you chose, or import, load or export wrong data, and still report success. [Read the notice](website/docs/reference/releases/data-correctness-2.0.md), which says what to check.
+
+> [!WARNING]
+> **Did you use `ppds data import` before 2.0.2?** With a user mapping, it can replace the user in a column of an existing record, such as a reviewer, with the user who ran the import. Update to 2.0.2 and [read the notice](website/docs/reference/releases/user-columns-import.md), which says what to check.
+
+> [!WARNING]
+> **Did you ever use an environment address that starts with `http://`?** Before 2.0.2, this could expose the access token or the client secret. Update, create a new secret and delete the old one: [read the notice](website/docs/reference/releases/http-addresses.md). **Did you ever run `ppds webresources push` on a folder that someone else prepared?** It could upload a text file from outside that folder: [read the notice](website/docs/reference/releases/webresources-push-outside-folder.md).
+
+> [!WARNING]
+> **Did you ever run `ppds webresources pull` in a folder that someone else prepared?** Before 2.1.1, it could overwrite a file elsewhere on your computer, and so run code. Update to 2.1.1 from your home folder and [read the notice](website/docs/reference/releases/webresources-pull-outside-folder.md).
+
+> [!WARNING]
+> **Did you ever run `ppds version --update` or `ppds logs dump` in a folder that someone else prepared?** Before 2.1.0, code from that folder could run. Update to 2.1.0 from your home folder and [read the notice](website/docs/reference/releases/dotnet-current-folder.md).
 
 ## Choose your starting point
 
 | I want to… | Start with |
 | --- | --- |
 | Query records or inspect a failing plug-in in my editor | [PPDS for VS Code](https://marketplace.visualstudio.com/items?itemName=JoshSmithXRM.power-platform-developer-suite) for notebooks, traces, and registration |
-| Repeat an operation from a terminal or pipeline | [PPDS CLI](https://joshsmithxrm.github.io/ppds-docs/docs/reference/cli), the `ppds` command |
-| Give my agent tools to inspect an environment | [PPDS MCP](https://joshsmithxrm.github.io/ppds-docs/docs/reference/mcp), the Model Context Protocol server (`ppds-mcp-server`) |
-| Teach my agent how to use the CLI or MCP | [PPDS Skills](https://joshsmithxrm.github.io/ppds-docs/docs/getting-started/ai-agent-skills), installable workflow instructions |
-| Use pooled connections, bulk operations, or migration in C# | [PPDS .NET SDK](https://joshsmithxrm.github.io/ppds-docs/docs/reference/libraries), available as NuGet libraries |
+| Repeat an operation from a terminal or pipeline | [PPDS CLI](https://joshsmithxrm.github.io/power-platform-developer-suite/docs/reference/cli), the `ppds` command |
+| Give my agent tools to inspect an environment | [PPDS MCP](https://joshsmithxrm.github.io/power-platform-developer-suite/docs/reference/mcp), the Model Context Protocol server (`ppds-mcp-server`) |
+| Let my agent work with the CLI | [Use PPDS with an AI agent](https://joshsmithxrm.github.io/power-platform-developer-suite/docs/getting-started/ai-agent-skills). PPDS Skills 0.1.2 and earlier are for PPDS 1.x |
+| Use pooled connections, bulk operations, or migration in C# | [PPDS .NET SDK](https://joshsmithxrm.github.io/power-platform-developer-suite/docs/reference/libraries), available as NuGet libraries |
 
 ## Quick start
 
@@ -35,7 +50,7 @@ ppds auth create --environment https://yourorg.crm.dynamics.com
 ppds query sql "SELECT TOP 1 name, accountid FROM account" --environment https://yourorg.crm.dynamics.com
 ```
 
-A successful read returns up to one account visible to your identity. In VS Code you can run the same SQL in a PPDS notebook using the bundled daemon. [Authentication guide](https://joshsmithxrm.github.io/ppds-docs/docs/guides/authentication) · [CLI installation and runtime support](docs/RELEASE.md#distributed-native-runtime)
+A successful read returns up to one account visible to your identity. In VS Code you can run the same SQL in a PPDS notebook using the bundled daemon. [Authentication guide](https://joshsmithxrm.github.io/power-platform-developer-suite/docs/guides/authentication) · [CLI installation and runtime support](docs/maintainers/RELEASE.md#distributed-native-runtime)
 
 ## NuGet libraries
 
@@ -43,13 +58,11 @@ A successful read returns up to one account visible to your identity. In VS Code
 | --- | --- |
 | [PPDS.Dataverse](https://www.nuget.org/packages/PPDS.Dataverse/) | Connection pooling and bulk operations |
 | [PPDS.Migration](https://www.nuget.org/packages/PPDS.Migration/) | Schema-driven data migration |
-| [PPDS.Auth](https://www.nuget.org/packages/PPDS.Auth/) | Authentication profiles and credential management |
 | [PPDS.Plugins](https://www.nuget.org/packages/PPDS.Plugins/) | Declarative plug-in registration attributes |
-| [PPDS.Query](https://www.nuget.org/packages/PPDS.Query/) | Dataverse query APIs |
 
 ## Related projects
 
-[CI/CD templates](https://github.com/joshsmithxrm/ppds-alm) · [Reference implementation](https://github.com/joshsmithxrm/ppds-demo) · [Move from PPDS.Tools to the CLI](website/docs/guides/migrate-from-ppds-tools.md) · [Release history](docs/whats-new-v1.md)
+[CI/CD templates](https://github.com/joshsmithxrm/ppds-alm) · [Reference implementation](https://github.com/joshsmithxrm/ppds-demo) · [Move from PPDS.Tools to the CLI](website/docs/guides/migrate-from-ppds-tools.md) · [Release history](CHANGELOG.md)
 
 ## Contributing
 

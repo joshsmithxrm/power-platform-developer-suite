@@ -11,5 +11,5 @@
 | `name` | Name or rename an existing authentication profile |
 | `select` | Select which authentication profile should be active |
 | `update` | Update profile name or default environment |
-| `who` | Show the current active profile |
+| `who` | Show the active profile, or the one named with --profile |
 

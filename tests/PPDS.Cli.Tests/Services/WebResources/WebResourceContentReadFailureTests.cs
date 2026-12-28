@@ -7,6 +7,7 @@ using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Xrm.Sdk;
 using Microsoft.Xrm.Sdk.Query;
 using Moq;
+using PPDS.Auth.Credentials;
 using PPDS.Cli.Infrastructure.Errors;
 using PPDS.Cli.Services.Solutions;
 using PPDS.Cli.Services.WebResources;
@@ -82,6 +83,9 @@ public sealed class WebResourceContentReadFailureTests
         { "connection: HTTP request failed", ErrorCodes.Connection.Failed },
         { "connection: socket", ErrorCodes.Connection.Failed },
         { "connection: pool could not connect", ErrorCodes.Connection.Failed },
+        { "connection: no token, network error hidden", ErrorCodes.Connection.Failed },
+        { "connection: sign-in service not reached", ErrorCodes.Connection.Failed },
+        { "sign-in refused (no token)", ErrorCodes.Auth.Expired },
         { "connection: WCF channel", ErrorCodes.Connection.Failed },
         { "timeout", ErrorCodes.Connection.Timeout },
         { "timeout: HTTP request cancelled by its own timer", ErrorCodes.Connection.Timeout },
@@ -233,6 +237,13 @@ public sealed class WebResourceContentReadFailureTests
         "connection: HTTP request failed" => new HttpRequestException("No such host is known."),
         "connection: socket" => new SocketException((int)SocketError.ConnectionReset),
         "connection: pool could not connect" => new DataverseConnectionException("conn", "Could not connect", new HttpRequestException("refused")),
+        // Offline with a certificate profile: the SDK hides the network error.
+        "connection: no token, network error hidden" => new DataverseConnectionException("conn", "Failed to create seed",
+            new AuthenticationException("Failed to connect to Dataverse", new ArgumentNullException("authority"))),
+        "connection: sign-in service not reached" => new DataverseConnectionException("conn", "Failed to create seed",
+            new AuthenticationException("No token", new HttpRequestException("refused", new SocketException((int)SocketError.ConnectionRefused)))),
+        "sign-in refused (no token)" => new DataverseConnectionException("conn", "Failed to create seed",
+            new AuthenticationException("No token", new Microsoft.Identity.Client.MsalServiceException("invalid_client", "expired", 401))),
         "connection: WCF channel" => new CommunicationException("The underlying connection was closed."),
         "timeout" => new TimeoutException("The request channel timed out."),
         "timeout: HTTP request cancelled by its own timer" => new TaskCanceledException("The request was canceled due to the configured HttpClient.Timeout", new TimeoutException()),
@@ -594,6 +605,36 @@ public sealed class WebResourceContentReadFailureTests
         Assert.Equal("new_/logo.png", result.Name);
         Assert.Equal(type, result.WebResourceType);
         Assert.Null(result.Content);
+    }
+
+    /// <summary>
+    /// #2534: a script stored in an old Windows encoding was read with replacement characters, which a pull, an edit and
+    /// a push then stored. A binary type is not text, so its bytes are no reason to fail.
+    /// </summary>
+    [Theory]
+    [InlineData(true, 3)]
+    [InlineData(false, 3)]
+    [InlineData(false, 4)]
+    public async Task TextThatIsNotUtf8_IsRefused_NotReadWithReplacementCharacters(bool published, int type)
+    {
+        var row = TextRow(null, type);
+        row[WebResource.Fields.Content] = Convert.ToBase64String(System.Text.Encoding.Latin1.GetBytes("alert('Größe');"));
+        SetUpReply(published, row);
+
+        var ex = await Assert.ThrowsAsync<PpdsException>(() => CreateService().GetContentAsync(Id, published));
+
+        Assert.Equal(ErrorCodes.WebResource.NotEditable, ex.ErrorCode);
+        Assert.StartsWith($"Cannot read the {(published ? "published" : "unpublished")} content of the web resource: it is not valid UTF-8 text", ex.UserMessage);
+    }
+
+    [Fact]
+    public async Task BinaryContent_IsNoReasonToFail()
+    {
+        var row = TextRow(null, 5);
+        row[WebResource.Fields.Content] = Convert.ToBase64String([0x89, 0x50, 0x4E, 0x47, 0xFF]);
+        SetUpReply(published: true, row);
+
+        Assert.NotNull(await CreateService().GetContentAsync(Id, published: true));
     }
 
     private void SetUpReply(bool published, Entity row)

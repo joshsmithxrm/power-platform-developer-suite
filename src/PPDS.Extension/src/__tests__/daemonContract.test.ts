@@ -110,6 +110,15 @@ function readVariable(name: string, scope: ts.Node): (Sent & { spreads: string[]
     return { always, sometimes, spreads };
 }
 
+/** The same for a variable of the function a node is in, or of one around it: a write is sent from a callback. */
+function readOuterVariable(name: string, node: ts.Node): (Sent & { spreads: string[] }) | undefined {
+    for (let scope = enclosingFunction(node); ts.isFunctionLike(scope); scope = enclosingFunction(scope)) {
+        const variable = readVariable(name, scope);
+        if (variable) return variable;
+    }
+    return undefined;
+}
+
 function readRequests(client: ts.SourceFile): Request[] {
     const byPosition = new Map<string, string>();
     for (const declaration of find(client, ts.isVariableDeclaration)) {
@@ -194,7 +203,7 @@ function readCallers(callers: ts.SourceFile[], request: Request): (Sent | undefi
             const argument = call.arguments[request.freeFormArgument!];
             const sent = ts.isObjectLiteralExpression(argument)
                 ? readLiteral(argument)
-                : readVariable(argument.getText(), enclosingFunction(call));
+                : readOuterVariable(argument.getText(), call);
             return sent && sent.spreads.length === 0 ? sent : undefined;
         });
 }
@@ -268,6 +277,12 @@ describe('requests to the daemon', () => {
         expect(result.problems).toEqual([
             'importJobs/list: the daemon does not accept top', // No caller passes it.
         ]);
+    });
+
+    it('can confirm the environment of every write that the daemon checks', () => {
+        const checked = result.requests.filter(request => contract[request.rpc]?.optional.includes('confirmEnvironment'));
+        expect(checked.length).toBeGreaterThan(20);
+        expect(checked.filter(request => !request.sometimes.includes('confirmEnvironment'))).toEqual([]);
     });
 
     it('leaves no request unchecked', () => {

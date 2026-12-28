@@ -4,7 +4,9 @@ using System.IO.Compression;
 using System.Runtime.InteropServices;
 using System.Text;
 using PPDS.Cli.Commands;
+using PPDS.Cli.Infrastructure;
 using PPDS.Cli.Infrastructure.Errors;
+using PPDS.Cli.Services.UpdateCheck;
 using PPDS.Dataverse.Security;
 
 namespace PPDS.Cli.Commands.Logs;
@@ -137,7 +139,7 @@ public static class LogsDumpCommand
         catch (Exception ex)
         {
             Console.Error.WriteLine($"Error: Failed to create diagnostics zip: {ex.Message}");
-            return ExitCodes.Failure;
+            return ExceptionMapper.ToExitCode(ex);
         }
     }
 
@@ -218,7 +220,9 @@ public static class LogsDumpCommand
         await writer.WriteLineAsync();
 
         await writer.WriteLineAsync("=== dotnet --info ===");
-        var dotnetInfo = await RunExternalToolAsync("dotnet", "--info", cancellationToken);
+        var dotnetInfo = (UpdateCheckService.ResolveDotnetPath() ?? SystemPrograms.FindOnPath("dotnet")) is { } dotnet
+            ? await RunExternalToolAsync(dotnet, "--info", cancellationToken)
+            : "(dotnet was not found)";
         await writer.WriteLineAsync(dotnetInfo);
     }
 
@@ -284,6 +288,7 @@ public static class LogsDumpCommand
         {
             var psi = new ProcessStartInfo(fileName, arguments)
             {
+                WorkingDirectory = SystemPrograms.DotnetWorkingFolder,
                 RedirectStandardOutput = true,
                 RedirectStandardError = true,
                 UseShellExecute = false,

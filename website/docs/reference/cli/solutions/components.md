@@ -7,7 +7,7 @@ List components in a solution
 ## Usage
 
 ```
-ppds solutions components [options]
+ppds solutions components <unique-name> [options]
 ```
 
 ## Arguments

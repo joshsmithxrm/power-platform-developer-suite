@@ -20,13 +20,13 @@ public static class ListCommand
             Description = "Filter by solution name"
         };
 
-        var topOption = new Option<int>("--top", "-n")
+        var topOption = new Option<int>("--top")
         {
             Description = "Maximum number of results to return",
             DefaultValueFactory = _ => 50
         };
 
-        var command = new Command("list", "List import jobs in the environment. An import that ended below 100 percent is listed as failed; 'get' and 'wait' read the import's own result")
+        var command = new Command("list", "List import jobs in the environment. An import that ended below 100 percent is listed as 'Ended early', which does not say whether it failed; 'get' and 'wait' read the import's own result")
         {
             ImportJobsCommandGroup.ProfileOption,
             ImportJobsCommandGroup.EnvironmentOption,
@@ -179,7 +179,7 @@ public static class ListCommand
         [JsonPropertyName("isComplete")]
         public bool IsComplete { get; set; }
 
-        /// <summary>Succeeded, Failed or In Progress, from the progress: reading the result of every job would be slow.</summary>
+        /// <summary>Completed, Ended early or In Progress, from the progress: reading the result of every job would be slow.</summary>
         [JsonPropertyName("status")]
         public string Status { get; set; } = string.Empty;
 

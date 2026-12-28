@@ -7,7 +7,7 @@ namespace PPDS.Dataverse.Security
     /// Provides utilities for redacting sensitive information from connection strings
     /// before logging or displaying to users.
     /// </summary>
-    public static class ConnectionStringRedactor
+    internal static class ConnectionStringRedactor
     {
         /// <summary>
         /// The placeholder text used to replace sensitive values.
@@ -40,6 +40,16 @@ namespace PPDS.Dataverse.Security
         private static readonly Regex SensitivePattern = BuildSensitivePattern();
 
         /// <summary>
+        /// Secrets in other forms: a JSON property, a token after "Bearer", and a token (JWT) on its own. The JSON names are a
+        /// closed list, because names such as "primaryKey" or "PublicKeyToken" are not secret. The quotes can be escaped.
+        /// </summary>
+        private static readonly Regex OtherFormsPattern = new(
+            @"(?<before>(?:\\{1,8}u0022|\\{0,8}"")(?:client[_-]?secret|password|pwd|secret|access[_-]?token|refresh[_-]?token|id[_-]?token|token|api[_-]?key|account[_-]?key|shared[_-]?access[_-]?key|client[_-]?assertion|assertion)(?:\\{1,8}u0022|\\{0,8}"")\s*:\s*(?<quote>\\{1,8}u0022|\\{0,8}""))(?:(?!(?<!\\)\k<quote>).)*"
+            + @"|(?<before>(?<=^|[^A-Za-z0-9_]|\\[nrt]|\\u[0-9a-f]{4})Bearer(?:\s+|%20))[A-Za-z0-9._~+/-]{20,}=*"
+            + @"|(?<=^|[^A-Za-z0-9_]|\\[nrt]|\\u[0-9a-f]{4})eyJ[A-Za-z0-9_-]{8,8000}\.[A-Za-z0-9_-]{8,}(?:\.[A-Za-z0-9_-]*)*",
+            RegexOptions.IgnoreCase | RegexOptions.Singleline | RegexOptions.Compiled | RegexOptions.CultureInvariant);
+
+        /// <summary>
         /// Redacts sensitive values from a connection string.
         /// </summary>
         /// <param name="connectionString">The connection string to redact.</param>
@@ -58,7 +68,7 @@ namespace PPDS.Dataverse.Security
                 return connectionString ?? string.Empty;
             }
 
-            return SensitivePattern.Replace(connectionString, match =>
+            return SensitivePattern.Replace(RedactOtherForms(connectionString), match =>
             {
                 var key = match.Groups["key"].Value;
                 var separator = match.Groups["separator"].Value;
@@ -79,7 +89,7 @@ namespace PPDS.Dataverse.Security
             }
 
             // Apply the same redaction pattern
-            var result = SensitivePattern.Replace(message, match =>
+            var result = SensitivePattern.Replace(RedactOtherForms(message), match =>
             {
                 var key = match.Groups["key"].Value;
                 var separator = match.Groups["separator"].Value;
@@ -101,13 +111,18 @@ namespace PPDS.Dataverse.Security
                 return false;
             }
 
-            return SensitivePattern.IsMatch(value);
+            return SensitivePattern.IsMatch(value) || OtherFormsPattern.IsMatch(value);
         }
+
+        private static string RedactOtherForms(string text)
+            => OtherFormsPattern.Replace(text, match => match.Groups["before"].Value + RedactedPlaceholder);
 
         private static Regex BuildSensitivePattern()
         {
             // Build pattern: (ClientSecret|Password|Secret|...)=([^;]*|"[^"]*")
-            var keyPattern = string.Join("|", SensitiveKeys);
+            // The PublicKeyToken in an assembly's full name is public. Taking it for a secret would also cut off the
+            // rest of the message, which says what is wrong with the assembly.
+            var keyPattern = string.Join("|", SensitiveKeys).Replace("|Token|", @"|(?<!\bPublicKey)Token|");
 
             // Match: Key=Value or Key="Quoted Value"
             // Captures: key (the sensitive key name), separator (=), and value

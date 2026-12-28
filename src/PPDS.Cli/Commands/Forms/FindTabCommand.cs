@@ -94,8 +94,8 @@ public static class FindTabCommand
 
             if (result is null)
             {
-                Console.Error.WriteLine($"Tab '{label}' not found.");
-                return ExitCodes.Failure;
+                writer.WriteError(new StructuredError(FormErrorCodes.TabNotFound, $"Tab '{label}' not found.", Target: label));
+                return ExitCodes.NotFoundError;
             }
 
             if (globalOptions.IsJsonMode)

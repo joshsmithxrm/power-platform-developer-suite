@@ -38,4 +38,3 @@ Gets all collected warnings.
 `int Count { get; }`
 
 Gets the count of collected warnings.
-

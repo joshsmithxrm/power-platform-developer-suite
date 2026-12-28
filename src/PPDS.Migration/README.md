@@ -20,16 +20,22 @@ using PPDS.Migration.Import;
 
 // Configure services
 var services = new ServiceCollection();
+services.AddLogging();
 
 services.AddDataverseConnectionPool(options =>
 {
-    options.Connections.Add(new DataverseConnection("Target", connectionString));
+    options.Connections.Add(new DataverseConnection("Target")
+    {
+        Url = "https://yourorg.crm.dynamics.com",
+        TenantId = "<tenant-id>",
+        ClientId = "<app-id>",
+        ClientSecret = Environment.GetEnvironmentVariable("DATAVERSE_SECRET")
+    });
 });
 
 services.AddDataverseMigration(options =>
 {
     options.Export.DegreeOfParallelism = 8;
-    options.Import.BatchSize = 1000;
     options.Import.UseBulkApis = true;
 });
 
@@ -55,6 +61,7 @@ var importResult = await importer.ImportAsync("data.zip");
 - Automatic dependency resolution using Tarjan's algorithm
 - Entities grouped into tiers based on lookup dependencies
 - Entities within a tier processed in parallel
+- Elastic tables are not supported: an import that has one, or a table whose type the target does not give, is refused before anything is written
 
 ### Circular Reference Handling
 - Automatic detection of circular references (e.g., Account ↔ Contact)
@@ -71,6 +78,14 @@ Use `SourceRecordCount` for input size and each entity's `RecordCount` for actua
 | Confirmed | `RecordsImported` | `RecordsUpdated` |
 | Submitted without confirmation | `RecordsUnconfirmed` | `DeferredUpdatesUnconfirmed` |
 | Known unexecuted | `RecordsNotAttempted` | `DeferredUpdatesNotAttempted` |
+
+An import succeeds only if every step succeeded. A rejected deferred lookup, file upload, state change, duplicate rule publication or association makes `Success` false and adds an error with the table, record ID and phase. File errors use `MigrationPhase.ProcessingFiles`.
+
+In the summary file that an `ImportOutputManager` writes, `recordsFailed` counts records that were not written. `RecordsIncomplete` counts records that were written and then missed at least one later step, each once. A post-import handler that fails for a whole table is an error, but no record is counted for it. `MigrationResult.FailureCount` counts operations, so one record can count more than once. `MigrationResult.EmptyTables` and `SkippedTables` name the tables that had no records and those marked `skip`.
+
+If an import stops or is cancelled after its records were written, `LATER_PHASES_SKIPPED` says how much of the current step and of each later step was not attempted, and how much was sent without an answer. With `ContinueOnError = false`, a rejected file upload or association stops the import. A rejected state change or rule publication, or a deferred lookup rejected in a bulk update, is reported and the next step still runs.
+
+If a request for several associations is refused because one of them exists, the importer sends each one on its own. `RelationshipsProcessed` and `RelationshipsFailed` count associations. A refused request that carries several gives one error.
 
 Relationship counts are separate. A cleanup diagnostic can fail the run without converting a successful write into a rejection.
 
@@ -91,9 +106,9 @@ The returned `ImportResult` is authoritative. If this import's report fails insi
 In a strict run (`ContinueOnError = false`), the deferred-field individual fallback has two more stops that keep confirmed updates in `RecordsUpdated`:
 
 - If releasing a client fails ordinarily after its update was confirmed, the phase stops with that exception, as before. The update is not rejected. Every confirmed update stays in the result and the summary. The stop's error row stays in `Errors`, goes to `ErrorCallback` once and is written to the error report. The summary's `recordsFailed` does not count it, because no record failed.
-- If an update is rejected and releasing its client then throws a cancellation or this import's own report-write failure, the import stops with the rejection, once. The rejection reaches `IProgressReporter.Error` and `ErrorCallback` once and counts as one failed record. The release's cancellation is not rethrown. A report-write failure still adds `REPORT_INCOMPLETE`. If the error stream has already failed, `ErrorCallback` throws while recording the rejection. That exception is rethrown after the receipt, and the receipt still holds the rejection's row.
+- If an update is rejected and releasing its client then throws a cancellation or this import's own report-write failure, the import stops with the rejection, once. The rejection reaches `IProgressReporter.Error` and `ErrorCallback` once, names the record and counts it as incomplete. The release's cancellation is not rethrown. A report-write failure still adds `REPORT_INCOMPLETE`. If the error stream has already failed, `ErrorCallback` throws while recording the rejection. That exception is rethrown after the receipt, and the receipt still holds the rejection's row.
 
-With `ContinueOnError`, an ordinary release failure is only logged and an interruption still stops the phase. Any other failure that stops the deferred-field phase before it returns keeps the phase's own outcome (#1945). Nothing is inferred for it, so `RecordsUpdated` is 0. Examples are a strict acquisition or update rejection, with or without an ordinary release failure, a bulk call that throws, and a failing progress observer.
+With `ContinueOnError`, an ordinary release failure is only logged and an interruption still stops the phase. A strict rejection of an individual update keeps every confirmed update, names the record and counts the updates that were not sent. If the phase ends before it returns for another reason, such as a bulk call that throws or a failing progress observer, nothing is inferred and `RecordsUpdated` is 0.
 
 An association progress update can stop the association phase with this import's own report-write failure or with a cancellation your reporter throws. That same exception is now what `ImportAsync` surfaces once every association in flight has finished, whatever `ContinueOnError` says. The handling is the same as when nothing else fails. Before, three later failures could replace it: the client release that ran as it unwound, an ordinary release or acquisition failure from another association, or a cancellation you requested after it. The import then lost its settled association counts and an earlier rejected file, and could add an error row and an extra `ErrorCallback` call. Each client is still released once, and the replacing failure is only logged. If you had already cancelled before that progress update, your cancellation still takes precedence. Without such an interruption, an ordinary release failure stops the import as before (#1945).
 
@@ -142,11 +157,10 @@ data.zip → DependencyGraphBuilder → ExecutionPlanBuilder → TieredImporter
 
 | Option | Default | Description |
 |--------|---------|-------------|
-| BatchSize | 1000 | Records per bulk operation |
 | UseBulkApis | true | Use CreateMultiple/UpsertMultiple |
-| BypassCustomPluginExecution | false | Skip custom plugins |
+| BypassCustomPlugins | None | Skip custom plug-ins and workflows: `Synchronous`, `Asynchronous` or `All` |
 | BypassPowerAutomateFlows | false | Skip flows |
-| ContinueOnError | true | Continue on individual failures. With `false`, after a rejected or unconfirmed row no further batch of that table is sent and no further table is started. Other tables that have already started are finished |
+| ContinueOnError | true | Continue on individual failures. With `false`, after a rejected or unconfirmed row no further batch of any table is sent and no further table is started. Requests already sent finish. Tables that were written completely still get their deferred lookups, files, state changes and links, unless the import reports that it skipped them |
 | Mode | Upsert | Create, Update, or Upsert |
 
 ## Performance
@@ -158,13 +172,13 @@ data.zip → DependencyGraphBuilder → ExecutionPlanBuilder → TieredImporter
 
 ## Requirements
 
-- .NET 8.0 or .NET 10.0
+- .NET 8.0, .NET 9.0 or .NET 10.0
 - PPDS.Dataverse (connection pooling)
 
 ## Related
 
 - [PPDS.Dataverse](https://www.nuget.org/packages/PPDS.Dataverse/) - Connection pooling and bulk operations
-- [PPDS.Migration.Cli](https://www.nuget.org/packages/PPDS.Migration.Cli/) - Command-line tool
+- [PPDS.Cli](https://www.nuget.org/packages/PPDS.Cli/) - Command-line tool
 
 ## License
 

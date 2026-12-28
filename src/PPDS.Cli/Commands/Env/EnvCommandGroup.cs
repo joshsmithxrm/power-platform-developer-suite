@@ -1,6 +1,7 @@
 using System.CommandLine;
 using Microsoft.Crm.Sdk.Messages;
 using Microsoft.Extensions.DependencyInjection;
+using PPDS.Auth;
 using PPDS.Auth.Cloud;
 using PPDS.Auth.Credentials;
 using PPDS.Auth.Discovery;
@@ -8,7 +9,9 @@ using PPDS.Auth.Profiles;
 using PPDS.Cli.Commands;
 using PPDS.Cli.Infrastructure;
 using PPDS.Cli.Infrastructure.Errors;
+using PPDS.Cli.Infrastructure.Output;
 using PPDS.Cli.Services.Environment;
+using PPDS.Cli.Services.Profile;
 using PPDS.Dataverse.Pooling;
 
 namespace PPDS.Cli.Commands.Env;
@@ -91,8 +94,8 @@ public static class EnvCommandGroup
             var profile = collection.ActiveProfile;
             if (profile == null)
             {
-                Console.Error.WriteLine("Error: No active profile. Use 'ppds auth create' first.");
-                return ExitCodes.Failure;
+                ServiceFactory.CreateOutputWriter(outputFormat).WriteError(StructuredError.Create(ErrorCodes.Profile.NoActiveProfile, "No active profile. Use 'ppds auth create' first."));
+                return ErrorExitCodes.Of(ErrorCodes.Profile.NoActiveProfile);
             }
 
             ConsoleHeader.WriteConnectedAs(profile);
@@ -127,8 +130,8 @@ public static class EnvCommandGroup
         }
         catch (Exception ex)
         {
-            Console.Error.WriteLine($"Error: {ex.Message}");
-            return ExitCodes.Failure;
+            ServiceFactory.CreateOutputWriter(outputFormat).WriteError(ExceptionMapper.Map(ex));
+            return ExceptionMapper.ToExitCode(ex);
         }
     }
 
@@ -213,12 +216,7 @@ public static class EnvCommandGroup
             })
         };
 
-        var jsonOutput = System.Text.Json.JsonSerializer.Serialize(output, new System.Text.Json.JsonSerializerOptions
-        {
-            WriteIndented = true,
-            DefaultIgnoreCondition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull
-        });
-        Console.WriteLine(jsonOutput);
+        new JsonOutputWriter().WriteSuccess(output);
     }
 
     #endregion
@@ -227,7 +225,7 @@ public static class EnvCommandGroup
 
     private static Command CreateSelectCommand()
     {
-        var envOption = new Option<string>("--environment", "-env")
+        var envOption = new Option<string>("--environment", "-e", "-env")
         {
             Description = "Default environment, named exactly: URL, unique name, display name or ID",
             Required = true
@@ -259,7 +257,7 @@ public static class EnvCommandGroup
             if (profile == null)
             {
                 Console.Error.WriteLine("Error: No active profile. Use 'ppds auth create' first.");
-                return ExitCodes.Failure;
+                return ErrorExitCodes.Of(ErrorCodes.Profile.NoActiveProfile);
             }
 
             ConsoleHeader.WriteConnectedAs(profile);
@@ -273,7 +271,7 @@ public static class EnvCommandGroup
             if (!result.Success)
             {
                 Console.Error.WriteLine($"Error: {result.ErrorMessage}");
-                return ExitCodes.Failure;
+                return ExceptionMapper.ToExitCode(ProfileService.ResolutionFailure(result));
             }
 
             var resolved = result.Environment!;
@@ -311,7 +309,7 @@ public static class EnvCommandGroup
         catch (Exception ex)
         {
             Console.Error.WriteLine($"Error: {ex.Message}");
-            return ExitCodes.Failure;
+            return ExceptionMapper.ToExitCode(ex);
         }
     }
 
@@ -323,7 +321,7 @@ public static class EnvCommandGroup
     {
         var outputFormatOption = GlobalOptions.CreateOutputFormatOption();
 
-        var envOption = new Option<string?>("--environment", "-env")
+        var envOption = new Option<string?>("--environment", "-e", "-env")
         {
             Description = "Environment to query, named exactly: URL, unique name, display name or ID. Uses profile default if not specified."
         };
@@ -360,15 +358,22 @@ public static class EnvCommandGroup
         try
         {
             await using var localProvider = ProfileServiceFactory.CreateLocalProvider();
-            var store = localProvider.GetRequiredService<ProfileStore>();
-            var collection = await store.LoadAsync(cancellationToken);
 
-            var profile = ProfileServiceFactory.SelectProfileOrActive(collection, profileSelector);
+            // As for every connecting command: without --profile, the sign-in variables win over the active profile.
+            var profile = profileSelector is null ? EnvironmentVariableAuth.TryCreateProfile()?.Profile : null;
+            var fromVariables = profile != null;
+            if (profile == null)
+            {
+                var store = localProvider.GetRequiredService<ProfileStore>();
+                var collection = await store.LoadAsync(cancellationToken);
+                profile = ProfileServiceFactory.SelectProfileOrActive(collection, profileSelector);
+            }
+
             if (profile == null)
             {
                 if (outputFormat == OutputFormat.Json)
                 {
-                    Console.WriteLine("{\"error\": \"No active profile\"}");
+                    ServiceFactory.CreateOutputWriter(outputFormat).WriteError(StructuredError.Create(ErrorCodes.Profile.NoActiveProfile, "No active profile. Use 'ppds auth create' to create one."));
                 }
                 else
                 {
@@ -376,7 +381,7 @@ public static class EnvCommandGroup
                     Console.Error.WriteLine();
                     Console.Error.WriteLine("Use 'ppds auth create' to create a profile.");
                 }
-                return ExitCodes.Failure;
+                return ErrorExitCodes.Of(ErrorCodes.Profile.NoActiveProfile);
             }
 
             // Resolve environment: use override if provided, otherwise profile default
@@ -384,7 +389,17 @@ public static class EnvCommandGroup
             string environmentName;
             string? environmentId = null;
 
-            if (!string.IsNullOrWhiteSpace(environmentOverride))
+            if (fromVariables)
+            {
+                // The variables name the environment. The connection below refuses an --environment that differs from it.
+                environmentUrl = string.IsNullOrWhiteSpace(environmentOverride) ? profile.Environment!.Url : environmentOverride;
+                environmentName = profile.Environment!.Url;
+                if (outputFormat != OutputFormat.Json)
+                {
+                    ConsoleHeader.WriteConnectedAs(profile, environmentName);
+                }
+            }
+            else if (!string.IsNullOrWhiteSpace(environmentOverride))
             {
                 // Resolve the override environment using multi-layer resolution
                 if (outputFormat != OutputFormat.Json)
@@ -401,13 +416,13 @@ public static class EnvCommandGroup
                 {
                     if (outputFormat == OutputFormat.Json)
                     {
-                        Console.WriteLine(System.Text.Json.JsonSerializer.Serialize(new { error = result.ErrorMessage }));
+                        ServiceFactory.CreateOutputWriter(outputFormat).WriteError(ExceptionMapper.Map(ProfileService.ResolutionFailure(result)));
                     }
                     else
                     {
                         Console.Error.WriteLine($"Error: {result.ErrorMessage}");
                     }
-                    return ExitCodes.Failure;
+                    return ExceptionMapper.ToExitCode(ProfileService.ResolutionFailure(result));
                 }
 
                 var resolved = result.Environment!;
@@ -423,7 +438,7 @@ public static class EnvCommandGroup
                 {
                     if (outputFormat == OutputFormat.Json)
                     {
-                        Console.WriteLine("{\"error\": \"No environment selected\"}");
+                        ServiceFactory.CreateOutputWriter(outputFormat).WriteError(StructuredError.Create(ErrorCodes.Validation.RequiredField, "No environment selected. Use --environment, or 'ppds env select' to save one.", target: "--environment"));
                     }
                     else
                     {
@@ -435,9 +450,11 @@ public static class EnvCommandGroup
                         Console.Error.WriteLine();
                         Console.Error.WriteLine("Use 'ppds env select <environment>' to select one.");
                     }
-                    return ExitCodes.Failure;
+                    return ErrorExitCodes.Of(ErrorCodes.Validation.RequiredField);
                 }
 
+                // The connection below gets the https address, so it can't tell that the saved one said http.
+                EnvironmentAddress.AnnounceSaved(env, profile.DisplayIdentifier);
                 environmentUrl = env.Url;
                 environmentName = env.DisplayName;
                 environmentId = env.EnvironmentId;
@@ -481,12 +498,7 @@ public static class EnvCommandGroup
                     environmentName
                 };
 
-                var jsonOutput = System.Text.Json.JsonSerializer.Serialize(output, new System.Text.Json.JsonSerializerOptions
-                {
-                    WriteIndented = true,
-                    DefaultIgnoreCondition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull
-                });
-                Console.WriteLine(jsonOutput);
+                new JsonOutputWriter().WriteSuccess(output);
             }
             else
             {
@@ -515,15 +527,8 @@ public static class EnvCommandGroup
         }
         catch (Exception ex)
         {
-            if (outputFormat == OutputFormat.Json)
-            {
-                Console.WriteLine(System.Text.Json.JsonSerializer.Serialize(new { error = ex.Message }));
-            }
-            else
-            {
-                Console.Error.WriteLine($"Error: {ex.Message}");
-            }
-            return ExitCodes.Failure;
+            ServiceFactory.CreateOutputWriter(outputFormat).WriteError(ExceptionMapper.Map(ex));
+            return ExceptionMapper.ToExitCode(ex);
         }
     }
 
@@ -553,12 +558,12 @@ public static class EnvCommandGroup
         };
         typeOption.CompletionSources.Add(_ => EnvironmentTypeCompletions());
 
-        var colorOption = new Option<EnvironmentColor?>("--color", "-c")
+        var colorOption = new Option<EnvironmentColor?>("--color")
         {
             Description = "Status bar color. Valid values: Red, Green, Yellow, Cyan, Blue, Gray, Brown, BrightRed, BrightGreen, BrightYellow, BrightCyan, BrightBlue, White"
         };
 
-        var showOption = new Option<bool>("--show", "-s")
+        var showOption = new Option<bool>("--show")
         {
             Description = "Show current configuration for the environment"
         };
@@ -575,7 +580,7 @@ public static class EnvCommandGroup
 
         var confirmLowerProtectionOption = new Option<string?>(ConfirmLowerProtectionOptionName)
         {
-            Description = "Acknowledge, for a non-interactive run, a --type change that lowers this environment's write protection " +
+            Description = "Acknowledge, for a non-interactive run, a --type change or a --remove that lowers this environment's write protection " +
                 "(for example Production to Development). The value must be the environment URL being configured."
         };
 
@@ -613,7 +618,7 @@ public static class EnvCommandGroup
                 if (profile == null)
                 {
                     Console.Error.WriteLine("Error: No active profile. Use 'ppds auth create' first.");
-                    return ExitCodes.Failure;
+                    return ErrorExitCodes.Of(ErrorCodes.Profile.NoActiveProfile);
                 }
 
                 var envUrl = profile.Environment?.Url;
@@ -622,7 +627,7 @@ public static class EnvCommandGroup
                     Console.Error.WriteLine($"Profile '{profile.DisplayIdentifier}' has no environment selected.");
                     Console.Error.WriteLine("Use 'ppds env select <environment>' to select one, or");
                     Console.Error.WriteLine("use 'ppds env config <url> --label <label> --type <type> --color <color>' to configure.");
-                    return ExitCodes.Failure;
+                    return ErrorExitCodes.Of(ErrorCodes.Validation.RequiredField);
                 }
 
                 return await ExecuteConfigShowAsync(service, envUrl, cancellationToken);
@@ -632,7 +637,8 @@ public static class EnvCommandGroup
                 return await ExecuteConfigShowAsync(service, url, cancellationToken);
 
             if (remove)
-                return await ExecuteConfigRemoveAsync(service, url, cancellationToken);
+                return await ExecuteConfigRemoveAsync(service, url, confirmLowerProtection,
+                    interactive: !IsInputRedirected(), Console.In, Console.Error, cancellationToken);
 
             if (label == null && type == null && color == null)
                 return await ExecuteConfigShowAsync(service, url, cancellationToken);
@@ -691,22 +697,9 @@ public static class EnvCommandGroup
         if (type is not null)
         {
             assessment = await service.AssessConfigChangeAsync(url, type, ct);
-            if (assessment.LowersProtection && confirmation is null && interactive)
-            {
-                error.WriteLine($"WARNING: {assessment.Describe()}");
-                error.WriteLine("Writes to this environment would then run without the confirmation they need now.");
-                error.Write($"Type the environment URL ({url}) to confirm, or press Enter to cancel: ");
-                var answer = input.ReadLine()?.Trim();
-                if (string.IsNullOrEmpty(answer))
-                {
-                    // Same exit code as an unconfirmed lowering: the requested change was not made.
-                    error.WriteLine("Cancelled. No change was saved.");
-                    return ExitCodes.ConfirmationRequired;
-                }
-
-                // The service compares the typed URL with the environment and refuses a mismatch.
-                confirmation = answer;
-            }
+            if (assessment.LowersProtection && confirmation is null && interactive
+                && (confirmation = AskToLower(assessment, url, input, error)) is null)
+                return ExitCodes.ConfirmationRequired;
         }
 
         EnvironmentConfig config;
@@ -714,20 +707,9 @@ public static class EnvCommandGroup
         {
             config = await service.SaveConfigAsync(url, label, type, color, confirmLowerProtection: confirmation, ct: ct);
         }
-        catch (PpdsException ex) when (ex.ErrorCode is EnvironmentConfirmationErrorCodes.ProtectionLoweringConfirmationRequired
-            or EnvironmentConfirmationErrorCodes.ProtectionLoweringRefused
-            or EnvironmentConfirmationErrorCodes.TargetMismatch
-            or EnvironmentConfirmationErrorCodes.InvalidUrl)
+        catch (PpdsException ex) when (IsLoweringRefusal(ex))
         {
-            // Every refusal of a lowering exits 11 (ConfirmationRequired), like a cancel at the prompt:
-            // a missing acknowledgement, one naming another environment, one that is not an address,
-            // and a mistyped address at the prompt. Only the lowering check raises these codes here.
-            error.WriteLine($"Error: {ex.UserMessage}");
-            // Names the option but not a ready-made command with the address filled in: whoever acknowledges
-            // the change should have read why it was refused (#1829).
-            if (ex.ErrorCode == EnvironmentConfirmationErrorCodes.ProtectionLoweringConfirmationRequired)
-                error.WriteLine($"Run the command in an interactive terminal to confirm, or acknowledge the change with {ConfirmLowerProtectionOptionName} followed by the environment URL.");
-            return ExitCodes.ConfirmationRequired;
+            return ReportLoweringRefusal(ex, error);
         }
 
         Console.ForegroundColor = ConsoleColor.Green;
@@ -738,6 +720,44 @@ public static class EnvCommandGroup
 
         WriteConfigDetails(config);
         return ExitCodes.Success;
+    }
+
+    /// <summary>Asks for the environment's address before a change that lowers its protection; null when cancelled.</summary>
+    private static string? AskToLower(ProtectionChangeAssessment assessment, string url, TextReader input, TextWriter error)
+    {
+        error.WriteLine($"WARNING: {assessment.Describe()}");
+        if (!assessment.RemovesEntry)
+            error.WriteLine("Writes to this environment would then run without the confirmation they need now.");
+        error.Write($"Type the environment URL ({url}) to confirm, or press Enter to cancel: ");
+        var answer = input.ReadLine()?.Trim();
+        // The service compares the typed URL with the environment and refuses a mismatch.
+        if (!string.IsNullOrEmpty(answer))
+            return answer;
+
+        // The caller exits as for an unconfirmed lowering: the requested change was not made.
+        error.WriteLine("Cancelled. No change was saved.");
+        return null;
+    }
+
+    /// <summary>
+    /// Every refusal of a lowering exits 11 (ConfirmationRequired), like a cancel at the prompt: a missing
+    /// acknowledgement, one naming another environment, one that is not an address, and a mistyped address at the
+    /// prompt. Only the lowering check raises these codes in <c>env config</c>.
+    /// </summary>
+    private static bool IsLoweringRefusal(PpdsException ex)
+        => ex.ErrorCode is EnvironmentConfirmationErrorCodes.ProtectionLoweringConfirmationRequired
+            or EnvironmentConfirmationErrorCodes.ProtectionLoweringRefused
+            or EnvironmentConfirmationErrorCodes.TargetMismatch
+            or EnvironmentConfirmationErrorCodes.InvalidUrl;
+
+    private static int ReportLoweringRefusal(PpdsException ex, TextWriter error)
+    {
+        error.WriteLine($"Error: {ex.UserMessage}");
+        // Names the option but not a ready-made command with the address filled in: whoever acknowledges
+        // the change should have read why it was refused (#1829).
+        if (ex.ErrorCode == EnvironmentConfirmationErrorCodes.ProtectionLoweringConfirmationRequired)
+            error.WriteLine($"Run the command in an interactive terminal to confirm, or acknowledge the change with {ConfirmLowerProtectionOptionName} followed by the environment URL.");
+        return ExitCodes.ConfirmationRequired;
     }
 
     private static async Task<int> ExecuteConfigShowAsync(
@@ -755,19 +775,36 @@ public static class EnvCommandGroup
         return ExitCodes.Success;
     }
 
-    private static async Task<int> ExecuteConfigRemoveAsync(
-        IEnvironmentConfigService service, string url, CancellationToken ct)
+    /// <summary>Removes the configuration. Like <see cref="ExecuteConfigSetAsync"/>, it asks when that lowers write protection.</summary>
+    internal static async Task<int> ExecuteConfigRemoveAsync(
+        IEnvironmentConfigService service, string url, string? confirmLowerProtection,
+        bool interactive, TextReader input, TextWriter error, CancellationToken ct)
     {
-        var removed = await service.RemoveConfigAsync(url, ct);
+        var confirmation = confirmLowerProtection;
+        var assessment = await service.AssessConfigRemovalAsync(url, ct);
+        if (assessment.LowersProtection && confirmation is null && interactive
+            && (confirmation = AskToLower(assessment, url, input, error)) is null)
+            return ExitCodes.ConfirmationRequired;
+
+        bool removed;
+        try
+        {
+            removed = await service.RemoveConfigAsync(url, confirmation, ct);
+        }
+        catch (PpdsException ex) when (IsLoweringRefusal(ex))
+        {
+            return ReportLoweringRefusal(ex, error);
+        }
+
         if (removed)
         {
             Console.ForegroundColor = ConsoleColor.Green;
-            Console.Error.WriteLine($"Configuration removed for: {url}");
+            error.WriteLine($"Configuration removed for: {url}");
             Console.ResetColor();
         }
         else
         {
-            Console.Error.WriteLine($"No configuration found for: {url}");
+            error.WriteLine($"No configuration found for: {url}");
         }
         return ExitCodes.Success;
     }
@@ -822,7 +859,7 @@ public static class EnvCommandGroup
         nameArgument.CompletionSources.Add(_ => EnvironmentTypeCompletions());
         nameArgument.Arity = ArgumentArity.ZeroOrOne;
 
-        var colorOption = new Option<EnvironmentColor?>("--color", "-c")
+        var colorOption = new Option<EnvironmentColor?>("--color")
         {
             Description = "Default color for this type"
         };
@@ -867,7 +904,7 @@ public static class EnvCommandGroup
             if (name == null)
             {
                 Console.Error.WriteLine("Error: Type name is required. Use --list to see all types.");
-                return ExitCodes.Failure;
+                return ErrorExitCodes.Of(ErrorCodes.Validation.RequiredField);
             }
 
             if (remove)
@@ -882,7 +919,7 @@ public static class EnvCommandGroup
             if (color == null)
             {
                 Console.Error.WriteLine("Error: --color is required when defining a type.");
-                return ExitCodes.Failure;
+                return ErrorExitCodes.Of(ErrorCodes.Validation.RequiredField);
             }
 
             await service.SaveTypeDefaultAsync(name.Value, color.Value, cancellationToken);

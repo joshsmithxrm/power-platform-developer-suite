@@ -60,7 +60,7 @@ public sealed class WhoProfileOptionTests : IAsyncLifetime
 
         Assert.Equal(ExitCodes.Success, exit);
         using var json = JsonDocument.Parse(_out.ToString());
-        Assert.Equal(expected, json.RootElement.GetProperty("active").GetProperty("name").GetString());
+        Assert.Equal(expected, json.RootElement.GetProperty("data").GetProperty("active").GetProperty("name").GetString());
     }
 
     [Theory]

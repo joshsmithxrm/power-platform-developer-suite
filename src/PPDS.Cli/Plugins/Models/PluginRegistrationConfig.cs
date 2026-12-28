@@ -87,7 +87,6 @@ public sealed class PluginRegistrationConfig
     public void Validate()
     {
         var errors = new List<string>();
-        var hasDuplicateStepNames = false;
 
         foreach (var assembly in Assemblies)
         {
@@ -129,7 +128,6 @@ public sealed class PluginRegistrationConfig
                 {
                     if (origins.Count > 1)
                     {
-                        hasDuplicateStepNames = true;
                         errors.Add(
                             $"Plugin type '{type.TypeName}' has {origins.Count} steps resolving to the same name '{name}'. " +
                             $"Conflicting sources: {string.Join("; ", origins)}. " +
@@ -144,11 +142,7 @@ public sealed class PluginRegistrationConfig
         {
             var message = $"Plugin registration configuration is invalid:\n{string.Join("\n", errors)}";
 
-            // Duplicate step names are a user configuration error, not an internal failure (GH #1668).
-            if (hasDuplicateStepNames)
-                throw new PpdsException(ErrorCodes.Validation.InvalidValue, message);
-
-            throw new InvalidOperationException(message);
+            throw new PpdsException(ErrorCodes.Validation.InvalidValue, message);
         }
     }
 }
@@ -163,7 +157,7 @@ public sealed class PluginAssemblyConfig
         if (Types.Count == 0 && ExtensionData?.Keys.Contains("plugins", StringComparer.OrdinalIgnoreCase) == true)
             throw new PpdsException(ErrorCodes.Validation.InvalidValue,
                 $"Assembly '{Name}' uses the PPDS.Tools 1.x 'plugins' list, which the CLI does not read. " +
-                "Save a copy and re-run 'ppds plugins extract --input <dll-or-nupkg> --output <registrations-file> --force'.");
+                "Save a copy and re-run 'ppds plugins extract --input <dll-or-nupkg> --output <registrations-file> --overwrite'.");
     }
 
     /// <summary>Validated file operation intent, including assemblies with no configured steps.</summary>
@@ -223,6 +217,12 @@ public sealed class PluginAssemblyConfig
     /// </summary>
     [JsonIgnore]
     internal List<string> RuntimePluginTypeNames { get; set; } = [];
+
+    /// <summary>
+    /// What extraction left out of this configuration, for the command to report. Not part of registrations.json.
+    /// </summary>
+    [JsonIgnore]
+    internal List<string> ExtractionWarnings { get; set; } = [];
 
     /// <summary>
     /// Plugin types with their step registrations.
@@ -352,7 +352,7 @@ public sealed class PluginStepConfig : PluginConfigurationPresence
     public int ExecutionOrder { get => _executionOrder; set => Set(ref _executionOrder, value); }
 
     /// <summary>
-    /// Comma-separated list of attributes that trigger this step (Update message only).
+    /// Comma-separated list of attributes that trigger this step (for Create, CreateMultiple, Update, UpdateMultiple or OnExternalUpdated).
     /// </summary>
     [JsonPropertyName("filteringAttributes")]
     public string? FilteringAttributes { get => _filteringAttributes; set => Set(ref _filteringAttributes, value); }

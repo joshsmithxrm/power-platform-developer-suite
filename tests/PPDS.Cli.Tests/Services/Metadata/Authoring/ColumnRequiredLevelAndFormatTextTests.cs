@@ -143,11 +143,51 @@ public sealed class ColumnRequiredLevelAndFormatTextTests
         Assert.Empty(env.Requests);
     }
 
-    // ---- Through the surfaces that pass the text: the attribute command, its column alias ----
+    /// <summary>#1947: such text used to create the column with UserLocal and report success.</summary>
+    public static TheoryData<string> TextThatNamesNoDateBehavior() => ["Date Only", "DateOnl", "1", "DateOnly,TimeZoneIndependent", "", "  "];
+
+    [Theory]
+    [MemberData(nameof(TextThatNamesNoDateBehavior))]
+    public async Task Create_TextThatNamesNoDateBehavior_IsRefusedBeforeAnyRead(string text)
+    {
+        foreach (var dryRun in new[] { false, true })
+        {
+            var env = new FakeColumnEnvironment(Column("DateTime"));
+
+            var ex = await Assert.ThrowsAsync<MetadataValidationException>(() => env.Service.CreateColumnAsync(new CreateColumnRequest
+            {
+                SolutionUniqueName = "SyntheticSolution",
+                EntityLogicalName = "new_table",
+                SchemaName = "new_Day",
+                DisplayName = "Day",
+                ColumnType = SchemaColumnType.DateTime,
+                DateTimeBehavior = text,
+                DryRun = dryRun
+            }));
+
+            Assert.Equal(MetadataErrorCodes.InvalidConstraint, ex.ErrorCode);
+            Assert.Equal("DateTimeBehavior", ex.Field);
+            Assert.Contains("UserLocal, DateOnly or TimeZoneIndependent", ex.Message);
+            Assert.Empty(env.Requests);
+        }
+    }
+
+    [Theory]
+    [MemberData(nameof(TextThatNamesNoDateBehavior))]
+    public void Cli_CreateWithTextThatNamesNoDateBehavior_IsRefusedOnTheCommandLine(string text)
+    {
+        System.CommandLine.ParseResult Parse(string value) => MetadataCommandGroup.Create().Parse(
+            ["attribute", "create", "--solution", "SyntheticSolution", "--entity", "new_table", "--name", "new_Day",
+             "--display-name", "Day", "--type", "DateTime", "--date-time-behavior", value]);
+
+        Assert.Contains("use UserLocal, DateOnly or TimeZoneIndependent", Assert.Single(Parse(text).Errors).Message);
+        Assert.Empty(Parse("dateonly").Errors);
+    }
+
+    // ---- Through the surfaces that pass the text: the attribute command ----
 
     [Theory]
     [InlineData("attribute")]
-    [InlineData("column")]
     public async Task Cli_UpdateWithARequiredLevelTypo_ExitsValidationError_AndReadsNothing(string group)
     {
         var env = new FakeColumnEnvironment(StringColumn(AttributeRequiredLevel.ApplicationRequired));
@@ -155,7 +195,7 @@ public sealed class ColumnRequiredLevelAndFormatTextTests
         var (exit, stdout) = await RunCliAsync(env,
             [group, "update", "--solution", "SyntheticSolution", "--entity", "new_table", "--column", "new_thing", "--required-level", "Requird", "--output-format", "json"]);
 
-        Assert.Equal(ExitCodes.ValidationError, exit);
+        Assert.Equal(ExitCodes.InvalidArguments, exit);
         Assert.Contains("None, Recommended, Required, ApplicationRequired or SystemRequired", stdout);
         Assert.DoesNotContain("Requird", stdout);
         Assert.Empty(env.Requests);
@@ -163,7 +203,6 @@ public sealed class ColumnRequiredLevelAndFormatTextTests
 
     [Theory]
     [InlineData("attribute", "--format", "Emial")]
-    [InlineData("column", "--format", "Emial")]
     [InlineData("attribute", "--required-level", "Mandatory")]
     public async Task Cli_CreateWithATypo_ExitsValidationError_AndReadsNothing(string group, string option, string text)
     {
@@ -172,7 +211,7 @@ public sealed class ColumnRequiredLevelAndFormatTextTests
         var (exit, _) = await RunCliAsync(env,
             [group, "create", "--solution", "SyntheticSolution", "--entity", "new_table", "--name", "new_Thing", "--display-name", "Thing", "--type", "String", option, text, "--output-format", "json"]);
 
-        Assert.Equal(ExitCodes.ValidationError, exit);
+        Assert.Equal(ExitCodes.InvalidArguments, exit);
         Assert.Empty(env.Requests);
     }
 
@@ -209,7 +248,7 @@ public sealed class ColumnRequiredLevelAndFormatTextTests
 
     private static async Task<(int Exit, string Stdout)> RunCliAsync(FakeColumnEnvironment env, string[] args)
     {
-        Task<ServiceProvider> Provider(CancellationToken _) => Task.FromResult(new ServiceCollection()
+        Task<ServiceProvider> Provider(CancellationToken _) => Task.FromResult(new ServiceCollection().AddEnvironmentConfirmation()
             .AddSingleton<IMetadataAuthoringService>(env.Service)
             .AddSingleton(new ResolvedConnectionInfo { Profile = new AuthProfile { Name = "synthetic-only" }, EnvironmentUrl = "https://fixture.example.test" })
             .BuildServiceProvider());

@@ -28,7 +28,6 @@ public class UpdateCommandTests
         var option = _command.Options.FirstOrDefault(o => o.Name == "--entity");
         Assert.NotNull(option);
         Assert.True(option.Required);
-        Assert.Contains("-e", option.Aliases);
     }
 
     [Fact]
@@ -78,7 +77,6 @@ public class UpdateCommandTests
         var option = _command.Options.FirstOrDefault(o => o.Name == "--set");
         Assert.NotNull(option);
         Assert.False(option.Required);
-        Assert.Contains("-s", option.Aliases);
     }
 
     [Fact]
@@ -107,9 +105,9 @@ public class UpdateCommandTests
     }
 
     [Fact]
-    public void Create_HasLimitOption()
+    public void Create_HasMaxAffectedOption()
     {
-        var option = _command.Options.FirstOrDefault(o => o.Name == "--limit");
+        var option = _command.Options.FirstOrDefault(o => o.Name == "--max-affected");
         Assert.NotNull(option);
         Assert.False(option.Required);
     }
@@ -306,22 +304,21 @@ public class UpdateCommandTests
 
     #endregion
 
-    #region Limit Validation Tests
+    #region Max Affected Validation Tests
 
     [Fact]
-    public void Parse_InvalidLimit_Zero_HasError()
+    public void Parse_InvalidMaxAffected_Zero_HasError()
     {
-        var result = _command.Parse("--entity account --filter \"name like '%test%'\" --set statecode=1 --limit 0");
+        var result = _command.Parse("--entity account --filter \"name like '%test%'\" --set statecode=1 --max-affected 0");
         Assert.NotEmpty(result.Errors);
-        Assert.Contains(result.Errors, e => e.Message.Contains("limit"));
+        Assert.Contains(result.Errors, e => e.Message.Contains("--max-affected must be at least 1"));
     }
 
     [Fact]
-    public void Parse_ValidLimit_NoError()
+    public void Parse_ValidMaxAffected_NoError()
     {
-        var result = _command.Parse("--entity account --filter \"name like '%test%'\" --set statecode=1 --limit 100");
-        var limitErrors = result.Errors.Where(e => e.Message.Contains("limit"));
-        Assert.Empty(limitErrors);
+        var result = _command.Parse("--entity account --filter \"name like '%test%'\" --set statecode=1 --max-affected 100");
+        Assert.Empty(result.Errors);
     }
 
     #endregion
@@ -409,15 +406,10 @@ public class UpdateCommandTests
     #region Complex Scenario Tests
 
     [Fact]
-    public void Parse_FilterWithLimitAndSet_NoError()
+    public void Parse_FilterWithMaxAffectedAndSet_NoError()
     {
-        var result = _command.Parse("--entity account --filter \"name like '%test%'\" --set statecode=1 --limit 500 --force");
-        var relevantErrors = result.Errors.Where(e =>
-            e.Message.Contains("filter") ||
-            e.Message.Contains("limit") ||
-            e.Message.Contains("set") ||
-            e.Message.Contains("force"));
-        Assert.Empty(relevantErrors);
+        var result = _command.Parse("--entity account --filter \"name like '%test%'\" --set statecode=1 --max-affected 500 --force");
+        Assert.Empty(result.Errors);
     }
 
     [Fact]

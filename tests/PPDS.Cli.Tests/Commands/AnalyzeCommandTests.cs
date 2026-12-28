@@ -45,7 +45,6 @@ public class AnalyzeCommandTests : IDisposable
         var option = _command.Options.FirstOrDefault(o => o.Name == "--schema");
         Assert.NotNull(option);
         Assert.True(option.Required);
-        Assert.Contains("-s", option.Aliases);
     }
 
     [Fact]
@@ -79,7 +78,7 @@ public class AnalyzeCommandTests : IDisposable
     [Fact]
     public void Parse_WithShortAlias_Succeeds()
     {
-        var result = _command.Parse($"-s \"{_tempSchemaFile}\"");
+        var result = _command.Parse($"--schema \"{_tempSchemaFile}\"");
         Assert.Empty(result.Errors);
     }
 
@@ -95,28 +94,28 @@ public class AnalyzeCommandTests : IDisposable
     [InlineData("Json")]
     public void Parse_WithValidOutputFormat_Succeeds(string format)
     {
-        var result = _command.Parse($"-s \"{_tempSchemaFile}\" --output-format {format}");
+        var result = _command.Parse($"--schema \"{_tempSchemaFile}\" --output-format {format}");
         Assert.Empty(result.Errors);
     }
 
     [Fact]
     public void Parse_WithShortOutputFormat_Succeeds()
     {
-        var result = _command.Parse($"-s \"{_tempSchemaFile}\" -f Json");
+        var result = _command.Parse($"--schema \"{_tempSchemaFile}\" -f Json");
         Assert.Empty(result.Errors);
     }
 
     [Fact]
     public void Parse_WithInvalidOutputFormat_HasError()
     {
-        var result = _command.Parse($"-s \"{_tempSchemaFile}\" --output-format Invalid");
+        var result = _command.Parse($"--schema \"{_tempSchemaFile}\" --output-format Invalid");
         Assert.NotEmpty(result.Errors);
     }
 
     [Fact]
     public void Parse_WithVerbose_Succeeds()
     {
-        var result = _command.Parse($"-s \"{_tempSchemaFile}\" --debug");
+        var result = _command.Parse($"--schema \"{_tempSchemaFile}\" --debug");
         Assert.Empty(result.Errors);
     }
 

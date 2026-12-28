@@ -148,7 +148,7 @@ public sealed class CertificateFileCredentialProvider : ICredentialProvider
             throw new ArgumentNullException(nameof(environmentUrl));
 
         // Normalize URL
-        environmentUrl = environmentUrl.TrimEnd('/');
+        environmentUrl = EnvironmentAddress.Secure(environmentUrl).TrimEnd('/');
 
         // The client signs with the certificate again whenever it renews its token, and its clones share it. They can
         // outlive this provider, so the client gets a certificate of its own that Dispose does not close.

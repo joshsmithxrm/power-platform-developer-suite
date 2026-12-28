@@ -35,7 +35,7 @@ public sealed class SqlQueryService : ISqlQueryService
             throw new PpdsException(ErrorCodes.Validation.InvalidValue, $"The row limit must be 1 or more, not {request.TopOverride}.");
         }
 
-        var statement = await NativeSqlStatement.ReadAsync(request.Sql).ConfigureAwait(false);
+        var statement = NativeSqlStatement.Read(request.Sql);
 
         var isDefault = request.TopIsDefault || request.TopOverride == null;
         int? maxRows = isDefault && statement.LimitsItsRows

@@ -38,8 +38,8 @@ using PPDS.Cli.Services.WebResources;
 using PPDS.Cli.Services;
 using PPDS.Cli.Services.Query;
 using PPDS.Dataverse.Sql.Intellisense;
-using PPDS.Query.Intellisense;
-using PPDS.Query.Parsing;
+using PPDS.Cli.Services.Query.Intellisense;
+using PPDS.Cli.Services.Query.Parsing;
 using System.Threading;
 using StreamJsonRpc;
 
@@ -106,7 +106,7 @@ public partial class RpcMethodHandler
                 var obj = new Dictionary<string, object?>();
                 foreach (var col in columns)
                 {
-                    var key = col.Alias ?? col.LogicalName;
+                    var key = col.Key;
                     record.TryGetValue(key, out var val);
                     obj[key] = ExtractDisplayValue(val);
                 }
@@ -123,7 +123,7 @@ public partial class RpcMethodHandler
 
         if (includeHeaders)
         {
-            var headers = columns.Select(c => c.Alias ?? c.LogicalName);
+            var headers = columns.Select(c => c.Key);
             if (format == "csv")
             {
                 sb.AppendLine(string.Join(separator, headers.Select(h => CsvEscape(h, separator))));
@@ -138,7 +138,7 @@ public partial class RpcMethodHandler
         {
             var values = columns.Select(col =>
             {
-                var key = col.Alias ?? col.LogicalName;
+                var key = col.Key;
                 record.TryGetValue(key, out var val);
                 var display = ExtractDisplayValue(val)?.ToString() ?? "";
                 return format == "csv" ? CsvEscape(display, separator) : display.Replace("\t", " ").Replace("\n", " ").Replace("\r", "");
@@ -169,30 +169,6 @@ public partial class RpcMethodHandler
             return $"\"{value.Replace("\"", "\"\"")}\"";
         }
         return value;
-    }
-
-    /// <summary>
-    /// Injects a top="N" attribute into generated FetchXML.
-    /// Uses string manipulation (not XML parsing) because the FetchXML
-    /// comes from our generator and always has a predictable format.
-    /// </summary>
-    private static string InjectTopAttribute(string fetchXml, int top)
-    {
-        var fetchIndex = fetchXml.IndexOf("<fetch", StringComparison.OrdinalIgnoreCase);
-        if (fetchIndex < 0) return fetchXml;
-
-        var endOfFetch = fetchXml.IndexOf('>', fetchIndex);
-        if (endOfFetch < 0) return fetchXml;
-
-        var fetchElement = fetchXml.Substring(fetchIndex, endOfFetch - fetchIndex);
-
-        if (fetchElement.Contains("top=", StringComparison.OrdinalIgnoreCase))
-        {
-            return fetchXml; // Already has top, don't override
-        }
-
-        var insertPoint = fetchIndex + "<fetch".Length;
-        return fetchXml.Substring(0, insertPoint) + $" top=\"{top}\"" + fetchXml.Substring(insertPoint);
     }
 
     private static QueryResultResponse MapToResponse(QueryResult result, string? fetchXml)
@@ -292,7 +268,7 @@ public partial class RpcMethodHandler
 
     /// <summary>
     /// Converts 1-based line/column to a 0-based character offset in the SQL text.
-    /// Mirrors <see cref="PPDS.Query.Intellisense.SqlValidator.CalculateOffset"/>.
+    /// Mirrors <see cref="PPDS.Cli.Services.Query.Intellisense.SqlValidator.CalculateOffset"/>.
     /// </summary>
     private static int CalculateOffset(string sql, int line, int column)
     {

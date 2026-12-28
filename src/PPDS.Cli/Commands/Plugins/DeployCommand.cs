@@ -28,7 +28,7 @@ public static class DeployCommand
 
     public static Command Create()
     {
-        var configOption = new Option<FileInfo>("--config", "-c")
+        var configOption = new Option<FileInfo>("--config")
         {
             Description = "Path to registrations.json",
             Required = true
@@ -38,7 +38,7 @@ public static class DeployCommand
         {
             Description = "Version 1.0/missing: delete orphaned steps. Version 2.0: delete only owned images not listed on " +
                 "configured steps; orphaned steps are kept and reported as drift (exit 1) until removed with " +
-                "'ppds plugins unregister step <step-id>' (add --force if it has images)",
+                "'ppds plugins unregister step <step-id>' (add --cascade if it has images)",
             DefaultValueFactory = _ => false
         };
 
@@ -58,6 +58,7 @@ public static class DeployCommand
         {
             configOption,
             PluginsCommandGroup.ProfileOption,
+            EnvironmentConfirmation.Option,
             PluginsCommandGroup.EnvironmentOption,
             PluginsCommandGroup.SolutionOption,
             cleanOption,
@@ -102,7 +103,7 @@ public static class DeployCommand
         try
         {
             // Load configuration
-            var configJson = await File.ReadAllTextAsync(configFile.FullName, cancellationToken);
+            var configJson = await TextFile.ReadAsync(configFile.FullName, cancellationToken);
             var config = PluginRegistrationJson.Deserialize(configJson);
 
             if (config.Version == PluginRegistrationContract.ReconciliationVersion && clean)
@@ -146,6 +147,8 @@ public static class DeployCommand
                     ProfileServiceFactory.DefaultDeviceCodeCallback,
                     cancellationToken)
                 : await serviceProviderFactory(cancellationToken);
+            if (!dryRun)
+                await EnvironmentConfirmation.EnsureAsync(serviceProvider, "plugins.deploy", globalOptions, cancellationToken);
             cancellationToken.ThrowIfCancellationRequested();
 
             var registrationService = serviceProvider.GetRequiredService<IPluginRegistrationService>();
@@ -307,13 +310,16 @@ public static class DeployCommand
                 if (results.Any(r => !r.Success)) WriteRetainedOutcomes(results);
             }
 
-            return results.Any(r => !r.Success) ? ExitCodes.Failure : verification?.ExitCode ?? ExitCodes.Success;
+            if (results.Any(r => !r.Success))
+                return FailureExitCode(results, ExitCodes.Failure);
+            return verification?.ExitCode ?? ExitCodes.Success;
         }
-        catch (OperationCanceledException ex)
+        catch (OperationCanceledException ex) when (ExceptionMapper.WasCancelled(ex, cancellationToken))
         {
             if (GetInterruptedResult(ex) is { } interrupted && !results.Contains(interrupted)) results.Add(interrupted);
             if (PluginImagePruningService.InterruptedResult(ex) is { } cleanup)
                 foreach (var result in results) AttachImageCleanup(result, cleanup);
+            foreach (var result in results.Where(r => !r.Success)) result.ErrorCode ??= ErrorCodes.Operation.Cancelled;
             if (!globalOptions.IsJsonMode) WriteRetainedOutcomes(results);
             writer.WriteResult(new CommandResult<List<DeploymentResult>>
             {
@@ -321,7 +327,7 @@ public static class DeployCommand
                 Error = new StructuredError(ErrorCodes.Operation.Cancelled,
                     "Deployment cancelled. Acknowledged and unknown registration effects are retained; no rollback was attempted.")
             });
-            return ExitCodes.Failure;
+            return FailureExitCode(results, ExitCodes.Failure);
         }
         catch (Exception ex)
         {
@@ -329,11 +335,19 @@ public static class DeployCommand
                 foreach (var result in results) AttachImageCleanup(result, cleanup);
             if (!globalOptions.IsJsonMode) WriteRetainedOutcomes(results);
             var error = ExceptionMapper.Map(ex, context: "deploying plugins", debug: globalOptions.Debug);
+            foreach (var result in results.Where(r => !r.Success)) result.ErrorCode ??= error.Code;
             if (results.Count == 0) writer.WriteError(error);
             else writer.WriteResult(new CommandResult<List<DeploymentResult>> { Success = false, Data = results, Error = error });
-            return ExceptionMapper.ToExitCode(ex);
+            return FailureExitCode(results, ExceptionMapper.ToExitCode(ex));
         }
     }
+
+    /// <summary>
+    /// The exit code of a failed deployment: 12 when a write for one of the assemblies is not confirmed, whatever else
+    /// failed, because the environment has to be looked at first; otherwise <paramref name="other"/>.
+    /// </summary>
+    private static int FailureExitCode(IEnumerable<DeploymentResult> results, int other)
+        => results.Any(r => r.ErrorCode is { } code && ErrorExitCodes.Of(code) == ExitCodes.Incomplete) ? ExitCodes.Incomplete : other;
 
     /// <summary>
     /// Resolves and buffers every configured deployment artifact as one local, fail-closed phase.
@@ -488,7 +502,10 @@ public static class DeployCommand
         var calls = new PluginMutationJournal("call");
         var solution = solutionOverride ?? assemblyConfig.Solution;
         // Keep earlier per-step diagnostics even if a later operation also fails.
+        // What is being written, to name it when Dataverse refuses it.
+        string? writing = null;
         var stepErrors = new List<string>();
+        string? stepErrorCode = null;
         var legacyInputs = new List<LegacyPreservationInput>();
 
         try
@@ -693,6 +710,7 @@ public static class DeployCommand
             foreach (var typeConfig in assemblyConfig.Types)
             {
                 cancellationToken.ThrowIfCancellationRequested();
+                writing = $"Type '{typeConfig.TypeName}'";
 
                 // Upsert plugin type
                 Guid typeId;
@@ -723,6 +741,7 @@ public static class DeployCommand
                     // matched row, so a renamed environment step converges back to the configured name.
                     stepConfig.Name ??= PluginStepMatcher.ResolveConfigName(typeConfig, stepConfig);
                     var stepName = stepConfig.Name;
+                    writing = $"Step '{stepName}'";
 
                     // Lookup message and filter
                     cancellationToken.ThrowIfCancellationRequested();
@@ -731,6 +750,7 @@ public static class DeployCommand
                     {
                         var messageError = $"Step '{stepName}' was not deployed: Dataverse has no message named '{stepConfig.Message}'.";
                         stepErrors.Add(messageError);
+                        stepErrorCode ??= ErrorCodes.Operation.NotFound;
                         if (!globalOptions.IsJsonMode)
                             Console.Error.WriteLine($"    [Error] {messageError}");
                         continue;
@@ -757,6 +777,7 @@ public static class DeployCommand
                             PluginRegistrationService.DescribeMissingMessageFilter(
                                 stepConfig.Message, stepConfig.Entity, stepConfig.SecondaryEntity);
                         stepErrors.Add(stepError);
+                        stepErrorCode ??= ErrorCodes.Plugin.MessageFilterNotFound;
 
                         if (!globalOptions.IsJsonMode)
                             Console.Error.WriteLine($"    [Error] {stepError}");
@@ -810,6 +831,7 @@ public static class DeployCommand
                     {
                         cancellationToken.ThrowIfCancellationRequested();
                         var imageIsNew = !existingImageNames.Contains(imageConfig.Name);
+                        writing = $"Image '{imageConfig.Name}' of step '{stepName}'";
 
                         if (dryRun)
                         {
@@ -834,6 +856,8 @@ public static class DeployCommand
                 }
             }
 
+            writing = null;
+
             // Handle orphan cleanup if requested. Orphans are the environment steps the matcher could
             // not pair to any configured step; delete exactly those rows by GUID. When a step failed, delete
             // none: the orphan can be the live step that the failed one was meant to replace.
@@ -848,6 +872,7 @@ public static class DeployCommand
 
                     foreach (var orphanStep in orphanedSteps)
                     {
+                        writing = $"Step '{orphanStep.Name}' was not deleted";
                         if (dryRun)
                         {
                             if (!globalOptions.IsJsonMode)
@@ -880,7 +905,7 @@ public static class DeployCommand
                         orphanedSteps.Select(o => reconcile ? $"{o.Name} ({o.Stage}, {o.Mode}; id {o.Id:D})" : $"{o.Name} ({o.Stage}, {o.Mode})"));
                     var guidance = reconcile
                         ? "Version 2 --clean removes owned images only; it never deletes steps. Remove each orphaned step separately with " +
-                          "'ppds plugins unregister step <step-id>' (add --force if the step has images). Until they are removed, " +
+                          "'ppds plugins unregister step <step-id>' (add --cascade if the step has images). Until they are removed, " +
                           "version 2.0 deploy verification reports drift and exits 1."
                         : clean ? "--clean deleted no steps because a step failed. Correct it, then run the deployment again."
                         : "Re-run with --clean to remove them.";
@@ -895,12 +920,15 @@ public static class DeployCommand
                 }
             }
 
+            writing = null;
+
             // Per-step configuration errors fail the assembly (and the command exit code) even though
             // the remaining steps were still deployed.
             if (stepErrors.Count > 0)
             {
                 result.Success = false;
                 result.Error = string.Join("; ", stepErrors);
+                result.ErrorCode = stepErrorCode;
             }
             if (clean && imagePruningPlan is not null && !deferImagePruning && result.Success)
             {
@@ -910,7 +938,7 @@ public static class DeployCommand
             }
             cancellationToken.ThrowIfCancellationRequested();
         }
-        catch (OperationCanceledException ex)
+        catch (OperationCanceledException ex) when (ExceptionMapper.WasCancelled(ex, cancellationToken))
         {
             if (PluginImagePruningService.InterruptedResult(ex) is { } cleanup) AttachImageCleanup(result, cleanup);
             RetainFailedOutcomes(result, calls, ex);
@@ -924,14 +952,26 @@ public static class DeployCommand
         {
             if (PluginImagePruningService.InterruptedResult(ex) is { } cleanup) AttachImageCleanup(result, cleanup);
             RetainFailedOutcomes(result, calls, ex);
-            var failure = ex is PpdsException known ? known.UserMessage : "Plugin deployment operation failed; see retained acknowledged and unknown effects.";
-            result.Error = string.Join("; ", stepErrors.Append(failure));
+            string failure;
             if (ex is PpdsException ppdsException)
             {
-                result.ErrorCode = ppdsException.ErrorCode;
-                if (ppdsException.Context?.TryGetValue("recoveryGuidance", out var recovery) == true)
+                // Says so when the write behind it was not answered.
+                var known = ExceptionMapper.ForClient(ppdsException);
+                failure = DataverseRefusal.Message(known);
+                result.ErrorCode = known.ErrorCode;
+                if (known.Context?.TryGetValue("recoveryGuidance", out var recovery) == true)
                     result.RecoveryGuidance = recovery?.ToString();
             }
+            else
+            {
+                // Only Dataverse's own answer goes into the message; an unexpected error's text can hold anything.
+                (string Code, string? Reason) error = DataverseRefusal.Find(ex) is { } refusal ? (DataverseRefusal.Code(refusal), DataverseRefusal.Reason(refusal))
+                    : ExceptionMapper.ForClient(ex) is { } shown ? shown : (ErrorCodes.Operation.Internal, null);
+                failure = error.Reason is null ? "Plugin deployment operation failed; see retained acknowledged and unknown effects."
+                    : $"{(writing is null ? "" : $"{writing}: ")}{error.Reason}";
+                result.ErrorCode = error.Code;
+            }
+            result.Error = string.Join("; ", stepErrors.Append(failure));
 
             if (!globalOptions.IsJsonMode)
             {
@@ -1080,6 +1120,9 @@ public static class DeployCommand
         IPluginRegistrationService registrationService, ICustomApiService customApiService,
         PluginRegistrationConfig config, CancellationToken cancellationToken)
     {
+        if (CustomApiDeploymentPlanner.FindRepeated(config) is { Count: > 0 } repeated)
+            throw new PpdsException(ErrorCodes.CustomApi.ValidationFailed,
+                $"{string.Join(" ", repeated.Select(api => api.Describe()))} Nothing was deployed.");
         var assemblies = config.Assemblies ?? [];
         var packages = assemblies.Where(a => string.Equals(a.Type, "Nuget", StringComparison.OrdinalIgnoreCase)).ToList();
         var registeredFirst = assemblies.SelectMany(a => a.Types.Select(t => t.TypeName))

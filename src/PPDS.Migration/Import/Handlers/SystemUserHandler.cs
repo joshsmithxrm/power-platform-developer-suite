@@ -7,7 +7,7 @@ namespace PPDS.Migration.Import.Handlers
     /// <summary>
     /// Filters system, integration, and support users during import.
     /// </summary>
-    public class SystemUserHandler : IRecordFilter
+    internal class SystemUserHandler : IRecordFilter
     {
         /// <inheritdoc />
         public bool CanHandle(string entityLogicalName)

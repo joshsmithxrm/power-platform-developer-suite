@@ -83,6 +83,17 @@ public class StateTransitionCollectionTests
     }
 
     [Fact]
+    public void GetTransitions_RecordsThatNameEachOtherAsParent_ReturnsAll()
+    {
+        var collection = new StateTransitionCollection();
+        var (a, b) = (Guid.NewGuid(), Guid.NewGuid());
+        collection.Add("product", a, new StateTransitionData { RecordId = a, ParentRecordId = b });
+        collection.Add("product", b, new StateTransitionData { RecordId = b, ParentRecordId = a });
+
+        collection.GetTransitions("product").Select(t => t.RecordId).Should().BeEquivalentTo(new[] { a, b });
+    }
+
+    [Fact]
     public void GetTransitions_UnknownEntity_ReturnsEmptyList()
     {
         var collection = new StateTransitionCollection();

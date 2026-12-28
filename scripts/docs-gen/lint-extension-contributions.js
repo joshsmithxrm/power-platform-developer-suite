@@ -1,6 +1,5 @@
 #!/usr/bin/env node
 // Lint VS Code extension contributions for required metadata (title + category).
-// Spec: specs/docs-generation.md — Core Requirement 5, AC-13, AC-14.
 //
 // Usage:
 //   node scripts/docs-gen/lint-extension-contributions.js

@@ -17,11 +17,11 @@ export class ProfileTreeItem extends vscode.TreeItem {
         expandedIds?: ReadonlySet<string>,
     ) {
         const label = profile.name ?? `Profile ${profile.index}`;
-        const stableId = `profile://${profile.identity}//${profile.authMethod}//${profile.cloud}`;
+        const stableId = getProfileId(profile);
         const isExpanded = expandedIds?.has(stableId) ?? false;
         super(label, isExpanded ? vscode.TreeItemCollapsibleState.Expanded : vscode.TreeItemCollapsibleState.Collapsed);
 
-        // Stable ID for VS Code's built-in expansion state persistence
+        // VS Code persists the expansion state by this ID, and gives a command the item that has it: no two rows may share one.
         this.id = stableId;
 
         if (profile.environment) {
@@ -31,7 +31,8 @@ export class ProfileTreeItem extends vscode.TreeItem {
         }
 
         this.tooltip = buildTooltip(profile);
-        this.contextValue = 'profile';
+        // "Select Profile" is offered on 'profile' only; every other profile action on both (package.json).
+        this.contextValue = profile.isActive ? 'activeProfile' : 'profile';
 
         if (profile.isActive) {
             this.iconPath = new vscode.ThemeIcon('pass-filled');
@@ -132,8 +133,19 @@ function savedEnvironmentItem(profile: ProfileInfo, owner: string): EnvironmentT
     );
 }
 
-export function getProfileId(profile: ProfileInfo): string {
+/** The account of a profile. Several profiles can share it, for example one per environment. */
+function accountId(profile: ProfileInfo): string {
     return `profile://${profile.identity}//${profile.authMethod}//${profile.cloud}`;
+}
+
+/** The tree id of a profile, which no other saved profile has. */
+export function getProfileId(profile: ProfileInfo): string {
+    return `${accountId(profile)}//${profile.index}//${profile.profileIdentity ?? ''}`;
+}
+
+/** The place the user gave a profile. An order saved by version 2.0 or earlier names the account only. */
+function savedPlace(sortOrder: Record<string, number>, profile: ProfileInfo): number | undefined {
+    return sortOrder[getProfileId(profile)] ?? sortOrder[accountId(profile)];
 }
 
 /**
@@ -150,6 +162,8 @@ export class ProfileTreeDataProvider
     /** Cached env list to avoid re-fetching on every tree expand. Cleared on refresh(). */
     private envCache: Awaited<ReturnType<DaemonClient['envList']>> | null = null;
     private envCacheTime = 0;
+    /** The profile that the cached list belongs to. */
+    private envCacheOwner: string | undefined;
     private static readonly ENV_CACHE_TTL_MS = 30_000; // 30 seconds
     private static readonly RPC_TIMEOUT_MS = 10_000;
 
@@ -165,17 +179,18 @@ export class ProfileTreeDataProvider
         this._onDidChangeTreeData.fire();
     }
 
-    private async getCachedEnvList(): Promise<Awaited<ReturnType<DaemonClient['envList']>>> {
+    private async getCachedEnvList(profileName: string): Promise<Awaited<ReturnType<DaemonClient['envList']>>> {
         const now = Date.now();
-        if (this.envCache && (now - this.envCacheTime) < ProfileTreeDataProvider.ENV_CACHE_TTL_MS) {
+        if (this.envCache && this.envCacheOwner === profileName && (now - this.envCacheTime) < ProfileTreeDataProvider.ENV_CACHE_TTL_MS) {
             return this.envCache;
         }
         const result = await withRpcTimeout(
-            this.daemonClient.envList(),
+            this.daemonClient.envList(undefined, undefined, profileName),
             ProfileTreeDataProvider.RPC_TIMEOUT_MS,
             'envList',
         );
         this.envCache = result;
+        this.envCacheOwner = profileName;
         this.envCacheTime = now;
         return result;
     }
@@ -219,8 +234,8 @@ export class ProfileTreeDataProvider
             const sortOrder = this.globalState?.get<Record<string, number>>('ppds.profiles.sortOrder');
             if (sortOrder && Object.keys(sortOrder).length > 0) {
                 items.sort((a, b) => {
-                    const orderA = sortOrder[getProfileId(a.profile)] ?? Number.MAX_SAFE_INTEGER;
-                    const orderB = sortOrder[getProfileId(b.profile)] ?? Number.MAX_SAFE_INTEGER;
+                    const orderA = savedPlace(sortOrder, a.profile) ?? Number.MAX_SAFE_INTEGER;
+                    const orderB = savedPlace(sortOrder, b.profile) ?? Number.MAX_SAFE_INTEGER;
                     return orderA - orderB;
                 });
             }
@@ -251,7 +266,7 @@ export class ProfileTreeDataProvider
         // For non-active profiles, we can only show the saved environment.
         if (profile.isActive) {
             try {
-                const result = await this.getCachedEnvList();
+                const result = await this.getCachedEnvList(owner);
                 for (const env of result.environments) {
                     // Only show discovered environments in the tree — configured-only
                     // entries from environments.json may be from other tenants/profiles
@@ -313,8 +328,8 @@ export class ProfileTreeDataProvider
         const sorted = profiles.profiles.map(p => ({ id: getProfileId(p), profile: p }));
 
         sorted.sort((a, b) => {
-            const orderA = sortOrder[a.id] ?? a.profile.index;
-            const orderB = sortOrder[b.id] ?? b.profile.index;
+            const orderA = savedPlace(sortOrder, a.profile) ?? a.profile.index;
+            const orderB = savedPlace(sortOrder, b.profile) ?? b.profile.index;
             return orderA - orderB;
         });
 

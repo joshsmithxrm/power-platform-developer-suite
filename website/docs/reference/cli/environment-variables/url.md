@@ -7,7 +7,7 @@ Get the Maker portal URL for an environment variable
 ## Usage
 
 ```
-ppds environment-variables url [options]
+ppds environment-variables url <schemaName> [options]
 ```
 
 ## Arguments

@@ -12,6 +12,15 @@ Diagnostic information for identifying the cause of a batch failure.
 
 ## Members
 
+### Constructors
+
+#### BatchFailureDiagnostic()
+
+`BatchFailureDiagnostic()`
+
+Documentation summary unavailable. This public member is included from assembly metadata.
+
+
 ### Properties
 
 #### FieldName
@@ -55,4 +64,3 @@ Gets the ID of the missing or problematic reference.
 `string Suggestion { get; set; }`
 
 Gets a suggestion for resolving the issue.
-

@@ -6,7 +6,6 @@ using System.Threading.Tasks;
 using Microsoft.Extensions.Logging;
 using Microsoft.Xrm.Sdk;
 using Microsoft.Xrm.Sdk.Query;
-using PPDS.Dataverse.Generated;
 using PPDS.Dataverse.Pooling;
 
 namespace PPDS.Migration.Import
@@ -14,7 +13,7 @@ namespace PPDS.Migration.Import
     /// <summary>
     /// Manages plugin step disabling/enabling during import.
     /// </summary>
-    public class PluginStepManager : IPluginStepManager
+    internal class PluginStepManager : IPluginStepManager
     {
         private readonly IDataverseConnectionPool _connectionPool;
         private readonly ILogger<PluginStepManager>? _logger;
@@ -89,12 +88,7 @@ namespace PPDS.Migration.Import
             {
                 cancellationToken.ThrowIfCancellationRequested();
 
-                var update = new SdkMessageProcessingStep
-                {
-                    Id = stepId,
-                    StateCode = sdkmessageprocessingstep_statecode.Disabled,
-                    StatusCode = sdkmessageprocessingstep_statuscode.Disabled
-                };
+                var update = StepState(stepId, enabled: false);
 
                 try
                 {
@@ -136,12 +130,7 @@ namespace PPDS.Migration.Import
             {
                 cancellationToken.ThrowIfCancellationRequested();
 
-                var update = new SdkMessageProcessingStep
-                {
-                    Id = stepId,
-                    StateCode = sdkmessageprocessingstep_statecode.Enabled,
-                    StatusCode = sdkmessageprocessingstep_statuscode.Enabled
-                };
+                var update = StepState(stepId, enabled: true);
 
                 try
                 {
@@ -160,22 +149,28 @@ namespace PPDS.Migration.Import
             }
         }
 
+        private static Entity StepState(Guid stepId, bool enabled) => new("sdkmessageprocessingstep", stepId)
+        {
+            ["statecode"] = new OptionSetValue(enabled ? 0 : 1),
+            ["statuscode"] = new OptionSetValue(enabled ? 1 : 2)
+        };
+
         private static string BuildPluginStepQuery(List<int> objectTypeCodes)
         {
             // Build filter condition for multiple entities using Object Type Codes
             var entityConditions = string.Join("\n",
-                objectTypeCodes.Select(otc => $"<condition attribute='{SdkMessageFilter.Fields.PrimaryObjectTypeCode}' operator='eq' value='{otc}' />"));
+                objectTypeCodes.Select(otc => $"<condition attribute='primaryobjecttypecode' operator='eq' value='{otc}' />"));
 
             return $@"<fetch>
-                <entity name='{SdkMessageProcessingStep.EntityLogicalName}'>
-                    <attribute name='{SdkMessageProcessingStep.Fields.SdkMessageProcessingStepId}' />
-                    <attribute name='{SdkMessageProcessingStep.Fields.Name}' />
+                <entity name='sdkmessageprocessingstep'>
+                    <attribute name='sdkmessageprocessingstepid' />
+                    <attribute name='name' />
                     <filter type='and'>
-                        <condition attribute='{SdkMessageProcessingStep.Fields.StateCode}' operator='eq' value='{(int)sdkmessageprocessingstep_statecode.Enabled}' />
-                        <condition attribute='{SdkMessageProcessingStep.Fields.IsHidden}' operator='eq' value='0' />
-                        <condition attribute='{SdkMessageProcessingStep.Fields.CustomizationLevel}' operator='eq' value='1' />
+                        <condition attribute='statecode' operator='eq' value='0' />
+                        <condition attribute='ishidden' operator='eq' value='0' />
+                        <condition attribute='customizationlevel' operator='eq' value='1' />
                     </filter>
-                    <link-entity name='{SdkMessageFilter.EntityLogicalName}' from='{SdkMessageFilter.Fields.SdkMessageFilterId}' to='{SdkMessageProcessingStep.Fields.SdkMessageFilterId}' link-type='inner'>
+                    <link-entity name='sdkmessagefilter' from='sdkmessagefilterid' to='sdkmessagefilterid' link-type='inner'>
                         <filter type='or'>
                             {entityConditions}
                         </filter>
@@ -188,7 +183,7 @@ namespace PPDS.Migration.Import
     /// <summary>
     /// Interface for managing plugin steps during import.
     /// </summary>
-    public interface IPluginStepManager
+    internal interface IPluginStepManager
     {
         /// <summary>
         /// Gets the IDs of active plugin steps for the specified entities.
@@ -222,7 +217,7 @@ namespace PPDS.Migration.Import
     /// Aggregated exception thrown when one or more plugin steps fail to re-enable.
     /// Preserves per-step failure details so callers can report exactly which steps remain disabled.
     /// </summary>
-    public class PluginStepReenableException : Exception
+    internal class PluginStepReenableException : Exception
     {
         /// <summary>
         /// Gets the per-step failures. Each tuple contains the step ID and the underlying exception.

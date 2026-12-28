@@ -476,8 +476,8 @@ public class MetadataAuthoringServiceTests
     }
 
     // Issue #1009: UpdateColumnAsync executes UpdateAttributeRequest but never publishes,
-    // so the change is invisible to consumers until something else publishes. Spec
-    // (metadata-authoring.md "Why no auto-publish?") forbids auto-publish, so the service
+    // so the change is invisible to consumers until something else publishes. The design
+    // (docs/design/metadata-changes.md, "Publishing is a choice") forbids auto-publish, so the service
     // success message must signal the publish requirement. The service stays UI-agnostic;
     // surface-specific guidance (CLI command string) is added by each surface.
     [Fact]
@@ -1028,32 +1028,6 @@ public class MetadataAuthoringServiceTests
 
         authoringService.Should().NotBeNull();
         authoringService.Should().BeOfType<DataverseMetadataAuthoringService>();
-    }
-
-    [Fact]
-    public void RegisterDataverseServices_RegistersSchemaValidator()
-    {
-        var services = new Microsoft.Extensions.DependencyInjection.ServiceCollection();
-        services.AddLogging();
-
-        services.AddDataverseConnectionPool(options =>
-        {
-            // No seed or warm-up: an enabled pool would authenticate and connect to the URL below.
-            options.Pool.Enabled = false;
-            options.Connections.Add(new DataverseConnection("Primary")
-            {
-                Url = "https://test.crm.dynamics.com",
-                ClientId = "test",
-                ClientSecret = "test",
-                AuthType = DataverseAuthType.ClientSecret
-            });
-        });
-
-        var provider = services.BuildServiceProvider();
-        var validator = provider.GetService(typeof(SchemaValidator));
-
-        validator.Should().NotBeNull();
-        validator.Should().BeOfType<SchemaValidator>();
     }
 
     #endregion

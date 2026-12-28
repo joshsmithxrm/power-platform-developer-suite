@@ -1,4 +1,4 @@
-"""Every release workflow stops unless its exact commit passed Full verification."""
+"""Every release workflow stops unless its exact commit is on main and passed Full verification."""
 from __future__ import annotations
 
 import re
@@ -29,11 +29,16 @@ def workflow(name: str) -> dict:
     return yaml.safe_load((ROOT / ".github/workflows" / name).read_text(encoding="utf-8"))
 
 
-def answer(runs, jobs):
+COMPARISON = f"compare/main...{COMMIT}?per_page=1"
+
+
+def answer(runs, jobs, status="behind"):
     def fetch(path):
-        if path == "runs/1/jobs?filter=latest&per_page=100":
+        if path == COMPARISON:
+            return {"status": status}
+        if path == "actions/runs/1/jobs?filter=latest&per_page=100":
             return {"total_count": len(jobs), "jobs": jobs}
-        assert path.startswith(f"workflows/full-verification.yml/runs?head_sha={COMMIT}&event=workflow_dispatch&")
+        assert path.startswith(f"actions/workflows/full-verification.yml/runs?head_sha={COMMIT}&event=workflow_dispatch&")
         return {"workflow_runs": runs}
     return fetch
 
@@ -78,7 +83,9 @@ def test_a_green_run_with_a_job_that_did_not_pass_is_refused(monkeypatch, capsys
 
 def test_an_incomplete_list_of_jobs_is_refused(monkeypatch, capsys):
     def fetch(path):
-        return {"total_count": 101, "jobs": JOBS} if path.startswith("runs/") else {"workflow_runs": [GOOD]}
+        if path == COMPARISON:
+            return {"status": "identical"}
+        return {"total_count": 101, "jobs": JOBS} if path.startswith("actions/runs/") else {"workflow_runs": [GOOD]}
     monkeypatch.setenv("GITHUB_SHA", COMMIT)
     assert gate.main(fetch=fetch) == 1
     assert "unexpected list of jobs" in capsys.readouterr().err
@@ -96,8 +103,29 @@ def test_no_run_is_refused(monkeypatch):
 @pytest.mark.parametrize("response", [None, [], {}, {"workflow_runs": None}])
 def test_an_unreadable_answer_is_refused(monkeypatch, capsys, response):
     monkeypatch.setenv("GITHUB_SHA", COMMIT)
-    assert gate.main(fetch=lambda _: response) == 1
+    assert gate.main(fetch=lambda path: {"status": "behind"} if path == COMPARISON else response) == 1
     assert "unexpected list" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("status", ["identical", "behind"])
+def test_a_verified_commit_on_main_is_accepted(monkeypatch, status):
+    monkeypatch.setenv("GITHUB_SHA", COMMIT)
+    assert gate.main(fetch=answer([GOOD], JOBS, status)) == 0
+
+
+@pytest.mark.parametrize("status", ["ahead", "diverged"])
+def test_a_verified_commit_that_is_not_on_main_is_refused(monkeypatch, capsys, status):
+    monkeypatch.setenv("GITHUB_SHA", COMMIT)
+    assert gate.main(fetch=answer([GOOD], JOBS, status)) == 1
+    assert "is not on main" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("response", [None, [], {}, {"status": None}, {"status": "new-status"}])
+def test_an_unreadable_comparison_is_refused(monkeypatch, capsys, response):
+    monkeypatch.setenv("GITHUB_SHA", COMMIT)
+    good = answer([GOOD], JOBS)
+    assert gate.main(fetch=lambda path: response if path == COMPARISON else good(path)) == 1
+    assert "unexpected comparison" in capsys.readouterr().err
 
 
 def test_a_failed_lookup_is_refused(monkeypatch, capsys):

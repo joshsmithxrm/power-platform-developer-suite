@@ -47,4 +47,3 @@ Imports data from a CMT-format ZIP file.
 - Param `cancellationToken`: Cancellation token.
 
 - Returns: The import result.
-

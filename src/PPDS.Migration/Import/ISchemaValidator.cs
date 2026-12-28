@@ -9,7 +9,7 @@ namespace PPDS.Migration.Import
     /// <summary>
     /// Validates schema compatibility between exported data and target environment.
     /// </summary>
-    public interface ISchemaValidator
+    internal interface ISchemaValidator
     {
         /// <summary>
         /// Loads field validity metadata from the target environment for all entities.

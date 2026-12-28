@@ -38,8 +38,8 @@ using PPDS.Cli.Services.WebResources;
 using PPDS.Cli.Services;
 using PPDS.Cli.Services.Query;
 using PPDS.Dataverse.Sql.Intellisense;
-using PPDS.Query.Intellisense;
-using PPDS.Query.Parsing;
+using PPDS.Cli.Services.Query.Intellisense;
+using PPDS.Cli.Services.Query.Parsing;
 using System.Threading;
 using StreamJsonRpc;
 
@@ -73,6 +73,21 @@ public partial class RpcMethodHandler
     internal void CacheDiscoveredEnvironments(string profileKey, string identity, List<EnvironmentInfo> environments)
         => _envCacheByProfile[profileKey] = (environments, (DateTime.UtcNow + DiscoveryCacheTtl).Ticks, identity);
 
+    /// <summary>Asks Global Discovery. Tests replace it, so that none signs in.</summary>
+    internal Func<AuthProfile, string, CancellationToken, Task<IReadOnlyList<DiscoveredEnvironment>>> DiscoverEnvironments
+    {
+        get => _discoverEnvironments ?? AskGlobalDiscoveryAsync;
+        set => _discoverEnvironments = value;
+    }
+
+    private Func<AuthProfile, string, CancellationToken, Task<IReadOnlyList<DiscoveredEnvironment>>>? _discoverEnvironments;
+
+    private async Task<IReadOnlyList<DiscoveredEnvironment>> AskGlobalDiscoveryAsync(AuthProfile profile, string profileKey, CancellationToken cancellationToken)
+    {
+        using var gds = GlobalDiscoveryService.FromProfile(profile, DaemonDeviceCodeHandler.CreateCallback(_rpc, profileKey));
+        return await gds.DiscoverEnvironmentsAsync(cancellationToken);
+    }
+
     #region Environment Methods
 
     /// <summary>
@@ -90,18 +105,7 @@ public partial class RpcMethodHandler
         var store = _authServices.GetRequiredService<ProfileStore>();
         var collection = await ProfileStoreCallAsync(() => store.LoadAsync(cancellationToken));
 
-        AuthProfile? profile;
-        if (!string.IsNullOrWhiteSpace(profileName))
-        {
-            profile = collection.GetByNameOrIndex(profileName)
-                ?? throw new RpcException(ErrorCodes.Auth.ProfileNotFound, $"Profile '{profileName}' not found");
-        }
-        else
-        {
-            profile = collection.ActiveProfile
-                ?? throw new RpcException(ErrorCodes.Auth.NoActiveProfile, "No active profile configured");
-        }
-
+        var profile = ResolveProfile(collection, profileName);
         var selectedUrl = profile.Environment?.Url?.TrimEnd('/').ToLowerInvariant();
         var profileKey = profile.Name ?? profile.DisplayIdentifier;
         var identity = DaemonConnectionPoolManager.CreateConnectionFingerprint(profile);
@@ -115,10 +119,10 @@ public partial class RpcMethodHandler
         else
         {
             discovered = new List<EnvironmentInfo>();
+            var signInStopped = false;
             try
             {
-                using var gds = GlobalDiscoveryService.FromProfile(profile, DaemonDeviceCodeHandler.CreateCallback(_rpc, profileKey));
-                var environments = await gds.DiscoverEnvironmentsAsync(cancellationToken);
+                var environments = await DiscoverEnvironments(profile, profileKey, cancellationToken);
                 discovered = environments.Select(e => new EnvironmentInfo
                 {
                     Id = e.Id,
@@ -140,8 +144,11 @@ public partial class RpcMethodHandler
             {
                 // Discovery may fail for SPNs or when offline — continue with configured only
                 _logger.LogDebug(ex, "Environment discovery failed, using configured environments only");
+                signInStopped = ExceptionMapper.FindSignInRefusal(ex)?.ErrorCode is ErrorCodes.Auth.SignInTimedOut or ErrorCodes.Operation.Cancelled;
             }
-            CacheDiscoveredEnvironments(profileKey, identity, discovered);
+            // The next request then asks for the sign-in again, instead of showing an empty list for a while.
+            if (!signInStopped)
+                CacheDiscoveredEnvironments(profileKey, identity, discovered);
         }
 
         // 2. Get configured environments from environments.json and tag discovered envs with profile
@@ -218,12 +225,13 @@ public partial class RpcMethodHandler
     }
 
     /// <summary>
-    /// Selects an environment for the active profile.
+    /// Selects an environment for the named profile, or for the active one when none is named.
     /// Maps to: ppds env select --environment "env"
     /// </summary>
     [JsonRpcMethod("env/select")]
     public async Task<EnvSelectResponse> EnvSelectAsync(
         string environment,
+        string? profileName = null,
         CancellationToken cancellationToken = default)
     {
         if (string.IsNullOrWhiteSpace(environment))
@@ -236,11 +244,7 @@ public partial class RpcMethodHandler
         var store = _authServices.GetRequiredService<ProfileStore>();
         var collection = await ProfileStoreCallAsync(() => store.LoadAsync(cancellationToken));
 
-        var profile = collection.ActiveProfile;
-        if (profile == null)
-        {
-            throw new RpcException(ErrorCodes.Auth.NoActiveProfile, "No active profile configured");
-        }
+        var profile = ResolveProfile(collection, profileName);
 
         // Use multi-layer resolution
         var credentialStore = _authServices.GetRequiredService<ISecureCredentialStore>();
@@ -256,9 +260,8 @@ public partial class RpcMethodHandler
         profile.Environment = resolved;
         await ProfileStoreCallAsync(() => store.SaveAsync(collection, cancellationToken));
 
-        // Invalidate the active profile's env list cache; other profiles' caches remain valid.
-        var activeProfileKey = profile.Name ?? profile.DisplayIdentifier;
-        _envCacheByProfile.TryRemove(activeProfileKey, out _);
+        // Invalidate this profile's env list cache; other profiles' caches remain valid.
+        _envCacheByProfile.TryRemove(profile.Name ?? profile.DisplayIdentifier, out _);
 
         return new EnvSelectResponse
         {
@@ -360,8 +363,8 @@ public partial class RpcMethodHandler
 
     /// <summary>
     /// Records, for each discovered environment, the profile that sees it and the type discovery reported.
-    /// It never saves a type, so it creates entries without one, which every writer treats as Production
-    /// (#1829); before, SQL DML treated them as Development.
+    /// It never saves a type, so these entries do not decide whether a write needs a confirmation (#1829): the
+    /// environment is asked for its type then, because the one recorded here can be out of date.
     /// </summary>
     internal static async Task TagDiscoveredEnvironmentsAsync(
         EnvironmentConfigStore configStore,
@@ -387,6 +390,8 @@ public partial class RpcMethodHandler
     /// A type change that lowers write protection fails with
     /// <c>Environment.ProtectionLoweringConfirmationRequired</c> unless <paramref name="confirmLowerProtection"/>
     /// names the environment. The extension sends it only after its own modal confirmation (#1829).
+    /// A field that is left out stays as it is. An empty <paramref name="label"/> removes the saved label, and
+    /// <paramref name="clearColor"/> removes the saved color.
     /// </remarks>
     [JsonRpcMethod("env/config/set")]
     public async Task<EnvConfigSetResponse> EnvConfigSetAsync(
@@ -395,6 +400,7 @@ public partial class RpcMethodHandler
         string? type = null,
         string? color = null,
         string? confirmLowerProtection = null,
+        bool clearColor = false,
         CancellationToken cancellationToken = default)
     {
         if (string.IsNullOrWhiteSpace(environmentUrl))
@@ -426,7 +432,7 @@ public partial class RpcMethodHandler
         EnvironmentColor? parsedColor = null;
         if (!string.IsNullOrWhiteSpace(color))
         {
-            if (!Enum.TryParse<EnvironmentColor>(color, ignoreCase: true, out var c))
+            if (!EnumMemberName.TryParse<EnvironmentColor>(color, out var c))
             {
                 throw new RpcException(
                     ErrorCodes.Validation.InvalidArguments,
@@ -439,7 +445,7 @@ public partial class RpcMethodHandler
         try
         {
             saved = await configService.SaveConfigAsync(
-                environmentUrl, label, parsedType, parsedColor,
+                environmentUrl, label, parsedType, parsedColor, clearColor,
                 confirmLowerProtection: confirmLowerProtection, ct: cancellationToken);
         }
         catch (EnvironmentConfigFileException ex)
@@ -465,9 +471,15 @@ public partial class RpcMethodHandler
     /// Removes a configured environment from environments.json.
     /// Maps to: ppds env config remove --environment "url"
     /// </summary>
+    /// <remarks>
+    /// Removing a type or protection that protects the environment fails with
+    /// <c>Environment.ProtectionLoweringConfirmationRequired</c> unless <paramref name="confirmLowerProtection"/> names
+    /// the environment, as in <c>env/config/set</c>.
+    /// </remarks>
     [JsonRpcMethod("env/config/remove")]
     public async Task<EnvConfigRemoveResponse> EnvConfigRemoveAsync(
         string environmentUrl,
+        string? confirmLowerProtection = null,
         CancellationToken cancellationToken = default)
     {
         if (string.IsNullOrWhiteSpace(environmentUrl))
@@ -482,7 +494,7 @@ public partial class RpcMethodHandler
         bool removed;
         try
         {
-            removed = await configService.RemoveConfigAsync(environmentUrl, cancellationToken);
+            removed = await configService.RemoveConfigAsync(environmentUrl, confirmLowerProtection, cancellationToken);
         }
         catch (EnvironmentConfigFileException ex)
         {

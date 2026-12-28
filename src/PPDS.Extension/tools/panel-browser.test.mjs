@@ -14,7 +14,7 @@ it('finds the panels', () => expect(panels).toContain('SolutionsPanel'));
 it.each(panels)('opens %s without VS Code', async name => {
     const { api, state } = createVsCode(EXTENSION);
     const { Panel } = await loadPanel(name, api);
-    const daemon = { onDidReconnect: () => ({ dispose() {} }) };
+    const daemon = { onDidReconnect: () => ({ dispose() {} }), onDidChangeState: () => ({ dispose() {} }) };
 
     const host = showPanel(name, Panel, daemon, 'https://example.crm.dynamics.com', 'Example');
 

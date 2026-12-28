@@ -100,8 +100,26 @@ public static class VersionCommand
 
         await using var localProvider = ProfileServiceFactory.CreateLocalProvider();
         var service = localProvider.GetRequiredService<IUpdateCheckService>();
+        var warningService = localProvider.GetRequiredService<IVersionWarningService>();
+        var install = InstallLocation.Current(InstallLocation.CliPackageId);
+
+        var warningCheck = warningService.CheckAsync(cancellationToken);
         var result = await service.CheckAsync(ErrorOutput.Version, cancellationToken)
             .ConfigureAwait(false);
+        var (warningsChecked, warning) = await warningCheck.ConfigureAwait(false);
+
+        // Without an answer now, the last known warning still counts
+        warning ??= warningsChecked ? null : warningService.GetLastKnown();
+        if (warning is not null)
+        {
+            Console.Error.WriteLine();
+            VersionWarningNotice.Write(warning, install);
+            Console.Error.WriteLine();
+        }
+        else if (!warningsChecked)
+        {
+            Console.Error.WriteLine("Unable to check whether nuget.org has a warning for this version.");
+        }
 
         if (result is null)
         {
@@ -115,12 +133,17 @@ public static class VersionCommand
         if (result.LatestPreReleaseVersion is not null)
             Console.Error.WriteLine($"Latest pre-release: {result.LatestPreReleaseVersion}");
 
+        // A warning already says what to update to, and the newest version can have a warning itself.
+        if (warning is not null)
+            return ExitCodes.Success;
+
         if (result.UpdateAvailable && result.UpdateCommand is not null)
         {
             Console.Error.WriteLine();
-            Console.Error.WriteLine($"Update available! Run: {result.UpdateCommand}");
-            if (result.PreReleaseUpdateCommand is not null && result.PreReleaseUpdateCommand != result.UpdateCommand)
-                Console.Error.WriteLine($"Pre-release available! Run: {result.PreReleaseUpdateCommand}");
+            if (result.StableUpdateAvailable)
+                Console.Error.WriteLine($"Update available: {result.LatestStableVersion} ({install.HowToUpdate(result.LatestStableVersion!)})");
+            if (result.PreReleaseUpdateAvailable)
+                Console.Error.WriteLine($"Pre-release available: {result.LatestPreReleaseVersion} ({install.HowToUpdate(result.LatestPreReleaseVersion!, "--prerelease")})");
         }
         else
         {
@@ -171,7 +194,7 @@ public static class VersionCommand
             if (checkResult is null)
             {
                 Console.Error.WriteLine("Unable to check for updates (network unavailable or check failed).");
-                return ExitCodes.Failure;
+                return ErrorExitCodes.Of(ErrorCodes.UpdateCheck.NetworkError);
             }
 
             // Same channel decision as the startup notice and UpdateAsync
@@ -202,8 +225,6 @@ public static class VersionCommand
             if (result.IsNonGlobalInstall)
             {
                 Console.Error.WriteLine(result.ErrorMessage);
-                if (result.ManualCommand is not null)
-                    Console.Error.WriteLine($"  Run: {result.ManualCommand}");
                 return ExitCodes.Success;
             }
 
@@ -216,7 +237,7 @@ public static class VersionCommand
             Console.Error.WriteLine($"Error: {ex.UserMessage}");
             if (ex.Context?.TryGetValue("manualCommand", out var cmd) == true)
                 Console.Error.WriteLine($"  Run manually: {cmd}");
-            return ExitCodes.Failure;
+            return ExceptionMapper.ToExitCode(ex);
         }
     }
 }

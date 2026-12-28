@@ -24,8 +24,7 @@ public sealed class MappingGenerator
     {
         var (headers, sampleValues) = await ReadCsvHeadersAndSamplesAsync(csvPath, cancellationToken);
 
-        var attributesByName = ColumnMatcher.BuildAttributeLookup(
-            entityMetadata, includeDisplayNames: true, filterValidForUpdate: true);
+        var (attributesByName, sharedLabels) = BuildUnambiguousLookup(entityMetadata);
 
         var config = new CsvMappingConfig
         {
@@ -42,7 +41,8 @@ public sealed class MappingGenerator
                 header,
                 attributesByName,
                 entityMetadata,
-                sampleValues.GetValueOrDefault(header));
+                sampleValues.GetValueOrDefault(header),
+                sharedLabels);
 
             config.Columns[header] = entry;
         }
@@ -57,8 +57,7 @@ public sealed class MappingGenerator
         IEnumerable<string> headers,
         EntityMetadata entityMetadata)
     {
-        var attributesByName = ColumnMatcher.BuildAttributeLookup(
-            entityMetadata, includeDisplayNames: true, filterValidForUpdate: true);
+        var (attributesByName, _) = BuildUnambiguousLookup(entityMetadata);
         var result = new Dictionary<string, AttributeMetadata>(StringComparer.OrdinalIgnoreCase);
 
         foreach (var header in headers)
@@ -72,6 +71,37 @@ public sealed class MappingGenerator
         }
 
         return result;
+    }
+
+    /// <summary>
+    /// The columns a header can be matched to by logical or display name. A display name that several columns have
+    /// matches none of them; it is returned with those columns' logical names, so that the user can choose.
+    /// </summary>
+    private static (Dictionary<string, AttributeMetadata> Lookup, Dictionary<string, List<string>> SharedLabels)
+        BuildUnambiguousLookup(EntityMetadata entityMetadata)
+    {
+        var lookup = ColumnMatcher.BuildAttributeLookup(
+            entityMetadata, includeDisplayNames: true, filterValidForUpdate: true);
+        var primaryId = CsvDataLoader.PrimaryIdOf(entityMetadata);
+
+        var sharedLabels = (entityMetadata.Attributes ?? [])
+            .Where(a => a.LogicalName != null && a.LogicalName != primaryId && a.IsValidForUpdate.GetValueOrDefault())
+            .Where(a => !string.IsNullOrEmpty(a.DisplayName?.UserLocalizedLabel?.Label))
+            .GroupBy(a => ColumnMatcher.NormalizeForMatching(a.DisplayName.UserLocalizedLabel.Label))
+            .Where(g => g.Count() > 1)
+            .ToDictionary(g => g.Key, g => g.Select(a => a.LogicalName).Order(StringComparer.Ordinal).ToList(),
+                StringComparer.OrdinalIgnoreCase);
+
+        foreach (var label in sharedLabels.Keys)
+        {
+            // A column whose logical name is the label stays: a logical name is not ambiguous.
+            if (lookup.TryGetValue(label, out var attr) && !label.Equals(attr.LogicalName, StringComparison.OrdinalIgnoreCase))
+            {
+                lookup.Remove(label);
+            }
+        }
+
+        return (lookup, sharedLabels);
     }
 
     private async Task<(string[] Headers, Dictionary<string, List<string>> SampleValues)> ReadCsvHeadersAndSamplesAsync(
@@ -124,7 +154,8 @@ public sealed class MappingGenerator
         string header,
         Dictionary<string, AttributeMetadata> attributesByName,
         EntityMetadata entityMetadata,
-        List<string>? sampleValues)
+        List<string>? sampleValues,
+        Dictionary<string, List<string>> sharedLabels)
     {
         var normalizedHeader = ColumnMatcher.NormalizeForMatching(header);
         var samples = sampleValues?.Take(ColumnMatcher.MaxSampleValues).ToList();
@@ -161,6 +192,20 @@ public sealed class MappingGenerator
                     return CreateMatchedEntry(attr, samples, entityMetadata);
                 }
             }
+        }
+
+        // Never the first of several columns with this display name, as data load refuses such a header.
+        if (sharedLabels.TryGetValue(normalizedHeader, out var candidates))
+        {
+            return new ColumnMappingEntry
+            {
+                Field = null,
+                Status = "needs-configuration",
+                Note = $"The column's name is the display name of {candidates.Count} columns of the table ({string.Join(", ", candidates)}). " +
+                       "Set 'field' to one of them, or set 'skip: true' to ignore this column.",
+                SimilarAttributes = candidates,
+                CsvSample = samples?.Count > 0 ? samples : null
+            };
         }
 
         // No match found

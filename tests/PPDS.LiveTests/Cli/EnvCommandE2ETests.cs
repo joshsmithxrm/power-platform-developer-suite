@@ -15,9 +15,6 @@ public class EnvCommandE2ETests : CliE2ETestBase
     [CliE2EFact]
     public async Task EnvList_NoActiveProfile_Fails()
     {
-        // Clear any existing profiles first
-        await RunCliAsync("auth", "clear");
-
         var result = await RunCliAsync("env", "list");
 
         result.ExitCode.Should().NotBe(0);
@@ -120,8 +117,6 @@ public class EnvCommandE2ETests : CliE2ETestBase
     [CliE2EFact]
     public async Task EnvWho_NoActiveProfile_Fails()
     {
-        await RunCliAsync("auth", "clear");
-
         var result = await RunCliAsync("env", "who");
 
         result.ExitCode.Should().NotBe(0);
@@ -190,8 +185,6 @@ public class EnvCommandE2ETests : CliE2ETestBase
     public async Task OrgList_IsAliasForEnvList()
     {
         // org should work as alias for env
-        await RunCliAsync("auth", "clear");
-
         var orgResult = await RunCliAsync("org", "list");
         var envResult = await RunCliAsync("env", "list");
 

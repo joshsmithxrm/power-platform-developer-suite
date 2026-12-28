@@ -1,3 +1,4 @@
+using PPDS.Cli.Services.Environment;
 using System.CommandLine;
 using System.Text.Json.Serialization;
 using Microsoft.Extensions.DependencyInjection;
@@ -84,7 +85,9 @@ public static class GetCommand
                 return ExitCodes.NotFoundError;
             }
 
-            var makerUrl = DataverseUrlBuilder.BuildImportJobMakerUrl(connectionInfo.EnvironmentUrl, importJobId);
+            var makerUrl = DataverseUrlBuilder.BuildImportJobMakerUrl(await EnvironmentIdLookup.FindAsync(connectionInfo, serviceProvider, cancellationToken), importJobId, connectionInfo.Profile.Cloud);
+            if (makerUrl is null && globalOptions.IsJsonMode)
+                Console.Error.WriteLine(EnvironmentIdLookup.NotKnown);
 
             var (status, reason) = await ReadStatusAsync(importJobService, job, cancellationToken);
             WriteJob(job, status, reason, makerUrl, globalOptions.IsJsonMode, writer);
@@ -100,22 +103,17 @@ public static class GetCommand
     }
 
     /// <summary>
-    /// How a finished import ended and why it failed, from its own result, so that this command and <c>import-jobs wait</c> agree.
-    /// Without a readable result it is not a success.
+    /// How a finished import ended and why it failed, from its own result, as <c>import-jobs wait</c> reads it.
+    /// Without a readable result it is unknown.
     /// </summary>
     internal static async Task<(string Status, string? Reason)> ReadStatusAsync(
         IImportJobService importJobService, ImportJobInfo job, CancellationToken cancellationToken)
     {
-        if (!job.IsComplete)
-        {
-            return (job.Status, null);
-        }
-
-        var outcome = ImportJobOutcome.Read(await importJobService.GetDataAsync(job.Id, cancellationToken));
-        return (outcome.Succeeded ? "Succeeded" : "Failed", outcome.Reason);
+        var data = job.IsComplete ? await importJobService.GetDataAsync(job.Id, cancellationToken) : null;
+        return ImportJobOutcome.ReadStatus(job, data);
     }
 
-    internal static void WriteJob(ImportJobInfo job, string status, string? reason, string makerUrl, bool json, IOutputWriter writer)
+    internal static void WriteJob(ImportJobInfo job, string status, string? reason, string? makerUrl, bool json, IOutputWriter writer)
     {
         if (json)
         {
@@ -176,11 +174,11 @@ public static class GetCommand
         [JsonPropertyName("isComplete")]
         public bool IsComplete { get; set; }
 
-        /// <summary>Succeeded, Failed or In Progress. A failed import is complete too.</summary>
+        /// <summary>Succeeded, Failed, Unknown or In Progress. A failed import is complete too.</summary>
         [JsonPropertyName("status")]
         public string Status { get; set; } = string.Empty;
 
-        /// <summary>Why the import failed; null for any other status.</summary>
+        /// <summary>Why the import failed, or why its result is unknown; null for any other status.</summary>
         [JsonPropertyName("reason")]
         public string? Reason { get; set; }
 
@@ -194,7 +192,7 @@ public static class GetCommand
         public DateTime? CreatedOn { get; set; }
 
         [JsonPropertyName("makerUrl")]
-        public string MakerUrl { get; set; } = string.Empty;
+        public string? MakerUrl { get; set; }
     }
 
     #endregion

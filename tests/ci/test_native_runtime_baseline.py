@@ -5,6 +5,8 @@ import xml.etree.ElementTree as ET
 import pytest
 import yaml
 
+from scripts.ci.verify_public_release import MARKETPLACE_TARGETS
+
 ROOT = Path(__file__).resolve().parents[2]
 PATHS = [".github/workflows/release-cli.yml", ".github/workflows/full-verification.yml",
          ".github/workflows/extension-publish.yml", "src/PPDS.Extension/tools/bundle-cli.mjs"]
@@ -29,7 +31,7 @@ def small_vsix_evidence_contract(vsix):
     assert len(actual) == len(expected) and set(actual) == expected
     assert ".vsix" not in small["with"]["path"] and "src/" not in small["with"]["path"]
     assert {row["target"] for row in vsix["strategy"]["matrix"]["include"]} == {
-        "win32-x64", "linux-x64", "darwin-x64", "darwin-arm64"}
+        "win32-x64", "win32-arm64", "linux-x64", "darwin-x64", "darwin-arm64"}
 
 
 def contract(sources):
@@ -51,16 +53,18 @@ def contract(sources):
     assert "'-f', CLI_TARGET_FRAMEWORK" in bundler
     assert "'obj', 'Release', CLI_TARGET_FRAMEWORK, rid" in bundler
     assert "net8.0" not in bundler
-    for job in [native, smoke, vsix, extension["jobs"]["publish"]]:
+    for job in [native, smoke, vsix, extension["jobs"]["package"], tests["jobs"]["extension-release-rehearsal"]]:
         setup = [s for s in job["steps"] if str(s.get("uses", "")).startswith("actions/setup-dotnet@")]
         assert len(setup) == 1
         versions = setup[0]["with"]["dotnet-version"].splitlines()
         assert [v.strip() for v in versions if v.strip().startswith("10.")] == ["10.0.116"]
-    target_map = {"win32-x64": "win-x64", "linux-x64": "linux-x64", "darwin-x64": "osx-x64", "darwin-arm64": "osx-arm64"}
+    target_map = {"win32-x64": "win-x64", "win32-arm64": "win-arm64", "linux-x64": "linux-x64", "darwin-x64": "osx-x64",
+                  "darwin-arm64": "osx-arm64"}
     assert {r["target"]: r["rid"] for r in vsix["strategy"]["matrix"]["include"]} == target_map
-    assert {r["target"]: r["rid"] for r in extension["jobs"]["publish"]["strategy"]["matrix"]["include"]} == target_map
+    assert set(extension["jobs"]["package"]["strategy"]["matrix"]["target"]) == set(target_map)
+    assert MARKETPLACE_TARGETS == target_map
     assert {r["rid"]: r["os"] for r in vsix["strategy"]["matrix"]["include"]} == {
-        "win-x64": "windows-latest", "linux-x64": "ubuntu-latest", "osx-x64": "macos-15-intel", "osx-arm64": "macos-15"}
+        "win-x64": "windows-latest", "win-arm64": "windows-11-arm", "linux-x64": "ubuntu-latest", "osx-x64": "macos-15-intel", "osx-arm64": "macos-15"}
     assert vsix["permissions"] == {"contents": "read"}
     assert "environment" not in vsix and "secrets." not in str(vsix) and "id-token" not in str(vsix)
     assert all(s.get("with", {}).get("persist-credentials") is False for s in vsix["steps"] if str(s.get("uses", "")).startswith("actions/checkout@"))
@@ -102,7 +106,7 @@ def test_stale_or_unsafe_runtime_input_fails(path, old, new):
     (PATHS[0], "build"),
     (PATHS[1], "single-file-extraction"),
     (PATHS[1], "vsix-artifacts"),
-    (PATHS[2], "publish"),
+    (PATHS[2], "package"),
 ])
 @pytest.mark.parametrize("sdk_version", ["10.0.115", "10.0.404"])
 def test_each_distribution_job_rejects_stale_or_different_band_sdk(path, job_name, sdk_version):
@@ -118,7 +122,7 @@ def test_each_distribution_job_rejects_stale_or_different_band_sdk(path, job_nam
 
 
 def test_package_targets_and_independent_fixtures_are_retained():
-    for name in ["Auth", "Dataverse", "Query", "Migration", "Cli", "Mcp"]:
+    for name in ["Auth", "Dataverse", "Migration", "Cli", "Mcp"]:
         project = ET.parse(ROOT / f"src/PPDS.{name}/PPDS.{name}.csproj")
         assert project.findtext(".//TargetFrameworks") == "net8.0;net9.0;net10.0"
     assert ET.parse(ROOT / "src/PPDS.Plugins/PPDS.Plugins.csproj").findtext(".//TargetFramework") == "net462"
@@ -128,10 +132,13 @@ def test_package_targets_and_independent_fixtures_are_retained():
 
 def test_quiet_daemon_guard_precedes_all_startup_status_cache_and_http_access():
     program = (ROOT / "src/PPDS.Cli/Program.cs").read_text()
+    warning_guard = program.index("var warned = !StartupUpdateNotifier.IsQuietDaemon(args)")
+    assert warning_guard < program.index("&& ShowVersionWarning();") < program.index("new VersionWarningService()")
+    assert program.count("ShowVersionWarning()") == 2, "Only the guarded call and the method itself"
     guard = program.index("&& !StartupUpdateNotifier.IsQuietDaemon(args)")
     first_io = program.index("ErrorOutput.WriteVersionHeader();")
     assert guard < first_io < program.index("ReadAndDeleteUpdateStatus();")
-    assert guard < program.index("updateService.GetCachedResult()") < program.index("updateService.RefreshCacheInBackgroundIfStale")
+    assert guard < program.index("updateService.GetLastKnownResult()") < program.index("updateService.RefreshCacheInBackgroundIfStale")
     helper = (ROOT / "scripts/ci/verify_native_distribution.py").read_text()
     assert '[str(binary), "serve", "--quiet"]' in helper
     assert '"method": "_heartbeat"' in helper and '"auth/list"' not in helper
@@ -159,7 +166,7 @@ def test_small_vsix_evidence_artifact_excludes_large_or_wrong_scope(mutation):
         small_vsix_evidence_contract(vsix)
 
 
-def test_four_small_vsix_evidence_artifacts_keep_the_existing_archive_upload():
+def test_five_small_vsix_evidence_artifacts_keep_the_existing_archive_upload():
     workflow = yaml.safe_load(sources()[PATHS[1]])
     vsix = workflow["jobs"]["vsix-artifacts"]
     small_vsix_evidence_contract(vsix)

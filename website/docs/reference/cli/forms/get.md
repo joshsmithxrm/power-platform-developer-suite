@@ -16,9 +16,10 @@ ppds forms get [options]
 | --- | --- | --- | --- | --- |
 | `--correlation-id` |  | `string` |  | Correlation ID for distributed tracing |
 | `--debug` |  | `bool` |  | Show trace-level diagnostic output |
-| `--entity` |  | `string` |  | Logical name of the entity |
-| `--environment` | `-env` | `string` |  | Override the environment URL. Takes precedence over profile's bound environment. |
-| `--form` |  | `string` |  | Name or ID of the form |
+| `--entity` |  | `string` |  | [Required] Logical name of the entity |
+| `--environment` | `-e` | `string` |  | Override the environment URL. Takes precedence over profile's bound environment. |
+| `--form` |  | `string` |  | [Required] Name or ID of the form |
+| `--output` | `-o` | `string` |  | Save the FormXML to this new file as UTF-8 instead of writing it to stdout. Needs --raw |
 | `--output-format` | `-f` | `OutputFormat` |  | Output format |
 | `--profile` | `-p` | `string` |  | Authentication profile name |
 | `--quiet` | `-q` | `bool` |  | Show only warnings and errors |

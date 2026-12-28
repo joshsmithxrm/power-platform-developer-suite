@@ -1,6 +1,6 @@
 # PPDS CLI
 
-Unified command-line tool for Dataverse operations. Part of [PPDS](../../README.md).
+Unified command-line tool for Dataverse operations. Part of [PPDS](https://github.com/joshsmithxrm/power-platform-developer-suite).
 
 ## Installation
 
@@ -16,10 +16,10 @@ ppds --help
 
 GitHub release executables bundle .NET 10 for Windows x64/Arm64, macOS x64/Arm64
 and Linux x64. No separate runtime installation is needed. The NuGet tool keeps
-net8.0/net9.0/net10.0 assets; choose a supported runtime because .NET 8/9 servicing
-ends November 10, 2026. Linux native executables require glibc 2.27 or later;
+net8.0/net9.0/net10.0 assets; use .NET 10, because
+Microsoft's support for .NET 8 and 9 ended on November 10, 2026. Linux native executables require glibc 2.27 or later;
 meeting that ABI floor does not establish vendor support for an old distro.
-See [distribution support and validation](../../docs/RELEASE.md#distributed-native-runtime).
+See [distribution support and validation](https://github.com/joshsmithxrm/power-platform-developer-suite/blob/main/docs/maintainers/RELEASE.md#distributed-native-runtime).
 
 ## Quick Start
 
@@ -49,7 +49,7 @@ account or administrators/root.
 ppds                       (default: shows help)
 ├── auth                   Authentication profile management
 ├── env                    Environment discovery and selection
-├── data                   Data operations (export, import, copy, load, update, delete, schema, users)
+├── data                   Data operations (export, import, copy, analyze, load, update, delete, truncate, schema, users)
 ├── plugins                Plugin registration management
 ├── plugin-traces          Browse and manage plugin trace logs
 ├── query                  Execute FetchXML and SQL queries
@@ -62,13 +62,26 @@ ppds                       (default: shows help)
 ├── connection-references  Manage connection references
 ├── deployment-settings    Generate and sync deployment settings
 ├── users                  Manage system users
-└── roles                  Manage security roles
+├── roles                  Manage security roles
+├── webresources           Manage web resources (pull, push, publish, create, update)
+├── forms                  Inspect and change forms
+├── views                  Manage views
+├── model-driven-app       Manage model-driven app navigation and components
+├── custom-apis            Manage custom APIs
+├── service-endpoints      Manage service endpoints
+├── data-providers         Manage data providers
+├── data-sources           Manage data sources
+├── schema                 Compare schemas across environments and data packages
+├── api                    Send raw requests to the Dataverse Web API
+├── publish                Publish customizations
+├── logs                   Show recent log entries or bundle diagnostics for a bug report
+├── docs                   Open the documentation in the browser
+└── version                Show the version, and check for updates
 ```
 
-> **Deprecated aliases:** the old run-together names `plugintraces`, `environmentvariables`,
-> `connectionreferences`, and `importjobs` still work but print a one-line deprecation warning to stderr;
-> use the kebab-case names `plugin-traces`, `environment-variables`, `connection-references`, and
-> `import-jobs` instead (#1246).
+> **Removed in 2.0:** the old names `plugintraces`, `environmentvariables`, `connectionreferences` and
+> `importjobs`, and the groups `metadata table`, `metadata column` and `metadata choice`. The command says what
+> to use instead, and the [upgrade guide](https://joshsmithxrm.github.io/power-platform-developer-suite/docs/guides/upgrade-to-2.0) lists them all.
 
 ---
 
@@ -145,7 +158,7 @@ Manage authentication profiles stored on this computer.
 | `ppds auth delete` | Delete a profile |
 | `ppds auth update` | Update profile settings |
 | `ppds auth name` | Rename a profile |
-| `ppds auth clear` | Delete all profiles and token cache |
+| `ppds auth clear` | Delete all profiles, saved sign-in tokens and stored credentials |
 | `ppds auth who` | Show details of the active profile, or of `--profile <name>` |
 
 ### `ppds env`
@@ -176,7 +189,29 @@ ppds env who
 ppds env config https://myorg.crm.dynamics.com --label "Contoso Dev" --color Green
 ```
 
-The saved type decides whether writes to the environment need a confirmation (`--confirm-env`): Production, and an environment with no saved type, are protected. A `--type` change that lowers that protection, for example Production to Development, is itself protected: an interactive run asks you to type the environment URL, and a non-interactive run needs `--confirm-lower-protection <url>`; without it nothing is saved and the command exits 11, as it does for every refusal of such a change (a wrong or mistyped address, or a cancel at the prompt). The MCP server never lowers protection, and the VS Code extension asks in a modal. The acknowledgement stops a refused script or agent from lowering protection blindly; it does not stop a local process that deliberately passes it, on the CLI or over the daemon. The check before the prompt and the save are separate reads of `environments.json`; the save checks the entry it replaces, under a lock every PPDS process on the same machine takes (it does not hold on a network share that does not enforce it, across machines that sync the folder, or with `DOTNET_SYSTEM_IO_DISABLEFILELOCKING` set), so when another process changed the environment in between the stricter result wins.
+The saved type decides whether writes to the environment need a confirmation: Production is protected. If you saved no type, PPDS asks the environment itself when a command is about to write. A sandbox, developer or trial environment then needs no confirmation. Production, the default environment, Dataverse for Teams, a type that PPDS does not know and an environment that does not answer are protected. A type that you saved always wins, also when a command names the environment by another of its addresses, such as `https://myorg.api.crm.dynamics.com`. So save `--type Production` for a sandbox that you want protected.
+
+#### Confirming a protected environment
+
+Every command that writes to Dataverse writes to a protected environment only when you confirm its address with `--confirm-env <url>`. Without it nothing is written and the command exits 11. This is checked before the command connects, with two exceptions that sign in first: an environment that you gave by name is looked up, and one without a saved type is asked for its type. A `--dry-run` needs no confirmation. `--force` answers other questions, not this one. At a terminal the command asks for the address instead, unless `CI`, `TF_BUILD` or `GITHUB_ACTIONS` is set or standard error goes to a file. The address of another environment is always refused.
+
+`data copy` needs only its target confirmed. For `data update` and `data delete`, `--reviewed` with the code of a dry run confirms the environment too: the dry run shows the address and its protection next to the code, and the code is valid only there.
+
+A build machine normally has no saved types, so a pipeline needs the option for production. It does no harm for other environments, so the same step can serve all of them:
+
+```bash
+ppds solutions import ./out/MySolution.zip --environment "$PPDS_ENVIRONMENT_URL" --confirm-env "$PPDS_ENVIRONMENT_URL"
+```
+
+If an environment that you do not want protected reports another type, such as the default environment, the job can save the type once instead. Later steps that use the same configuration folder then need no confirmation:
+
+```bash
+ppds env config "$PPDS_ENVIRONMENT_URL" --type Test --confirm-lower-protection "$PPDS_ENVIRONMENT_URL"
+```
+
+#### Lowering an environment's protection
+
+A `--type` change that lowers that protection, for example Production to Development, is itself protected: an interactive run asks you to type the environment URL, and a non-interactive run needs `--confirm-lower-protection <url>`; without it nothing is saved and the command exits 11, as it does for every refusal of such a change (a wrong or mistyped address, or a cancel at the prompt). The same goes for `--remove` when the saved entry protects the environment, because the type that the environment reports decides from then on. The MCP server never lowers protection, and the VS Code extension asks in a modal. The acknowledgement stops a refused script or agent from lowering protection blindly; it does not stop a local process that deliberately passes it, on the CLI or over the daemon. The check before the prompt and the save are separate reads of `environments.json`; the save checks the entry it replaces, under a lock every PPDS process on the same machine takes (it does not hold on a network share that does not enforce it, across machines that sync the folder, or with `DOTNET_SYSTEM_IO_DISABLEFILELOCKING` set), so when another process changed the environment in between the stricter result wins.
 
 ### `ppds data`
 
@@ -191,6 +226,7 @@ Data migration operations.
 | `ppds data schema` | Generate migration schema from metadata |
 | `ppds data users` | Generate user mapping for cross-environment migrations |
 | `ppds data load` | Load CSV data into an entity |
+| `ppds data create` | Create one record in an entity |
 | `ppds data update` | Update records in an entity |
 | `ppds data delete` | Delete records from an entity |
 | `ppds data truncate` | Delete ALL records from an entity |
@@ -202,10 +238,10 @@ ppds data export --schema schema.xml --output data.zip
 ```
 
 Options:
-- `--schema`, `-s` (required) - Path to schema.xml
+- `--schema` (required) - Path to schema.xml
 - `--output`, `-o` (required) - Output ZIP file path
 - `--profile`, `-p` - Profile name(s), comma-separated for pooling
-- `--environment`, `-env` - Override environment URL
+- `--environment`, `-e` - Override environment URL
 - `--parallel` - Max concurrent entity exports (default: CPU * 2)
 - `--batch-size` - Records per API request (default: 5000)
 - `--output-format`, `-f` - Output format (Text or Json)
@@ -220,22 +256,24 @@ ppds data import --data data.zip --mode Upsert
 
 Import and copy refuse the whole data, before anything is written, if the target would round a decimal, floating point or currency value in it. The message names the table, column and record. For a currency column whose places come from the record's currency (`transactioncurrencyid`), the fewest decimal places of any currency count if that currency is missing from the data or from the target, if the import sets it only after the amount, or if `--skip-unresolved-lookups` may leave it out. The message says which, and what to do.
 
-If import or copy returns exit code 12, verify unconfirmed writes in the target before retrying. A confirmed primary write alone does not establish that its later updates or relationships succeeded.
+Import and copy do not support elastic tables. If the schema has one, or a table that is missing in the environment, nothing is written and the message names it. Set `importMode="skip"` on the table to go on without it.
+
+The data commands that write (`load`, `update`, `delete`, `truncate`, `import` and `copy`) stop at the first error unless you add `--continue-on-error`. They exit 0 when every record was written, 1 when records failed, 12 when Dataverse did not answer for a write, and 2 when the run was cancelled. When something other than a record stopped it, the [exit code is the one of the error](https://joshsmithxrm.github.io/power-platform-developer-suite/docs/reference/exit-codes), such as 4 for a lost connection. An archive or schema that is refused before the first write exits 3. After a 12, verify unconfirmed writes in the target before retrying. A confirmed primary write alone does not establish that its later updates or relationships succeeded.
 
 Options:
 - `--data`, `-d` (required) - Path to data.zip
-- `--mode`, `-m` - Named modes are Create, Update and Upsert (default). Use `importMode="skip"` only on individual tables.
+- `--mode` - Named modes are Create, Update and Upsert (default). Use `importMode="skip"` only on individual tables.
 - `--profile`, `-p` - Profile name(s), comma-separated for pooling
-- `--environment`, `-env` - Override environment URL
-- `--user-mapping`, `-u` - User mapping XML file
+- `--environment`, `-e` - Override environment URL
+- `--user-mapping` - User mapping XML file. A new record whose owner is not in the file belongs to you, and an existing record keeps its owner. The import says how many records this affects
 - `--strip-owner-fields` - Let Dataverse assign current user as owner
 - `--skip-missing-columns` - Skip columns not in target environment
 - `--skip-unresolved-lookups` leaves an unresolved optional lookup unset and reports it. By default an unresolved lookup fails its row. User mapping takes priority for immediate lookups. A confirmed write supplies the mapped ID. If this import tried to write the referenced row and could not confirm it, the lookup is unresolved. Otherwise the importer sends the source ID, including for rows outside the data, filtered rows, skipped tables and rows still being processed. A lookup to a row written later in the same import is set by a second update, under the same rules, once the row that carries it is confirmed. With stop-on-error, a row rejected for an immediate lookup stops the import before any row of its table is sent. A rejection for a deferred lookup stops it after the primary writes and before any deferred update. The importer counts and lists every withheld link. A skipped source table or filtered source row is an expected skip. An unconfirmed source write or unresolved target makes the import unsuccessful. For a role it did not try to write, the importer checks the target by role ID. These rules also apply to `data copy`. After correcting the data, rerun in Upsert mode to update those records by ID. If a write outcome cannot be matched to its records, their deferred updates are withheld and their deferred lookups are listed as warnings regardless of this option.
 - `--bypass-plugins` - Bypass plugins: sync, async, or all
 - `--bypass-flows` - Bypass Power Automate flows
-- `--error-report` - Use a new report base for each run, such as `reports/run-001`. The CLI removes a final extension and adds `.errors.jsonl`, `.progress.log` and `.summary.json`. For example, `run.001` and `run.002` both select `run`. Keep reports separate from input data and mappings. Existing outputs are refused after validation. A stream write failure stops the run and prevents a new summary. If the final progress line fails, a summary may already exist. When the command reports incomplete output, check the target before retrying with a fresh report name. A partial error file may omit failed rows.
-- The command waits for the report writer and service provider to finish their cleanup attempts before it sends the final import progress event. The summary file describes the import and can exist before cleanup finishes. Cleanup can fail after writes succeed. On cancellation during import, the CLI reports available counts. When restoration reports a failure, the CLI warns that plugin steps may still be disabled, in a progress event before the final event when the import completes. When a file upload failed and a later step fails, the final error says so without file details. Check their state before retrying even if no warning appears. Check the reported counts and the target before retrying, even if the command exits with an error. In JSON mode the command lists report destinations in an initial progress event on stderr. These paths do not guarantee that files were written. Progress events are JSON objects. The CLI header and diagnostic logs can also appear on stderr as plain text.
-- `--continue-on-error` - Continue on individual record failures. Without it, the import sends no further batch of a table after a rejected or unconfirmed row in it, and starts no further table. Other tables that have already started are finished. The import names the tables it did not write
+- `--error-report` - Use a new report base for each run, such as `reports/run-001`. The CLI removes a final extension and adds `.errors.jsonl`, `.progress.log` and `.summary.json`. For example, `run.001` and `run.002` both select `run`. Keep reports separate from input data and mappings. Existing outputs are refused after validation. A stream write failure stops the run and prevents a new summary. If the final progress line fails, a summary may already exist. When the command reports incomplete output, check the target before retrying with a fresh report name. A partial error file may omit failed rows. In the summary, `recordsFailed` counts records that were not written, and `recordsIncomplete` counts records that were written but missed a lookup, file, state change or rule publication.
+- The command waits for the report writer and service provider to finish their cleanup attempts before it sends the final import progress event. The summary file describes the import and can exist before cleanup finishes. Cleanup can fail after writes succeed. On cancellation during import, the CLI reports available counts. When restoration reports a failure, the CLI warns that plugin steps may still be disabled, in a progress event before the final event when the import completes. When a file upload failed and a later step fails, the final progress event says so without file details. Check their state before retrying even if no warning appears. Check the reported counts and the target before retrying, even if the command exits with an error. In JSON mode the command lists report destinations in an initial progress event on stderr. These paths do not guarantee that files were written. Progress events are JSON objects. The CLI header and diagnostic logs can also appear on stderr as plain text.
+- `--continue-on-error` - Go on with the other records when a record fails (default: false). Without it, the import sends no further batch of any table after a rejected or unconfirmed row, and starts no further table. Requests already sent finish, so a table that was being written at the same time can be written in part. The import counts the rows it did not send and names the tables it did not write. Tables that were written completely still get their deferred lookups, files, state changes and links, unless the import reports that it skipped them
 - `--output-format`, `-f` - Output format (Text or Json)
 - `--verbose`, `-v` - Verbose logging
 - `--debug` - Diagnostic logging
@@ -268,13 +306,28 @@ ppds data schema --entities account,contact --output schema.xml
 ```
 
 Options:
-- `--entities` (required) - Entity logical names (comma-separated). `-e` still works but is deprecated for entities and prints a notice on stderr; use `--entities`
+- `--entities` (required) - Entity logical names (comma-separated)
 - `--output`, `-o` (required) - Output schema file path
 - `--include-audit-fields` - Include createdon, createdby, etc.
 - `--disable-plugins` - Emit the legacy `disableplugins=true` attribute. For PPDS import and copy, regenerate without this option or set the attribute to false on each active table. PPDS leaves shared plug-in registrations untouched.
-- `--include-attributes`, `-a` - Whitelist specific attributes
+- `--include-attributes` - Whitelist specific attributes
 - `--exclude-attributes` - Blacklist specific attributes
 - `--output-format`, `-f` - Output format (Text or Json)
+
+Image and activity party columns (such as `to` and `cc` of an email) are left out with a warning, because an export cannot hold their values. Choices (multi-select) columns are included. On import, their list replaces the choices in the target, and a record without the column keeps the ones it has.
+
+To keep demo data current, add `dateMode` to a date column in the schema file before you export. An import then moves the dates by the time since the export:
+
+| `dateMode` | Moves by |
+|---|---|
+| none, or `absolute` | nothing |
+| `relative` | whole weeks, to the nearest week, which keeps the weekday |
+| `relativeDaily` | whole days, to the nearest day |
+| `relativeExact` | the exact time (PPDS only) |
+
+Importing the same file again later moves the dates again, to match the later time.
+
+Dates move in UTC. If the clocks change between the old and the new date, a column that follows the user's time zone shows a time that is an hour off. If it holds midnight, as a user-local column that shows only the date does, it can show the day before. Date-only and time-zone-independent columns keep their day and time.
 
 #### Users
 
@@ -298,7 +351,9 @@ Options:
 
 A login may have changed hands. Check **both** the exit code and the generated file. The command includes disabled source users and considers only enabled target users. It prefers an exact Entra object ID. A unique domain match can still work when either ID is missing or all zeros.
 
-An ambiguous match or conflicting known IDs returns exit code `1`. The file still contains the valid mappings unless you ran `--analyze`. The JSON fields `identityConflicts` and `ambiguousUsers` can include the same source. `notMappedCount` counts each source once. `defaultToImporterCount` counts the subset whose references default to the importing user with `data import --user-mapping` under the generated settings. This count describes sources, even if the archive references only some of them. Without a configured mapping or fallback, immediate references to external users keep their source IDs, including owners. Both commands require a decision for conflicted references. It excludes every identity conflict. For example, if four sources have no mapping and one has an identity conflict, three would default to the importing user. Resolve the conflict before importing affected records.
+An ambiguous match or conflicting known IDs returns exit code `1`. The file still contains the valid mappings unless you ran `--analyze`. The JSON fields `identityConflicts` and `ambiguousUsers` can include the same source. `notMappedCount` counts each source once. `defaultToImporterCount` counts the subset that defaults to the importing user under the generated settings. This count describes sources, even if the archive references only some of them.
+
+With those settings, a new record that such a user owns belongs to the user who runs `data import` or `data copy`. A record that already exists keeps its owner. In other user columns `data import` sends no value, unless the same import wrote that user: an existing record keeps its own, in a new record the column is empty unless Dataverse fills it, and a new record fails if Dataverse requires the column. `data copy` sends the source user. Both commands say how many records came with such an owner, and `data import` also how many with such a user in another column. Without a configured mapping or fallback, immediate references to external users keep their source IDs, including owners. Both commands require a decision for conflicted references. The count excludes every identity conflict. For example, if four sources have no mapping and one has an identity conflict, three would default to the importing user. Resolve the conflict before importing affected records.
 
 **Regenerate existing files and upgrade import and copy together.** Older files can contain an incorrect match. Older importers ignore conflict markers. For each affected source, keep its `identityConflict` entry and choose one of the following.
 
@@ -314,7 +369,7 @@ For example, to assign one source to a verified target, keep both rows under `ma
 <mapping sourceId="11111111-1111-1111-1111-111111111111" targetId="22222222-2222-2222-2222-222222222222" />
 ```
 
-Import and copy stop before writes when the loaded data references an unresolved conflict. This check cannot recover missing recipients or settings from an incomplete archive. Shared defaults cannot resolve it. Review ordinary missing and ambiguous entries too, since import can still assign them to the importing user. If you used an older file, verify ownership and user lookups on previously migrated records.
+Import and copy stop before writes when the loaded data references an unresolved conflict. This check cannot recover missing recipients or settings from an incomplete archive. Shared defaults cannot resolve it. Review ordinary missing and ambiguous entries too, since a new record with such an owner belongs to the importing user. If you used an older file, verify ownership and user lookups on previously migrated records.
 
 Use the reviewed mapping with import.
 ```bash
@@ -330,8 +385,8 @@ ppds data load --entity account --file accounts.csv
 ```
 
 Options:
-- `--entity` (required) - Target entity logical name. `-e` still works but is deprecated for entities; use `--entity`
-- `--file`, `-f` (required) - Path to CSV file
+- `--entity` (required) - Target entity logical name
+- `--file` (required) - Path to CSV file
 - `--key`, `-k` - Alternate key field(s) for upsert (comma-separated for composite)
 - `--mapping`, `-m` - Path to column mapping JSON file
 - `--generate-mapping` - Generate mapping template to file
@@ -340,13 +395,13 @@ Options:
 - `--batch-size` - Records per batch (default: 100)
 - `--bypass-plugins` - Bypass plugins: sync, async, or all
 - `--bypass-flows` - Bypass Power Automate flows
-- `--continue-on-error` - Continue on individual record failures (default: true). When Dataverse refuses a record, the others of its batch are sent again one at a time, so only the refused record fails. With `false`, nothing of that batch is written and no further batch is sent; batches already sent finish
-- `--force` - Skip unmatched columns (when auto-mapping is incomplete)
+- `--continue-on-error` - Go on with the other records when a record fails (default: false). When Dataverse refuses a record, the others of its batch are then sent again one at a time, so only the refused record fails. Without it, nothing of that batch is written and no further batch is sent; batches already sent finish
+- `--skip-unmapped` - Leave out the columns of the file that match no column of the table
 - `--profile`, `-p` - Profile name
-- `--environment`, `-env` - Override environment URL
-- `--output-format`, `-o` - Output format (Text or Json)
+- `--environment`, `-e` - Override environment URL
+- `--output-format`, `-f` - Output format (Text or Json)
 
-##### Values in `data load` and `data update`
+##### Values in `data load`, `data create` and `data update`
 
 Each value is converted by its column's type, read from the table's metadata, in the invariant culture; it is never guessed from its text. Anything that is not exact is refused before anything is written: `data load` checks the whole file first and writes no row if any problem is found, listing each by row and column (exit 3). A refusal names the row and the column header, not the cell's content; a refused control character is named by its code point and position.
 
@@ -361,7 +416,7 @@ The files that `data load` loads and `data update --file` updates must be UTF-8,
 | Yes/no | `true`/`false`, `yes`/`no`, `y`/`n`, `1`/`0` |
 | Choice, status, status reason | the option's integer value, or a label from the mapping file's `optionsetMap` |
 | Lookup to one table, unique identifier | the record's GUID (`8-4-4-4-12`, optionally in braces; not all zeros) |
-| Lookup to several tables (customer, owner) | refused, unless a `data load` mapping file names the table in `lookup.entity` |
+| Lookup to several tables (customer, owner, regarding) | in `--set`, the table, a colon and the record's GUID: `customerid=account:<GUID>`. In a file, the GUID, with the table in the mapping file's `lookup.entity`. Without a table it is refused |
 | Lookup matched by a key field (`data load` mapping, `matchBy: field`) | the key field's text, compared ignoring case (`p-1` finds `P-1`); the key field must be a text column of the lookup's table, and the text must match exactly one record, also counting records whose key differs only in case (a GUID-shaped cell is text here) |
 | Date and time (user local) | `2024-01-15T09:30:00Z` or `2024-01-15T09:30:00+01:00` |
 | Date only | `2024-01-15` |
@@ -369,11 +424,43 @@ The files that `data load` loads and `data update --file` updates must be UTF-8,
 
 A mapping file's `dateFormat` replaces the date forms for its column, read in the invariant culture. It must name a four-digit year (`yyyy`), a month and a day (such as `dd/MM/yyyy`), so that no part is taken from the machine; a two-digit year (`yy`), a fraction of a second and a one-letter format are refused. For a user-local column it must include a time zone (`K` or `zzz`).
 
-A mapping file (`data load --mapping`, `data update --mapping`) is read strictly: its column names match the header ignoring case; two entries with the same name, or names equal ignoring case, are refused; property names are case-sensitive, and a name that is not one of the mapping's (such as `"Skip"`, `"Columns"` or a typo) or that is given twice is refused, as is a file without `columns` or of another major `version` (names that start with `_` are annotations and are allowed). `defaults` is not applied, so a file that gives any is refused: add the values to the CSV file as a column. A `dateFormat` on a column that is not a date and time, or an `optionsetMap` on a column that is not a choice, is refused. In `data update --mapping`, `skip` leaves a column out, `dateFormat` and `optionsetMap` work as in `data load`, and an entry that names no column of the file is refused. A `lookup` there takes the record's GUID only: `matchBy` other than `guid`, or an `entity` that is not the lookup's only table, is refused.
+A mapping file (`data load --mapping`, `data update --mapping`) is read strictly: its column names match the header ignoring case; two entries with the same name, or names equal ignoring case, are refused; property names are case-sensitive, and a name that is not one of the mapping's (such as `"Skip"`, `"Columns"` or a typo) or that is given twice is refused, as is a file without `columns` or of another major `version` (names that start with `_` are annotations and are allowed). `defaults` is not applied, so a file that gives any is refused: add the values to the CSV file as a column. A `dateFormat` on a column that is not a date and time, or an `optionsetMap` on a column that is not a choice, is refused. In `data update --mapping`, `skip` leaves a column out, `dateFormat` and `optionsetMap` work as in `data load`, and an entry that names no column of the file is refused. A `lookup` there takes the record's GUID only: `matchBy` other than `guid`, or an `entity` that the lookup cannot point to, is refused. The `entity` counts for the whole column, so put records that point to different tables in separate files.
 
 In `data load`, a column that takes no value when a record is created and none when it is updated (such as `createdon`) is refused. A column that takes a value in only one of the two (such as `statecode` in many tables) is also refused, because a load may do either: skip it in the mapping file. The primary id column (for example `accountid`) is the record's id: the load updates the record with that id, or creates it with that id. It must not be empty or repeat, and it cannot be combined with `--key`. A key column that the mapping skips is not used: the load is refused unless another column gives that key. Auto-mapping refuses a header whose name matches two columns, by the table's prefix or once case, spaces, underscores and hyphens are ignored. An empty cell is not sent, except in an alternate key column (`--key`), where it refuses the whole load.
 
-`data update --set` takes `field=value` pairs separated by commas. Write a value unquoted when it holds no comma and no double quote; otherwise wrap the whole value in double quotes and double each quote in it: `--set 'name="Smith, ""Jr""",rate=1.5'`. Unquoted `null` clears a column, and a column named twice is refused. In `data update --file`, the id column is the table's primary id column from metadata (for example `accountid`) unless `--id-column` names another, and an empty cell clears its column (sends null). `data update --id` takes a GUID written 8-4-4-4-12, optionally in braces, not all zeros (the same rule as `data delete`). A column that cannot be updated is refused.
+`--set` of `data create` and `data update` takes `field=value` pairs separated by commas. Write a value unquoted when it holds no comma and no double quote; otherwise wrap the whole value in double quotes and double each quote in it: `--set 'name="Smith, ""Jr""",rate=1.5'`. Unquoted `null` clears a column, and a column named twice is refused. In `data update --file`, the id column is the table's primary id column from metadata (for example `accountid`) unless `--id-column` names another, and an empty cell clears its column (sends null). `data update --id` takes a GUID written 8-4-4-4-12, optionally in braces, not all zeros (the same rule as `data delete`). A column that cannot be updated is refused, and in `data create` one that cannot be set when a record is created.
+
+#### Create
+
+Create one record. For many records, use `data load` with a CSV file.
+
+```bash
+# Create a record; its ID is written to stdout
+ppds data create --entity account --set "name=Contoso,revenue=1500.50"
+
+# A lookup that can point to several tables needs the table before the GUID
+ppds data create --entity contact --set "lastname=Smith,parentcustomerid=account:00000000-0000-0000-0000-000000000001"
+
+# Check the values and show the record, without creating it
+ppds data create --entity account --set "name=Contoso" --dry-run
+
+# Non-interactive (for CI/CD)
+ppds data create --entity account --set "name=Contoso" --force
+```
+
+Options:
+- `--entity` (required) - Target entity logical name
+- `--set` (required) - Field values to set (field=value, comma-separated), as in `data update`
+- `--force` - Skip the question (required for non-interactive). A protected environment still needs `--confirm-env`
+- `--confirm-env` - Confirm a protected environment by its full URL
+- `--dry-run` - Check the values and show the record, without creating it
+- `--bypass-plugins` - Bypass plugins: sync, async, or all
+- `--bypass-flows` - Bypass Power Automate flows
+- `--profile`, `-p` - Profile name
+- `--environment`, `-e` - Override environment URL
+- `--output-format`, `-f` - Output format (Text or Json). In JSON, the ID is `recordId`
+
+Without `--force`, the command shows the record and asks you to type `create 1`. When Dataverse does not answer (exit code 12), the record may exist: look for it before you run the command again.
 
 #### Update
 
@@ -389,6 +476,9 @@ ppds data update --entity account --key accountnumber=ACCT001 --set "description
 # Update multiple fields
 ppds data update --entity account --id 00000000-0000-0000-0000-000000000001 --set "description=Updated,websiteurl=https://example.com"
 
+# Set a customer or owner: the table, a colon and the GUID
+ppds data update --entity account --id 00000000-0000-0000-0000-000000000001 --set "ownerid=team:00000000-0000-0000-0000-000000000002"
+
 # Bulk update from CSV file (each row has ID + fields to update)
 ppds data update --entity account --file updates.csv --id-column accountid
 
@@ -403,28 +493,29 @@ ppds data update --entity account --filter "statecode = 0" --set "description=Up
 ```
 
 Options:
-- `--entity` (required) - Target entity logical name. `-e` still works but is deprecated for entities; use `--entity`
+- `--entity` (required) - Target entity logical name
 - `--id` - Single record GUID to update
 - `--key`, `-k` - Alternate key for lookup (field=value, comma-separated for composite)
 - `--file` - Path to CSV file containing IDs and values to update
 - `--id-column` - Column name for ID in CSV file (default: the table's primary id column from metadata)
 - `--filter` - SQL-like filter expression to match records
-- `--set`, `-s` - Field values to set (field=value, comma-separated)
+- `--set` - Field values to set (field=value, comma-separated)
 - `--mapping`, `-m` - Path to column mapping JSON file (for --file mode)
-- `--force` - Skip confirmation prompt (required for non-interactive)
+- `--force` - Skip the question about the records (required for non-interactive). A protected environment still needs `--confirm-env`
+- `--confirm-env` - Confirm a protected environment by its full URL
 - `--dry-run` - Preview records without updating
-- `--limit` - Maximum records to update (fails if query returns more)
+- `--max-affected` - Maximum records to update; if more match, nothing is updated
 - `--batch-size` - Records per batch (default: 100)
 - `--bypass-plugins` - Bypass plugins: sync, async, or all
 - `--bypass-flows` - Bypass Power Automate flows
-- `--continue-on-error` - Continue on individual record failures (default: true). When Dataverse refuses a record, the others of its batch are sent again one at a time, so only the refused record fails. With `false`, nothing of that batch is written and no further batch is sent; batches already sent finish
+- `--continue-on-error` - Go on with the other records when a record fails (default: false). When Dataverse refuses a record, the others of its batch are then sent again one at a time, so only the refused record fails. Without it, nothing of that batch is written and no further batch is sent; batches already sent finish
 - `--profile`, `-p` - Profile name
-- `--environment`, `-env` - Override environment URL
+- `--environment`, `-e` - Override environment URL
 - `--output-format`, `-f` - Output format (Text or Json)
 
 **Safety Features:**
 - All updates require confirmation by default (type `update N` where N is the count)
-- Use `--force` to bypass confirmation in scripts/CI
+- Use `--force` to skip that question in scripts/CI, and `--confirm-env <url>` for a protected environment
 - Use `--dry-run` to preview what would be updated
 
 #### Delete
@@ -448,32 +539,33 @@ ppds data delete --entity account --filter "name like '%test%'"
 ppds data delete --entity account --filter "name like '%test%'" --dry-run
 
 # Non-interactive (for CI/CD)
-ppds data delete --entity account --filter "name like '%test%'" --force --limit 500
+ppds data delete --entity account --filter "name like '%test%'" --force --max-affected 500
 ```
 
 Options:
-- `--entity` (required) - Target entity logical name. `-e` still works but is deprecated for entities; use `--entity`
+- `--entity` (required) - Target entity logical name
 - `--id` - Single record GUID to delete
 - `--key`, `-k` - Alternate key for lookup (field=value, comma-separated for composite)
 - `--file` - Path to file containing record IDs (JSON array or CSV)
 - `--id-column` - Column name for CSV file (default: entity primary key)
 - `--filter` - SQL-like filter expression to match records
-- `--force` - Skip confirmation prompt (required for non-interactive)
+- `--force` - Skip the question about the records (required for non-interactive). A protected environment still needs `--confirm-env`
+- `--confirm-env` - Confirm a protected environment by its full URL
 - `--dry-run` - Preview records without deleting
-- `--limit` - Maximum records to delete (fails if query returns more)
+- `--max-affected` - Maximum records to delete; if more match, nothing is deleted
 - `--batch-size` - Records per batch (default: 100)
 - `--bypass-plugins` - Bypass plugins: sync, async, or all
 - `--bypass-flows` - Bypass Power Automate flows
-- `--continue-on-error` - Continue on individual record failures (default: true). With `false`, a batch stops at its first failure and no further batch is sent; batches already sent finish, and the records left are listed as not attempted
+- `--continue-on-error` - Go on with the other records when a record fails (default: false). Without it, a batch stops at its first failure and no further batch is sent; batches already sent finish, and the records left are listed as not attempted
 - `--profile`, `-p` - Profile name
-- `--environment`, `-env` - Override environment URL
+- `--environment`, `-e` - Override environment URL
 - `--output-format`, `-f` - Output format (Text or Json)
 
 **Safety Features:**
 - All deletes require confirmation by default (type `delete N` where N is the count)
-- Use `--force` to bypass confirmation in scripts/CI
+- Use `--force` to skip that question in scripts/CI, and `--confirm-env <url>` for a protected environment
 - Use `--dry-run` to preview what would be deleted
-- Use `--limit` to cap the number of records (fails if query exceeds limit)
+- Use `--max-affected` to delete nothing when more records match than you expect
 
 #### Truncate
 
@@ -494,20 +586,21 @@ ppds data truncate --entity account --batch-size 500 --force
 ```
 
 Options:
-- `--entity` (required) - Target entity logical name. `-e` still works but is deprecated for entities; use `--entity`
+- `--entity` (required) - Target entity logical name
 - `--dry-run` - Preview record count without deleting
-- `--force` - Skip confirmation prompt (required for non-interactive)
-- `--batch-size` - Records per delete batch (default: 1000, max: 1000)
+- `--force` - Skip the question about the records (required for non-interactive). A protected environment still needs `--confirm-env`
+- `--confirm-env` - Confirm a protected environment by its full URL
+- `--batch-size` - Records per delete batch (default: 100, max: 1000)
 - `--bypass-plugins` - Bypass plugins: sync, async, or all
 - `--bypass-flows` - Bypass Power Automate flows
-- `--continue-on-error` - Continue on individual record failures
+- `--continue-on-error` - Go on with the other records when a record fails (default: false). Without it, a batch stops at its first failure and no further records are read; batches already sent finish
 - `--profile`, `-p` - Profile name
-- `--environment`, `-env` - Override environment URL
+- `--environment`, `-e` - Override environment URL
 - `--output-format`, `-f` - Output format (Text or Json)
 
 **Safety Features:**
 - Requires typing `TRUNCATE <entity> <count>` to confirm (e.g., `TRUNCATE account 5000`)
-- Use `--force` to bypass confirmation in automation scripts
+- Use `--force` to skip that question in automation scripts, and `--confirm-env <url>` for a protected environment
 - Use `--dry-run` to preview record count before deleting
 - Progress reporting shows deletion rate and estimated time remaining
 
@@ -540,19 +633,24 @@ ppds query fetch --file queries/active-accounts.xml
 cat query.xml | ppds query fetch --stdin
 
 # Export to CSV file
-ppds query fetch --file query.xml -f csv > results.csv
+ppds query fetch --file query.xml -f csv --output results.csv
 ```
+
+`--output` writes UTF-8 in every shell and does not replace a file that exists. With `>`, PowerShell can damage characters such as `ö` and `€`.
+
+Dataverse sends at most 5,000 rows per request (500 for an elastic table). With `-f csv`, the command fails and writes no rows when there are more, unless you ask for one page (`--page`) or for no more rows than you get (`--top`).
 
 Options:
 - `--file` - Read FetchXML from file
 - `--stdin` - Read FetchXML from stdin
 - `--profile`, `-p` - Profile name
-- `--environment`, `-env` - Override environment URL
-- `--top`, `-t` - Limit number of results
+- `--environment`, `-e` - Override environment URL
+- `--top` - Limit number of results (at most 5,000 per request)
 - `--page` - Page number (1-based)
 - `--paging-cookie` - Paging cookie for continuation
-- `--count`, `-c` - Include total record count
+- `--count` - Include total record count
 - `--output-format`, `-f` - Output format (Text, Json, or Csv)
+- `--output`, `-o` - Save the CSV to a new file. Needs `-f csv`
 
 #### SQL
 
@@ -572,19 +670,21 @@ ppds query sql "SELECT statecode, COUNT(*) AS cnt FROM account GROUP BY statecod
 ppds query sql "SELECT a.name, c.fullname FROM account a INNER JOIN contact c ON a.primarycontactid = c.contactid"
 
 # Export to CSV file
-ppds query sql "SELECT name, revenue FROM account" -f csv > accounts.csv
+ppds query sql "SELECT name, revenue FROM account" -f csv --output accounts.csv
 
 # Read further into a large result
 ppds query sql "SELECT name FROM account ORDER BY name, accountid OFFSET 5000 ROWS FETCH NEXT 5000 ROWS ONLY"
 ```
 
+With `-f csv`, the command fails and writes no rows when the default limit of 5,000 rows would cut the result. Raise the limit with `--top`.
+
 Options:
 - `--file` - Read SQL from file
 - `--stdin` - Read SQL from stdin
 - `--profile`, `-p` - Profile name
-- `--environment`, `-env` - Override environment URL
-- `--top`, `-t` - Limit number of results. The default is 5,000, unless the statement has its own `TOP` or `FETCH`
-- `--count`, `-c` - Include total record count, when the result is complete
+- `--environment`, `-e` - Override environment URL
+- `--top` - Limit number of results. The default is 5,000, unless the statement has its own `TOP` or `FETCH`
+- `--count` - Include total record count, when the result is complete
 - `--output-format`, `-f` - Output format (Text, Json, or Csv)
 
 **What works:** joins, subqueries, `UNION`, `EXCEPT`, `GROUP BY`, window functions, `TOP`, and `OFFSET … FETCH`. Labels of choices and lookups are separate columns with `name` added, such as `statecodename`.
@@ -650,7 +750,7 @@ Manage Power Platform solutions.
 | `ppds solutions list` | List solutions (supports `--include-managed`, `--filter`) |
 | `ppds solutions get <name>` | Get solution details by unique name |
 | `ppds solutions export <name>` | Export solution as ZIP file (supports `--managed`) |
-| `ppds solutions import <file>` | Import solution ZIP file (supports `--overwrite`, `--publish-workflows`) |
+| `ppds solutions import <file>` | Import solution ZIP file. A managed solution keeps unmanaged customizations in the target unless you add `--overwrite`; an unmanaged solution always replaces them. `--publish-workflows` asks for classic workflows to be activated; cloud flows do not depend on it. A [protected environment](#confirming-a-protected-environment) needs `--confirm-env <url>` |
 | `ppds solutions components <name>` | List solution components (supports `--type`) |
 | `ppds solutions publish` | Publish all customizations |
 | `ppds solutions url <name>` | Get Maker portal URL for a solution |
@@ -661,7 +761,7 @@ Monitor solution import jobs.
 
 | Command | Description |
 |---------|-------------|
-| `ppds import-jobs list` | List recent import jobs (supports `--solution`, `--top`). An import that ended below 100 percent is listed as failed |
+| `ppds import-jobs list` | List recent import jobs (supports `--solution`, `--top`). It shows how far an import came: `Completed`, or `Ended early` below 100 percent. `get` says whether it succeeded |
 | `ppds import-jobs get <id>` | Get import job details, with the status from the import's own result |
 | `ppds import-jobs data <id>` | Get raw XML data for an import job |
 | `ppds import-jobs wait <id>` | Wait for import job to complete; exits 2 when the import failed |
@@ -822,7 +922,7 @@ ppds plugin-traces list --entity account --errors-only --last-24h --top 50
 
 Options:
 - `--type`, `-t` - Filter by plugin type name (contains)
-- `--message`, `-m` - Filter by message name (Create, Update, Delete, etc.)
+- `--message` - Filter by message name (Create, Update, Delete, etc.)
 - `--entity` - Filter by primary entity
 - `--mode` - Filter by mode (Synchronous, Asynchronous)
 - `--errors-only` - Show only traces with exceptions
@@ -833,10 +933,10 @@ Options:
 - `--async-only` - Show only asynchronous traces
 - `--recursive` - Show only nested traces (depth > 1)
 - `--record` - Filter by record (entity name)
-- `--filter` - Path to filter file (JSON)
-- `--top`, `-n` - Maximum results (default: 50)
+- `--filter` - Path to filter file (JSON). Its properties are `typeName`, `messageName`, `primaryEntity`, `mode`, `operationType`, `minDepth`, `maxDepth`, `createdAfter`, `createdBefore`, `minDurationMs`, `maxDurationMs`, `hasException`, `correlationId`, `requestId`, `pluginStepId` and `orderBy`; any other is ignored, with a warning. `mode` takes the names that `--mode` takes, and `operationType` takes `Plugin`, `WorkflowActivity` or `Unknown`. The numbers Dataverse uses for them (`0` is synchronous) work too. An option on the command line wins over the file
+- `--top` - Maximum results (default: 50)
 - `--profile`, `-p` - Profile name
-- `--environment`, `-env` - Override environment URL
+- `--environment`, `-e` - Override environment URL
 
 #### Get
 
@@ -864,9 +964,9 @@ ppds plugin-traces related --record account
 ```
 
 Options:
-- `--correlation-id`, `-c` - Look up by correlation ID
+- `--correlation-id` - Look up by correlation ID
 - `--record` - Filter by record (entity name)
-- `--top`, `-n` - Maximum results (default: 1000)
+- `--top` - Maximum results (default: 1000)
 
 #### Timeline
 
@@ -909,6 +1009,7 @@ Options:
 - `--all` - Delete all traces
 - `--dry-run` - Preview without deleting
 - `--force` - Skip confirmation prompt
+- `--correlation-id` - A tracing ID for this command. It does not choose which traces are deleted: with `--older-than` or `--all`, a warning says so
 
 #### Settings
 
@@ -964,7 +1065,7 @@ Each Application User gets 6,000 requests per 5-minute window. Three users = 18,
   run: ppds data export --schema schema.xml --output data.zip
 
 - name: Import data
-  run: ppds data import --data data.zip --mode Upsert
+  run: ppds data import --data data.zip --mode Upsert --confirm-env "${{ vars.DATAVERSE_URL }}"
 ```
 
 ### GitHub Actions with OIDC (No Secrets)
@@ -987,38 +1088,44 @@ These options are available on all commands:
 
 | Option | Short | Description |
 |--------|-------|-------------|
-| `--output-format` | `-f` | Output format: `text` (default) or `json`. On `data load`, `-f` is `--file`, so use `-o` there. On commands where `-f` belongs to another option (`--force` on `plugins unregister`, `plugins extract`, `plugins download assembly`/`package`, `custom-apis unregister`, `service-endpoints unregister`, `query history clear`; `--file` on `deployment-settings sync`) use the long form `--output-format` |
-| `--quiet` | `-q` | Show only warnings and errors |
-| `--verbose` | `-v` | Show debug messages. On the `views` commands that take `--view` (`-v`), use the long form `--verbose` |
+| `--output-format` | `-f` | Output format: `text` (default) or `json`. On `data load`, `-f` is `--file`, so use `-o` there. On commands where `-f` belongs to another option (`--force` on `query history clear`; `--file` on `deployment-settings sync`) use the long form `--output-format` |
+| `--quiet` | `-q` | Show only warnings and errors. A [warning about your version](#updates-and-warnings-about-your-version) still shows |
+| `--verbose` | `-v` | Show debug messages |
 | `--debug` | | Show trace-level diagnostics |
-| `--correlation-id` | | Correlation ID for distributed tracing |
+| `--correlation-id` | | Correlation ID for distributed tracing. On `plugin-traces list`, `related` and `timeline` it is a filter instead |
 
-### Short alias for `--environment`
+### Short options
 
-Use `-env` as the short form of `--environment` on every command that accepts it. `-e` keeps its existing
-meaning per command (entity, entity list, or environment depending on the command); using `-e` to
-select an entity is deprecated and prints a notice on stderr, so prefer `--entity`, `--entities` and
-`--environment` in scripts. Use `--environment` or `-env` for environments.
+A short option means the same on every command: `-e` (or `-env`) is `--environment`, `-p` is `--profile`,
+`-f` is `--output-format`, `-s` is `--solution` and `-v` is `--verbose`. Before 2.0 some stood for other options
+on some commands. The [upgrade guide](https://joshsmithxrm.github.io/power-platform-developer-suite/docs/guides/upgrade-to-2.0#short-options-with-one-meaning) lists them.
+
+A mistyped option, or an empty `--environment` or `--profile`, stops the command with exit code 3 before it connects.
+To pass a value that starts with a dash, put the options first, then `--` and the value:
+`ppds environment-variables set new_x --environment <url> -- -abc`. Everything after `--` is a value, also an option.
+Short options cannot be joined: write `-f json`, not `-fjson`.
 
 ---
 
 ## Exit Codes
 
+The error code decides the exit code. [Exit codes and error codes](https://joshsmithxrm.github.io/power-platform-developer-suite/docs/reference/exit-codes) lists the exit code of every error code, and the results that have an exit code without an error.
+
 | Code | Name | Description |
 |------|------|-------------|
-| 0 | Success | Operation completed successfully |
-| 1 | PartialSuccess | Some items failed but operation completed |
-| 2 | Failure | Operation failed |
-| 3 | InvalidArguments | Invalid command-line arguments |
-| 4 | ConnectionError | Failed to connect to Dataverse |
-| 5 | AuthError | Authentication failed |
-| 6 | NotFoundError | Resource not found (profile, environment, file) |
-| 7 | MappingRequired | Auto-mapping incomplete; use `--generate-mapping` or `--force` |
-| 8 | ValidationError | Validation error (incomplete mapping file, schema mismatch) |
-| 9 | Forbidden | Action not allowed (for example, deleting a managed component) |
-| 10 | PreconditionFailed | Operation blocked by current state (for example blocking dependencies) |
-| 11 | ConfirmationRequired | Interactive confirmation needed but stdin is redirected; use `--force` |
-| 12 | Incomplete | The check could not be completed; the result is unknown (neither match nor drift). Used by `plugins diff` (0 match, 1 drift, 12 incomplete), version 2.0 `plugins deploy` post-deploy verification, and schema-delete dependency checks, both for `--dry-run` and for a real delete that is refused (blocked is 10) |
+| 0 | Success | It worked |
+| 1 | PartialSuccess | Some of the work was done and some was not, or a comparison found differences. A data command that stopped at the first error also exits 1 |
+| 2 | Failure | It failed, and no other code says more |
+| 3 | InvalidArguments | An argument, or a file you named, cannot be used as it is. Nothing was changed in Dataverse |
+| 4 | ConnectionError | Dataverse or another service was not reached, did not answer in time, or asked PPDS to slow down |
+| 5 | AuthError | Not signed in, or the sign-in was refused |
+| 6 | NotFoundError | Something you named does not exist: a profile, an environment, a file, a table, a record |
+| 7 | MappingRequired | `data load` could not match every column; use `--generate-mapping` or `--skip-unmapped` |
+| 8 | ValidationError | The input was read and did not pass a check: a mapping file, a filter that matches nothing, more records than `--max-affected` |
+| 9 | Forbidden | Not allowed: a managed component or a missing privilege |
+| 10 | PreconditionFailed | What is there now is in the way: dependents, a name in use, a draft or record that changed meanwhile |
+| 11 | ConfirmationRequired | A confirmation is missing or names another environment, and nothing was changed. The error names the option to use: `--confirm-env <url>` for a protected environment, `--force` for a question that nobody can answer because stdin is redirected |
+| 12 | Incomplete | The command ran and cannot say how it ended: a check that was not completed (`plugins diff`, the check after `plugins deploy`, the dependencies of a schema delete), or a write that was not confirmed (data, metadata, solution import, flows). Look at the environment before you run it again |
 
 ---
 
@@ -1046,11 +1153,11 @@ ppds data export --schema schema.xml --output data.zip --output-format json
 
 ### Command Results
 
-All commands return a consistent JSON envelope:
+Every command that returns a result writes it in the same envelope, on stdout. `data` holds the result:
 
 ```json
 {
-  "version": "1.0",
+  "version": "2.0",
   "success": true,
   "data": { ... },
   "timestamp": "2026-01-03T12:00:00Z"
@@ -1060,7 +1167,7 @@ All commands return a consistent JSON envelope:
 Error response:
 ```json
 {
-  "version": "1.0",
+  "version": "2.0",
   "success": false,
   "error": {
     "code": "Auth.ProfileNotFound",
@@ -1074,7 +1181,7 @@ Error response:
 Partial success (batch operations):
 ```json
 {
-  "version": "1.0",
+  "version": "2.0",
   "success": true,
   "data": { ... },
   "results": [
@@ -1085,19 +1192,34 @@ Partial success (batch operations):
 }
 ```
 
+A failed run can have both `error` and `data`, for example the counts of a `data import` that lost its connection, with the records that were refused in `data.errors`. A field without a value is left out. `version` goes up only when a field is removed or changes its type. In 2.0 the last commands that wrote their own JSON moved to the envelope: see the [upgrade guide](https://joshsmithxrm.github.io/power-platform-developer-suite/docs/guides/upgrade-to-2.0#json-output-in-one-format).
+
+A command line that is refused before the command starts (exit code 3) writes only text to stderr. `api request` prints the response of Dataverse as it is, and `environment-variables export` with text output prints the content of a deployment settings file.
+
 ### Progress Output
 
 Progress messages are written to **stderr** (not stdout), enabling piping:
 
 ```bash
 # Progress goes to stderr, JSON data goes to stdout
-ppds data export --schema schema.xml --output data.zip -f json 2>/dev/null | jq '.data'
+ppds data analyze --schema schema.xml -f json 2>/dev/null | jq '.data.tiers'
 ```
 
 Progress format (stderr, one JSON object per line):
 ```json
 {"phase":"export","entity":"account","current":450,"total":1000,"rps":287.5}
 ```
+
+### Updates and warnings about your version
+
+At most once a day, and in the background, the CLI asks nuget.org whether there is a newer version and whether the version you have has a warning there: a deprecation or a known vulnerability. What it finds shows from the next command on, on stderr:
+
+- **A newer version:** one line, `Update available: ...`. `--quiet` hides it.
+- **A warning about your version:** several lines that start with `WARNING:`, or `SECURITY WARNING:` for a security problem. Every command shows it until you update, also with `--quiet` and without a network. Only `--help` and `--version` leave it out.
+
+Both say how to update the way you installed the CLI. Nothing is blocked, and nothing is updated by itself. A command never waits for the check, so one that ends very quickly can end before it is done, and the next command asks again. `ppds version --check` asks at once and waits for the answer.
+
+`ppds serve --quiet` is an exception: it neither asks nor shows anything. PPDS for VS Code starts `ppds serve` without it, so a warning is in the extension's output channel.
 
 ---
 
@@ -1113,10 +1235,12 @@ Query history (`history/`), log files (`*.log`) and update-check state are kept 
 
 Set `PPDS_CONFIG_DIR` to a folder to keep profiles, query history, logs and update-check state there instead, for example to isolate a second configuration or a test run. The self-update lock (`update.lock`) always stays in `~/.ppds`, since every configuration shares the one installed tool.
 
+The folder does not isolate what the operating system keeps for your user account: saved client secrets and passwords, and the sign-in tokens in the macOS Keychain or a Linux keyring. `ppds auth clear` removes them for every configuration, also when it runs with an empty `PPDS_CONFIG_DIR`.
+
 ---
 
 ## Related
 
-- [PPDS.Auth](../PPDS.Auth/) - Authentication library used by the CLI
-- [PPDS.Migration](../PPDS.Migration/) - Migration engine library
-- [PPDS.Dataverse](../PPDS.Dataverse/) - Connection pooling and bulk operations
+- [PPDS.Auth](https://github.com/joshsmithxrm/power-platform-developer-suite/tree/main/src/PPDS.Auth) - Authentication library used by the CLI
+- [PPDS.Migration](https://github.com/joshsmithxrm/power-platform-developer-suite/tree/main/src/PPDS.Migration) - Migration engine library
+- [PPDS.Dataverse](https://github.com/joshsmithxrm/power-platform-developer-suite/tree/main/src/PPDS.Dataverse) - Connection pooling and bulk operations

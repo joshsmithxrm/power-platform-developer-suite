@@ -43,7 +43,7 @@ internal sealed class ConnectionAttempt : IDisposable
                 throw new TimeoutException("The connection timed out before sign-in could start.");
             attempt.Prompted = true;
             attempt.InPrompt = true;
-            attempt._deadline.CancelAfter(TimeSpan.FromMinutes(5));
+            attempt._deadline.CancelAfter(BrowserSignIn.TimeLimit);
             return new Prompt(attempt);
         }
     }

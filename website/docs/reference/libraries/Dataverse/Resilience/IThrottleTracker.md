@@ -89,4 +89,3 @@ This represents the sum of all RetryAfter durations, not actual time spent waiti
 `long TotalThrottleEvents { get; }`
 
 Gets the total number of throttle events recorded.
-

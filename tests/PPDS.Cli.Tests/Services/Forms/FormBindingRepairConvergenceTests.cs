@@ -28,7 +28,6 @@ public sealed class FormBindingRepairConvergenceTests
     // ── S1: read-back that is empty or unparsable ──
 
     [Fact]
-    [Trait("AC", "AC-77")]
     public async Task ReadBack_EmptyFormXml_IsNotVerified_WithoutClaimingNothingWasWritten()
     {
         using var cts = new CancellationTokenSource();
@@ -44,7 +43,6 @@ public sealed class FormBindingRepairConvergenceTests
     // ── S2: identity-based verification ──
 
     [Fact]
-    [Trait("AC", "AC-77")]
     public async Task ReadBack_WithAnUnrelatedControlAddedBefore_IsVerifiedById()
     {
         using var cts = new CancellationTokenSource();
@@ -65,7 +63,6 @@ public sealed class FormBindingRepairConvergenceTests
     }
 
     [Fact]
-    [Trait("AC", "AC-77")]
     public async Task ReadBack_ControlWithUniqueIdMovedToAnotherContainer_IsNotVerified()
     {
         using var cts = new CancellationTokenSource();
@@ -86,7 +83,6 @@ public sealed class FormBindingRepairConvergenceTests
     }
 
     [Fact]
-    [Trait("AC", "AC-77")]
     public async Task IdlessAndDuplicatedIds_AreVerifiedByPosition_AndAShiftIsReportedAsNotAtItsPosition()
     {
         static void Transform(XDocument doc)
@@ -121,7 +117,6 @@ public sealed class FormBindingRepairConvergenceTests
     // ── S3: side effects report what completed, and unknown outcomes ──
 
     [Fact]
-    [Trait("AC", "AC-77")]
     public async Task PublicationFailure_SaysTheAssociationCompleted()
     {
         using var cts = new CancellationTokenSource();
@@ -135,19 +130,17 @@ public sealed class FormBindingRepairConvergenceTests
     }
 
     [Fact]
-    [Trait("AC", "AC-77")]
     public async Task PublicationTimeout_IsAnUnknownOutcome()
     {
         using var cts = new CancellationTokenSource();
         var h = new ContributorFormHarness(readBackById: true, token: cts.Token, transform: FormBindingRepairTests.MisCasedEverywhere)
             { AllowExplicitSideEffects = true, FailPublishWith = () => new TimeoutException("synthetic publish timeout") };
         var error = await Assert.ThrowsAsync<PpdsException>(() => h.Service.RepairBindingsAsync(new("account", "Fixture", Publish: true), ct: cts.Token));
-        Assert.Equal(ErrorCodes.Connection.Timeout, error.ErrorCode);
+        Assert.Equal((ErrorCodes.Operation.WriteNotConfirmed, ExitCodes.Incomplete), (error.ErrorCode, ExceptionMapper.ToExitCode(error)));
         Assert.Contains("the publication then did not complete and its outcome is unknown (synthetic publish timeout)", error.Message);
     }
 
     [Fact]
-    [Trait("AC", "AC-77")]
     public async Task CancellationDuringAssociation_IsUnknown_AndBeforePublication_IsNotSent()
     {
         using var during = new CancellationTokenSource();
@@ -158,7 +151,7 @@ public sealed class FormBindingRepairConvergenceTests
         };
         var error = await Assert.ThrowsAsync<PpdsException>(() => h.Service.RepairBindingsAsync(
             new("account", "Fixture", SolutionUniqueName: "fixture_solution", Publish: true), ct: during.Token));
-        Assert.Equal(ErrorCodes.Operation.Cancelled, error.ErrorCode);
+        Assert.Equal(ErrorCodes.Operation.WriteNotConfirmed, error.ErrorCode);
         Assert.Contains("the solution association then did not complete and its outcome is unknown", error.Message);
         Assert.Contains("Publication was not attempted", error.Message);
         Assert.Equal(0, h.PublishRequests);
@@ -186,13 +179,12 @@ public sealed class FormBindingRepairConvergenceTests
         { "transport", _ => new InvalidOperationException("synthetic transport failure"),
             FormErrorCodes.RepairWriteOutcomeUnknown, "did not complete and its outcome is unknown" },
         { "unrequested cancellation", _ => new OperationCanceledException("synthetic"),
-            ErrorCodes.Connection.Timeout, "cancelled without a cancellation request from the caller, so it is treated as a timeout" },
+            FormErrorCodes.RepairWriteOutcomeUnknown, "cancelled without a cancellation request from the caller, so it is treated as a timeout" },
         { "user cancellation", cts => { cts.Cancel(); return new OperationCanceledException(cts.Token); },
-            ErrorCodes.Operation.Cancelled, "did not complete and its outcome is unknown" },
+            FormErrorCodes.RepairWriteOutcomeUnknown, "did not complete and its outcome is unknown" },
     };
 
     [Theory]
-    [Trait("AC", "AC-77")]
     [MemberData(nameof(UpdateFailures))]
     public async Task UpdateFailure_IsClassified_AndRejectedOrUnknown(string shape, Func<CancellationTokenSource, Exception> failure, string code, string text)
     {
@@ -209,7 +201,6 @@ public sealed class FormBindingRepairConvergenceTests
     }
 
     [Theory]
-    [Trait("AC", "AC-77")]
     [InlineData("generic", FormErrorCodes.RepairFailed)]
     [InlineData("throttle", ErrorCodes.Connection.Throttled)]
     [InlineData("auth", ErrorCodes.Auth.Expired)]
@@ -233,7 +224,6 @@ public sealed class FormBindingRepairConvergenceTests
     // ── S5: references that belong to a rewritten control ──
 
     [Fact]
-    [Trait("AC", "AC-74")]
     public async Task ParameterAndEventOfARewrittenControl_AreMarkedOwnerRewritten()
     {
         using var cts = new CancellationTokenSource();

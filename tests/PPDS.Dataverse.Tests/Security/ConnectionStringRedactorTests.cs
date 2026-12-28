@@ -5,6 +5,30 @@ namespace PPDS.Dataverse.Tests.Security;
 
 public class ConnectionStringRedactorTests
 {
+    [Theory]
+    [InlineData("{\"client_secret\":\"hidden-1\",\"scope\":\"x\"}", "{\"client_secret\":\"***REDACTED***\",\"scope\":\"x\"}")]
+    [InlineData("{\"Password\" : \"hid\\\"den\", \"a\":1}", "{\"Password\" : \"***REDACTED***\", \"a\":1}")]
+    [InlineData("body: {\\\"access_token\\\":\\\"hidden\\\",\\\"b\\\":2}", "body: {\\\"access_token\\\":\\\"***REDACTED***\\\",\\\"b\\\":2}")]
+    [InlineData("Authorization: Bearer abcdefghijklmnopqrstuvwxyz was refused", "Authorization: Bearer ***REDACTED*** was refused")]
+    [InlineData("got eyJhbGciOiJub25lIn0.eyJzdWIiOiJ0ZXN0In0.c2ln, expired", "got ***REDACTED***, expired")]
+    [InlineData(@"{""m"":""{\u0022client_secret\u0022:\u0022hidden\u0022,\u0022b\u0022:2}""}", @"{""m"":""{\u0022client_secret\u0022:\u0022***REDACTED***\u0022,\u0022b\u0022:2}""}")]
+    [InlineData(@"{\""password\"":\""hid\\\""den\"",\""b\"":2}", @"{\""password\"":\""***REDACTED***\"",\""b\"":2}")]
+    [InlineData(@"failed\nBearer abcdefghijklmnopqrstuvwxyz", @"failed\nBearer ***REDACTED***")]
+    [InlineData(@"got \u0022eyJhbGciOiJub25lIn0.eyJzdWIiOiJ0ZXN0In0.c2ln\u0022", @"got \u0022***REDACTED***\u0022")]
+    public void Redact_HidesSecretsInJsonAndTokens(string message, string expected)
+    {
+        Assert.Equal(expected, ConnectionStringRedactor.RedactExceptionMessage(message));
+        Assert.Equal(expected, ConnectionStringRedactor.Redact(message));
+        Assert.True(ConnectionStringRedactor.ContainsSensitiveData(message));
+    }
+
+    [Theory]
+    [InlineData("{\"primaryKey\":\"accountid\",\"PublicKeyToken\":\"31bf3856ad364e35\",\"nextPageToken\":\"p2\"}")]
+    [InlineData("Bearer authentication is required")]
+    [InlineData("Bearer authorization_uri=https://login.microsoftonline.com/t/oauth2/authorize, resource_id=https://org.crm.dynamics.com/")]
+    public void Redact_KeepsJsonAndTextThatHoldNoSecret(string message)
+        => Assert.Equal(message, ConnectionStringRedactor.RedactExceptionMessage(message));
+
     [Fact]
     public void Redact_WithClientSecret_RedactsValue()
     {
@@ -133,6 +157,27 @@ public class ConnectionStringRedactorTests
 
         Assert.False(result);
     }
+
+    // It is part of an assembly's full name, and what follows says what is wrong.
+    [Theory]
+    [InlineData("PublicKeyToken=31bf3856ad364e35")]
+    [InlineData("publickeytoken = null")]
+    public void PublicKeyToken_IsNotASecret(string token)
+    {
+        var text = $"Could not load 'Contoso.Shared, Version=1.0.0.0, {token}' or one of its dependencies.";
+
+        Assert.Equal(text, ConnectionStringRedactor.RedactExceptionMessage(text));
+        Assert.False(ConnectionStringRedactor.ContainsSensitiveData(text));
+    }
+
+    [Theory]
+    [InlineData("Token=abc123", "Token=***REDACTED***")]
+    [InlineData("PublicKeyToken=null, Token=abc123", "PublicKeyToken=null, Token=***REDACTED***")]
+    [InlineData("PublicKeyToken=null, Password=abc123", "PublicKeyToken=null, Password=***REDACTED***")]
+    [InlineData("MyPublicKeyToken=abc123", "MyPublicKeyToken=***REDACTED***")]
+    [InlineData("PublicKeyAccessToken=abc123", "PublicKeyAccessToken=***REDACTED***")]
+    public void OtherTokens_AreStillRedacted(string text, string expected)
+        => Assert.Equal(expected, ConnectionStringRedactor.RedactExceptionMessage(text));
 
     [Theory]
     [InlineData("Token")]

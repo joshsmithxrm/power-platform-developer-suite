@@ -32,6 +32,7 @@
 /* ── DataTable ──────────────────────────────────────────────────────── */
 
 .data-table {
+    min-width: 800px; /* Scrolls sideways in a narrow panel, so that the headings do not overlap. */
     width: 100%;
     border-collapse: collapse;
     font-size: 12px;

@@ -26,13 +26,6 @@ public sealed class NuGetVersion : IComparable<NuGetVersion>, IEquatable<NuGetVe
     /// <summary>Gets a value indicating whether this version is a pre-release.</summary>
     public bool IsPreRelease => PreReleaseLabel.Length > 0;
 
-    /// <summary>
-    /// Gets a value indicating whether the minor version is odd.
-    /// PPDS convention: odd minor versions denote a pre-release/development line
-    /// (e.g., 1.1.x is the development line between stable 1.0.x and 1.2.x).
-    /// </summary>
-    public bool IsOddMinor => Minor % 2 != 0;
-
     private NuGetVersion(int major, int minor, int patch, string preReleaseLabel)
     {
         Major = major;

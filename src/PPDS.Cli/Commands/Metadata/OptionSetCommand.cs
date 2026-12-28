@@ -1,4 +1,5 @@
 using System.CommandLine;
+using System.Globalization;
 using Microsoft.Extensions.DependencyInjection;
 using PPDS.Cli.Infrastructure;
 using PPDS.Cli.Infrastructure.Errors;
@@ -243,6 +244,7 @@ public static class OptionSetCommand
             descriptionOption,
             dryRunOption,
             MetadataCommandGroup.ProfileOption,
+            EnvironmentConfirmation.Option,
             MetadataCommandGroup.EnvironmentOption
         };
 
@@ -294,6 +296,8 @@ public static class OptionSetCommand
                 ProfileServiceFactory.DefaultDeviceCodeCallback,
                 cancellationToken)
                 : await serviceProviderFactory(cancellationToken);
+            if (!dryRun)
+                await EnvironmentConfirmation.EnsureAsync(serviceProvider, "metadata.optionset.create", globalOptions, cancellationToken);
 
             var authoringService = serviceProvider.GetRequiredService<IMetadataAuthoringService>();
 
@@ -347,7 +351,7 @@ public static class OptionSetCommand
         {
             var error = StructuredError.Create(ex.ErrorCode, ex.Message);
             writer.WriteError(error);
-            return ExitCodes.ValidationError;
+            return ExceptionMapper.ToExitCode(ex);
         }
         catch (Exception ex)
         {
@@ -400,6 +404,7 @@ public static class OptionSetCommand
             descriptionOption,
             dryRunOption,
             MetadataCommandGroup.ProfileOption,
+            EnvironmentConfirmation.Option,
             MetadataCommandGroup.EnvironmentOption
         };
 
@@ -447,6 +452,8 @@ public static class OptionSetCommand
                 ProfileServiceFactory.DefaultDeviceCodeCallback,
                 cancellationToken)
                 : await serviceProviderFactory(cancellationToken);
+            if (!dryRun)
+                await EnvironmentConfirmation.EnsureAsync(serviceProvider, "metadata.optionset.update", globalOptions, cancellationToken);
 
             var authoringService = serviceProvider.GetRequiredService<IMetadataAuthoringService>();
 
@@ -502,7 +509,7 @@ public static class OptionSetCommand
         {
             var error = StructuredError.Create(ex.ErrorCode, ex.Message);
             writer.WriteError(error);
-            return ExitCodes.ValidationError;
+            return ExceptionMapper.ToExitCode(ex);
         }
         catch (Exception ex)
         {
@@ -550,6 +557,7 @@ public static class OptionSetCommand
             forceOption,
             dryRunOption,
             MetadataCommandGroup.ProfileOption,
+            EnvironmentConfirmation.Option,
             MetadataCommandGroup.EnvironmentOption
         };
 
@@ -595,6 +603,8 @@ public static class OptionSetCommand
                 ProfileServiceFactory.DefaultDeviceCodeCallback,
                 cancellationToken)
                 : await serviceProviderFactory(cancellationToken);
+            if (!dryRun)
+                await EnvironmentConfirmation.EnsureAsync(serviceProvider, "metadata.optionset.delete", globalOptions, cancellationToken);
 
             var authoringService = serviceProvider.GetRequiredService<IMetadataAuthoringService>();
 
@@ -622,9 +632,9 @@ public static class OptionSetCommand
             // The delete is pinned to the previewed object; never send it unpinned.
             if (preview.TargetObjectId is null)
             {
-                writer.WriteError(StructuredError.Create(ErrorCodes.Operation.Internal,
+                writer.WriteError(StructuredError.Create(ErrorCodes.MetadataAuthoring.DependencyCheckIncomplete,
                     "The deletion preview did not identify the target object; nothing was deleted."));
-                return ExitCodes.Failure;
+                return ExitCodes.Incomplete;
             }
 
             // Confirmation prompt
@@ -652,7 +662,7 @@ public static class OptionSetCommand
                 else
                 {
                     writer.WriteError(StructuredError.Create(
-                        "CONFIRMATION_REQUIRED",
+                        ErrorCodes.Operation.ConfirmationRequired,
                         "Use --force to skip confirmation in non-interactive mode"));
                     return ExitCodes.ConfirmationRequired;
                 }
@@ -690,7 +700,7 @@ public static class OptionSetCommand
         {
             var error = StructuredError.Create(ex.ErrorCode, ex.Message);
             writer.WriteError(error);
-            return ExitCodes.ValidationError;
+            return ExceptionMapper.ToExitCode(ex);
         }
         catch (Exception ex)
         {
@@ -750,6 +760,7 @@ public static class OptionSetCommand
             colorOption,
             dryRunOption,
             MetadataCommandGroup.ProfileOption,
+            EnvironmentConfirmation.Option,
             MetadataCommandGroup.EnvironmentOption
         };
 
@@ -799,6 +810,8 @@ public static class OptionSetCommand
                 ProfileServiceFactory.DefaultDeviceCodeCallback,
                 cancellationToken)
                 : await serviceProviderFactory(cancellationToken);
+            if (!dryRun)
+                await EnvironmentConfirmation.EnsureAsync(serviceProvider, "metadata.optionset.add-option", globalOptions, cancellationToken);
 
             var authoringService = serviceProvider.GetRequiredService<IMetadataAuthoringService>();
 
@@ -846,7 +859,7 @@ public static class OptionSetCommand
         {
             var error = StructuredError.Create(ex.ErrorCode, ex.Message);
             writer.WriteError(error);
-            return ExitCodes.ValidationError;
+            return ExceptionMapper.ToExitCode(ex);
         }
         catch (Exception ex)
         {
@@ -911,6 +924,7 @@ public static class OptionSetCommand
             colorOption,
             dryRunOption,
             MetadataCommandGroup.ProfileOption,
+            EnvironmentConfirmation.Option,
             MetadataCommandGroup.EnvironmentOption
         };
 
@@ -935,19 +949,19 @@ public static class OptionSetCommand
             // target, --new-label carries the update (the old shape used --label as the new label).
             if (!value.HasValue && string.IsNullOrEmpty(label))
             {
-                writer.WriteError(StructuredError.Create("MISSING_REQUIRED_FIELD", "Exactly one of --value or --label is required to identify the option."));
-                return ExitCodes.ValidationError;
+                writer.WriteError(StructuredError.Create(ErrorCodes.Validation.RequiredField, "Exactly one of --value or --label is required to identify the option."));
+                return ExitCodes.InvalidArguments;
             }
             if (value.HasValue && !string.IsNullOrEmpty(label))
             {
-                writer.WriteError(StructuredError.Create("INVALID_CONSTRAINT", "--value and --label are mutually exclusive."));
-                return ExitCodes.ValidationError;
+                writer.WriteError(StructuredError.Create(ErrorCodes.Validation.InvalidValue, "--value and --label are mutually exclusive."));
+                return ExitCodes.InvalidArguments;
             }
 
             if (newLabel == null && string.IsNullOrEmpty(color))
             {
-                writer.WriteError(StructuredError.Create("MISSING_REQUIRED_FIELD", "Nothing to update: provide --new-label or --color."));
-                return ExitCodes.ValidationError;
+                writer.WriteError(StructuredError.Create(ErrorCodes.Validation.RequiredField, "Nothing to update: provide --new-label or --color."));
+                return ExitCodes.InvalidArguments;
             }
 
             return await ExecuteUpdateOptionAsync(
@@ -983,6 +997,8 @@ public static class OptionSetCommand
                 ProfileServiceFactory.DefaultDeviceCodeCallback,
                 cancellationToken)
                 : await serviceProviderFactory(cancellationToken);
+            if (!dryRun)
+                await EnvironmentConfirmation.EnsureAsync(serviceProvider, "metadata.optionset.update-option", globalOptions, cancellationToken);
 
             var authoringService = serviceProvider.GetRequiredService<IMetadataAuthoringService>();
 
@@ -1026,7 +1042,7 @@ public static class OptionSetCommand
         {
             var error = StructuredError.Create(ex.ErrorCode, ex.Message);
             writer.WriteError(error);
-            return ExitCodes.ValidationError;
+            return ExceptionMapper.ToExitCode(ex);
         }
         catch (Exception ex)
         {
@@ -1086,6 +1102,7 @@ public static class OptionSetCommand
             forceOption,
             dryRunOption,
             MetadataCommandGroup.ProfileOption,
+            EnvironmentConfirmation.Option,
             MetadataCommandGroup.EnvironmentOption
         };
 
@@ -1108,13 +1125,13 @@ public static class OptionSetCommand
             // #1169: --value or --label as selector, parity with attribute remove-option.
             if (!value.HasValue && string.IsNullOrEmpty(label))
             {
-                writer.WriteError(StructuredError.Create("MISSING_REQUIRED_FIELD", "Exactly one of --value or --label is required to identify the option."));
-                return ExitCodes.ValidationError;
+                writer.WriteError(StructuredError.Create(ErrorCodes.Validation.RequiredField, "Exactly one of --value or --label is required to identify the option."));
+                return ExitCodes.InvalidArguments;
             }
             if (value.HasValue && !string.IsNullOrEmpty(label))
             {
-                writer.WriteError(StructuredError.Create("INVALID_CONSTRAINT", "--value and --label are mutually exclusive."));
-                return ExitCodes.ValidationError;
+                writer.WriteError(StructuredError.Create(ErrorCodes.Validation.InvalidValue, "--value and --label are mutually exclusive."));
+                return ExitCodes.InvalidArguments;
             }
 
             return await ExecuteRemoveOptionAsync(
@@ -1150,6 +1167,8 @@ public static class OptionSetCommand
                 ProfileServiceFactory.DefaultDeviceCodeCallback,
                 cancellationToken)
                 : await serviceProviderFactory(cancellationToken);
+            if (!dryRun)
+                await EnvironmentConfirmation.EnsureAsync(serviceProvider, "metadata.optionset.remove-option", globalOptions, cancellationToken);
 
             var authoringService = serviceProvider.GetRequiredService<IMetadataAuthoringService>();
 
@@ -1185,7 +1204,7 @@ public static class OptionSetCommand
                 else
                 {
                     writer.WriteError(StructuredError.Create(
-                        "CONFIRMATION_REQUIRED",
+                        ErrorCodes.Operation.ConfirmationRequired,
                         "Use --force to skip confirmation in non-interactive mode"));
                     return ExitCodes.ConfirmationRequired;
                 }
@@ -1223,7 +1242,7 @@ public static class OptionSetCommand
         {
             var error = StructuredError.Create(ex.ErrorCode, ex.Message);
             writer.WriteError(error);
-            return ExitCodes.ValidationError;
+            return ExceptionMapper.ToExitCode(ex);
         }
         catch (Exception ex)
         {
@@ -1262,6 +1281,7 @@ public static class OptionSetCommand
             nameOption,
             orderOption,
             MetadataCommandGroup.ProfileOption,
+            EnvironmentConfirmation.Option,
             MetadataCommandGroup.EnvironmentOption
         };
 
@@ -1304,6 +1324,7 @@ public static class OptionSetCommand
                 globalOptions.Verbose, globalOptions.Debug,
                 ProfileServiceFactory.DefaultDeviceCodeCallback,
                 cancellationToken);
+            await EnvironmentConfirmation.EnsureAsync(serviceProvider, "metadata.optionset.reorder", globalOptions, cancellationToken);
 
             var authoringService = serviceProvider.GetRequiredService<IMetadataAuthoringService>();
 
@@ -1339,7 +1360,7 @@ public static class OptionSetCommand
         {
             var error = StructuredError.Create(ex.ErrorCode, ex.Message);
             writer.WriteError(error);
-            return ExitCodes.ValidationError;
+            return ExceptionMapper.ToExitCode(ex);
         }
         catch (Exception ex)
         {
@@ -1391,12 +1412,13 @@ public static class OptionSetCommand
         return result.ToArray();
     }
 
+    /// <summary>Reads the values of <c>--order</c>. An entry that is not a whole number is refused, never left out.</summary>
     internal static int[] ParseOrder(string raw)
-    {
-        return raw.Split(',')
-            .Select(s => s.Trim())
-            .Where(s => int.TryParse(s, out _))
-            .Select(int.Parse)
+        => raw.Split(',').Select(entry => entry.Trim()).Select(entry =>
+            int.TryParse(entry, NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out var value)
+                ? value
+                : throw new PpdsException(ErrorCodes.Validation.InvalidValue, entry.Length == 0
+                    ? "--order has an empty entry. Give the option values separated by commas, such as 1,3,2,4. Nothing was changed."
+                    : $"--order has the entry '{entry}', which is not a whole number. Give the option values separated by commas, such as 1,3,2,4. Nothing was changed."))
             .ToArray();
-    }
 }

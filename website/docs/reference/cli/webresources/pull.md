@@ -7,7 +7,7 @@ Pull web resources to a local folder with tracking metadata
 ## Usage
 
 ```
-ppds webresources pull [options]
+ppds webresources pull <folder> [options]
 ```
 
 ## Arguments
@@ -23,9 +23,9 @@ ppds webresources pull [options]
 | `--correlation-id` |  | `string` |  | Correlation ID for distributed tracing |
 | `--debug` |  | `bool` |  | Show trace-level diagnostic output |
 | `--environment` | `-e` | `string` |  | Override the environment URL. Takes precedence over profile's bound environment. |
-| `--force` |  | `bool` |  | Overwrite local files even when they have been edited since the last pull |
 | `--name` |  | `string` |  | Filter by partial name match |
 | `--output-format` | `-f` | `OutputFormat` |  | Output format |
+| `--overwrite` |  | `bool` |  | Overwrite local files even when they have been edited since the last pull |
 | `--profile` | `-p` | `string` |  | Authentication profile name |
 | `--quiet` | `-q` | `bool` |  | Show only warnings and errors |
 | `--solution` | `-s` | `string` |  | Filter by solution unique name |

@@ -1,3 +1,6 @@
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
+
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import type { ProfileInfo } from '../../types.js';
 
@@ -75,9 +78,9 @@ function makeLogChannel() {
 // ── getProfileId tests ───────────────────────────────────────────────────────
 
 describe('getProfileId', () => {
-    it('returns profile://identity//authMethod//cloud format', () => {
-        const profile = makeProfile({ identity: 'user@example.com', authMethod: 'DeviceCode', cloud: 'Public' });
-        expect(getProfileId(profile)).toBe('profile://user@example.com//DeviceCode//Public');
+    it('names the account, the index and the saved profile', () => {
+        const profile = makeProfile({ index: 2, profileIdentity: 'id-dev', identity: 'user@example.com', authMethod: 'DeviceCode', cloud: 'Public' });
+        expect(getProfileId(profile)).toBe('profile://user@example.com//DeviceCode//Public//2//id-dev');
     });
 
     it('matches ProfileTreeItem.id for the same profile', () => {
@@ -114,10 +117,18 @@ describe('ProfileTreeItem', () => {
         expect(item.description).toBe('(no environment)');
     });
 
-    it('sets contextValue to "profile"', () => {
-        const profile = makeProfile();
-        const item = new ProfileTreeItem(profile);
-        expect(item.contextValue).toBe('profile');
+    it('offers Select Profile on inactive profiles only, and every other profile action on both', () => {
+        const { menus } = JSON.parse(readFileSync(resolve(__dirname, '../../../package.json'), 'utf8')).contributes;
+        const offered = (isActive: boolean) => {
+            const { contextValue } = new ProfileTreeItem(makeProfile({ isActive }));
+            return menus['view/item/context'].filter(({ when }: { when: string }) => {
+                const [, equal, pattern] = /viewItem (?:== (\w+)|=~ \/(.+)\/)$/.exec(when) ?? [];
+                return equal ? equal === contextValue : pattern && new RegExp(pattern).test(contextValue ?? '');
+            }).map(({ command }: { command: string }) => command);
+        };
+        const others = ['profileDetails', 'renameProfile', 'deleteProfile', 'invalidateProfile', 'moveProfileUp', 'moveProfileDown'].map(c => `ppds.${c}`);
+        expect(offered(true)).toEqual(others);
+        expect(offered(false)).toEqual(['ppds.selectProfile', ...others]);
     });
 
     it('active profile gets pass-filled icon', () => {
@@ -164,14 +175,10 @@ describe('ProfileTreeItem', () => {
         expect(item.tooltip).toContain('(unnamed)');
     });
 
-    it('sets stable id based on identity, authMethod, and cloud', () => {
-        const profile = makeProfile({
-            identity: 'user@example.com',
-            authMethod: 'DeviceCode',
-            cloud: 'Public',
-        });
-        const item = new ProfileTreeItem(profile);
-        expect(item.id).toBe('profile://user@example.com//DeviceCode//Public');
+    it('keeps its id when the profile is renamed, selected or given another environment', () => {
+        const before = new ProfileTreeItem(makeProfile({ profileIdentity: 'id-dev' }));
+        const after = new ProfileTreeItem(makeProfile({ profileIdentity: 'id-dev', name: 'renamed', isActive: true, environment: null }));
+        expect(after.id).toBe(before.id);
     });
 
     it('produces consistent id across multiple instantiations', () => {
@@ -301,8 +308,35 @@ describe('ProfileTreeDataProvider', () => {
         expect(() => provider.dispose()).not.toThrow();
     });
 
+    describe('two profiles of one account', () => {
+        const dev = makeProfile({ index: 1, name: 'dev', profileIdentity: 'id-dev', isActive: true });
+        const test = makeProfile({ index: 2, name: 'test', profileIdentity: 'id-test' });
+
+        it.each([
+            ['with identities', [dev, test]],
+            ['from a daemon that sends no identity', [dev, test].map(p => ({ ...p, profileIdentity: undefined }))],
+        ])('have different tree ids, so a command gets the clicked row: %s', async (_what, profiles) => {
+            const provider = new ProfileTreeDataProvider(makeDaemonClient(profiles) as any, makeLogChannel() as any);
+            const items = await provider.getChildren() as ProfileTreeItem[];
+            expect(items.map(i => i.profile.name)).toEqual(['dev', 'test']);
+            // VS Code looks the item for a command up by its id; with a repeated id the later row wins.
+            const byId = new Map(items.map(i => [i.id, i]));
+            expect(items.map(i => byId.get(i.id)?.profile.name)).toEqual(['dev', 'test']);
+        });
+
+        it('Move Up moves the clicked one', async () => {
+            const state = new Map<string, unknown>();
+            const globalState = { get: (key: string) => state.get(key), update: async (key: string, value: unknown) => { state.set(key, value); } };
+            const provider = new ProfileTreeDataProvider(makeDaemonClient([dev, test]) as any, makeLogChannel() as any, globalState as any);
+
+            await provider.moveProfile(getProfileId(test), 'up');
+
+            expect((await provider.getChildren()).map(i => i.label)).toEqual(['test', 'dev']);
+        });
+    });
+
     describe('profile ordering', () => {
-        it('applies sort order from globalState', async () => {
+        it('applies a sort order from globalState that was saved by account', async () => {
             const profiles = [
                 makeProfile({ index: 0, name: 'alpha', identity: 'a@x.com', authMethod: 'DeviceCode', cloud: 'Public' }),
                 makeProfile({ index: 1, name: 'beta', identity: 'b@x.com', authMethod: 'DeviceCode', cloud: 'Public' }),

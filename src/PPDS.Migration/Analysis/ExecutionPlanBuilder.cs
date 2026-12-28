@@ -9,7 +9,7 @@ namespace PPDS.Migration.Analysis
     /// <summary>
     /// Builds execution plans with deferred field identification.
     /// </summary>
-    public class ExecutionPlanBuilder : IExecutionPlanBuilder
+    internal class ExecutionPlanBuilder : IExecutionPlanBuilder
     {
         private readonly ILogger<ExecutionPlanBuilder>? _logger;
 

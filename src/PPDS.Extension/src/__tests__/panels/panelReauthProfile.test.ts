@@ -42,13 +42,14 @@ afterEach(() => {
 });
 
 /** A fake daemon with two profiles: A is active, B is not. */
-function twoProfileDaemon(importJobsList: ReturnType<typeof vi.fn>, activeProfiles = [
-    { index: 1, name: 'A', isActive: true, environment: { url: ENV_A, displayName: 'Env A' } },
-    { index: 2, name: 'B', isActive: false, environment: { url: ENV_B, displayName: 'Env B' } },
-]) {
+function twoProfileDaemon(importJobsList: ReturnType<typeof vi.fn>) {
+    const profiles = [
+        { index: 1, name: 'A', isActive: true, environment: { url: ENV_A, displayName: 'Env A' } },
+        { index: 2, name: 'B', isActive: false, environment: { url: ENV_B, displayName: 'Env B' } },
+    ];
     return {
         onDidReconnect: vi.fn(() => ({ dispose: vi.fn() })),
-        authList: vi.fn().mockResolvedValue({ profiles: activeProfiles }),
+        authList: vi.fn().mockResolvedValue({ profiles }),
         authWho: vi.fn().mockResolvedValue({ name: 'A', index: 1 }),
         profilesInvalidate: vi.fn().mockResolvedValue({ profileName: 'x', invalidated: true }),
         envList: vi.fn().mockResolvedValue({ environments: [] }),
@@ -89,13 +90,12 @@ describe('Re-authenticate from a panel', () => {
         const importJobsList = vi.fn()
             .mockRejectedValueOnce(new Error('token expired'))
             .mockResolvedValueOnce(noJobs);
-        const daemon = twoProfileDaemon(importJobsList, []);
+        const daemon = twoProfileDaemon(importJobsList);
         const panel = openPanel(daemon);
         host.error.mockResolvedValue('Re-authenticate');
 
         await panel.handleMessage({ command: 'ready' });
 
-        expect(daemon.authWho).toHaveBeenCalledTimes(1);
-        expect(daemon.profilesInvalidate).toHaveBeenCalledWith('A');
+        expect(daemon.profilesInvalidate).toHaveBeenCalledExactlyOnceWith('A');
     });
 });

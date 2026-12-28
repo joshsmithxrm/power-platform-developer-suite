@@ -3,6 +3,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Xrm.Sdk;
 using Microsoft.Xrm.Sdk.Query;
 using Moq;
+using PPDS.Cli.Infrastructure.Output;
 using PPDS.Auth.Profiles;
 using PPDS.Cli.Commands.Metadata;
 using PPDS.Cli.Infrastructure;
@@ -34,8 +35,6 @@ public sealed class MetadataCreatePreviewCompositionTests(ITestOutputHelper outp
 
     [Theory]
     [MemberData(nameof(Cases))]
-    [Trait("AC", "AC-108")]
-    [Trait("AC", "AC-122")]
     public async Task InitialCreate_ReportsOnlyCompletedProvisionalAllocation(string route, string scenario, bool json)
     {
         using var f = new Fixture(route, scenario);
@@ -85,7 +84,7 @@ public sealed class MetadataCreatePreviewCompositionTests(ITestOutputHelper outp
                 if (json)
                 {
                     using var doc = JsonDocument.Parse(stdout.ToString()); var root = doc.RootElement;
-                    Assert.True(root.GetProperty("success").GetBoolean()); Assert.Equal("1.0", root.GetProperty("version").GetString());
+                    Assert.True(root.GetProperty("success").GetBoolean()); Assert.Equal(JsonOutputWriter.SchemaVersion, root.GetProperty("version").GetString());
                     var data = root.GetProperty("data"); Assert.True(data.GetProperty("wasDryRun").GetBoolean());
                     var preview = root.GetProperty("metadata").GetProperty("preview");
                     Assert.Equal("input-and-publisher", preview.GetProperty("validationScope").GetString());
@@ -123,7 +122,7 @@ public sealed class MetadataCreatePreviewCompositionTests(ITestOutputHelper outp
     private static List<string> Arguments(string route, string scenario)
     {
         var args = route == "global"
-            ? new List<string> { "choice", "create", "--name", "new_Choice", "--display-name", "Choice" }
+            ? new List<string> { "optionset", "create", "--name", "new_Choice", "--display-name", "Choice" }
             : new List<string> { "attribute", "create", "--entity", "new_table", "--name", "new_Choice", "--display-name", "Choice", "--type", route == "nonchoice" ? "String" : route == "choices" ? "Choices" : "Choice" };
         args.AddRange(["--solution", "SyntheticSolution", "--dry-run"]);
         if (route == "global-reference") args.AddRange(["--choice", "new_Existing"]);

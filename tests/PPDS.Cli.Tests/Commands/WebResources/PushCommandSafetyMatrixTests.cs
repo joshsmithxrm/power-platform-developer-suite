@@ -1,3 +1,4 @@
+using System.Text.Json;
 using FluentAssertions;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -79,7 +80,7 @@ public sealed class PushCommandSafetyMatrixTests : IDisposable
 
         var run = await RunAsync(
             connectedTo: otherEnvironment ? Other : PulledFrom,
-            overwriteConflicts, allowOtherEnvironment, forceGiven: false, dryRun: false);
+            overwriteConflicts, allowOtherEnvironment, dryRun: false);
 
         run.Connects.Should().Be(1);
         var output = run.Stdout + run.Stderr;
@@ -97,7 +98,7 @@ public sealed class PushCommandSafetyMatrixTests : IDisposable
                 output.Should().Contain("--overwrite-conflicts").And.NotContain("--allow-other-environment");
                 break;
             case Expect.WrongEnvironment:
-                run.Exit.Should().Be(ExitCodes.ConnectionError, output);
+                run.Exit.Should().Be(ExitCodes.InvalidArguments, output);
                 _fake.UpdateContentCallCount.Should().Be(0);
                 output.Should().Contain("--allow-other-environment").And.NotContain("--overwrite-conflicts");
                 break;
@@ -110,12 +111,60 @@ public sealed class PushCommandSafetyMatrixTests : IDisposable
         await PullAndEditAsync(serverChanged: true);
 
         var run = await RunAsync(PulledFrom, overwriteConflicts: false, allowOtherEnvironment: false,
-            forceGiven: false, dryRun: false, json: true);
+            dryRun: false, json: true);
 
         run.Exit.Should().Be(ExitCodes.PreconditionFailed);
         run.Stdout.Should().Contain("--overwrite-conflicts");
         run.Stdout.Should().NotContain("--allow-other-environment").And.NotContain("--force");
         _fake.UpdateContentCallCount.Should().Be(0);
+    }
+
+    /// <summary>GH #2098: the output lists what was uploaded, and the exit code says to look at the environment first.</summary>
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    public async Task UploadWithoutAnAnswer_ExitsIncomplete_AndListsTheOthers(bool conflict, bool answered)
+    {
+        const string uploaded = "new_/scripts/uploaded.js", changed = "new_/scripts/changed.js";
+        _fake.AddText(uploaded, "v1");
+        _fake.AddText(changed, "v1");
+        await PullAndEditAsync(serverChanged: false);
+        await File.WriteAllTextAsync(Path.Combine(_folder, "new_", "scripts", "uploaded.js"), "v2-uploaded");
+        if (conflict) await File.WriteAllTextAsync(Path.Combine(_folder, "new_", "scripts", "changed.js"), "v2-changed");
+        var failure = new TaskCanceledException();
+        if (!answered) failure.Data[ExceptionMapper.WriteNotAnsweredKey] = true;
+        _fake.UpdateFault = name => name switch
+        {
+            Resource => failure,
+            changed => new PpdsException(ErrorCodes.WebResource.Conflict, "Changed."),
+            _ => null,
+        };
+
+        var run = await RunAsync(PulledFrom, overwriteConflicts: false, allowOtherEnvironment: false, dryRun: false, json: true);
+
+        run.Exit.Should().Be(answered ? ExitCodes.PartialSuccess : ExitCodes.Incomplete, run.Stdout);
+        using var json = JsonDocument.Parse(run.Stdout);
+        json.RootElement.GetProperty("data").GetProperty("pushed").EnumerateArray().Select(p => p.GetProperty("name").GetString())
+            .Should().Equal(uploaded);
+        json.RootElement.GetProperty("data").GetProperty("conflicts").GetArrayLength().Should().Be(conflict ? 1 : 0);
+        json.RootElement.TryGetProperty("error", out var error).Should().Be(!answered);
+        if (answered) return;
+        error.GetProperty("code").GetString().Should().Be(ErrorCodes.Operation.WriteNotConfirmed);
+        error.GetProperty("message").GetString().Should().Contain(Resource).And.NotContain(uploaded);
+    }
+
+    [Fact]
+    public async Task StoppedDuringAnUpload_SaysThatFilesMayHaveBeenUploaded()
+    {
+        await PullAndEditAsync(serverChanged: false);
+        using var stop = new CancellationTokenSource();
+        _fake.UpdateFault = _ => { stop.Cancel(); return new OperationCanceledException(stop.Token); };
+
+        var run = await RunAsync(PulledFrom, overwriteConflicts: false, allowOtherEnvironment: false, dryRun: false, cancellationToken: stop.Token);
+
+        run.Exit.Should().Be(ExitCodes.Failure);
+        run.Stderr.Should().Contain("Some files may have been uploaded already. The next push checks that first.");
     }
 
     [Theory]
@@ -126,75 +175,27 @@ public sealed class PushCommandSafetyMatrixTests : IDisposable
         await PullAndEditAsync(serverChanged: false);
 
         var run = await RunAsync(Other, overwriteConflicts: true, allowOtherEnvironment: false,
-            forceGiven: false, dryRun: dryRun);
-
-        run.Exit.Should().Be(ExitCodes.ConnectionError);
-        _fake.UpdateContentCallCount.Should().Be(0);
-    }
-
-    [Theory]
-    //          other env, --overwrite-conflicts, --allow-other-environment
-    [InlineData(false, false, false)]
-    [InlineData(true,  false, false)]
-    [InlineData(true,  true,  false)]
-    [InlineData(true,  false, true)]
-    [InlineData(true,  true,  true)]
-    public async Task RemovedForce_IsRefusedBeforeConnecting_NamingBothReplacements(
-        bool otherEnvironment, bool overwriteConflicts, bool allowOtherEnvironment)
-    {
-        await PullAndEditAsync(serverChanged: true);
-
-        var run = await RunAsync(otherEnvironment ? Other : PulledFrom, overwriteConflicts, allowOtherEnvironment,
-            forceGiven: true, dryRun: false);
+            dryRun: dryRun);
 
         run.Exit.Should().Be(ExitCodes.InvalidArguments);
-        run.Connects.Should().Be(0);
         _fake.UpdateContentCallCount.Should().Be(0);
-        run.Stderr.Should().Contain("--overwrite-conflicts").And.Contain("--allow-other-environment");
-    }
-
-    [Fact]
-    public void Parse_ForceIsRecognisedButHidden()
-    {
-        var command = PushCommand.Create();
-
-        var force = command.Options.Single(o => o.Name == "--force");
-        force.Hidden.Should().BeTrue();
-        command.Parse(new[] { "folder", "--force" }).Errors.Should().BeEmpty();
     }
 
     // ─── Through the real parser (webresources command group) ───────────────────
-    // A folder that does not exist: every invocation stops at the folder check or the
-    // --force refusal, both of which run before any connection is attempted.
+    // A folder that does not exist: every invocation stops at the folder check, before any connection is attempted.
+    // The refusal of the removed --force is in OldSpellingsTests.
 
     [Theory]
     [InlineData()]
     [InlineData("--overwrite-conflicts")]
     [InlineData("--allow-other-environment")]
     [InlineData("--overwrite-conflicts", "--allow-other-environment")]
-    public async Task RealParser_PushWithoutForce_IsNotRefusedForForce(params string[] options)
+    public async Task RealParser_EachPushOption_IsAccepted(params string[] options)
     {
         var run = await InvokeThroughGroupAsync(options);
 
-        run.Stderr.Should().NotContain("'--force' was removed");
         run.Stderr.Should().Contain("does not exist");
-        run.Exit.Should().Be(ExitCodes.InvalidArguments);
-    }
-
-    [Theory]
-    [InlineData("--force")]
-    [InlineData("--force", "true")]
-    [InlineData("--force", "false")]
-    [InlineData("--force=false")]
-    [InlineData("--force:false")]
-    [InlineData("--force", "--overwrite-conflicts", "--allow-other-environment")]
-    public async Task RealParser_EachSpellingOfForce_IsRefusedBeforeConnecting(params string[] options)
-    {
-        var run = await InvokeThroughGroupAsync(options);
-
-        run.Exit.Should().Be(ExitCodes.InvalidArguments);
-        run.Stderr.Should().Contain("'--force' was removed");
-        run.Stderr.Should().NotContain("does not exist");
+        run.Exit.Should().Be(ExitCodes.NotFoundError);
     }
 
     private async Task<Run> InvokeThroughGroupAsync(string[] options)
@@ -238,8 +239,8 @@ public sealed class PushCommandSafetyMatrixTests : IDisposable
     private sealed record Run(int Exit, int Connects, string Stdout, string Stderr);
 
     private async Task<Run> RunAsync(
-        string connectedTo, bool overwriteConflicts, bool allowOtherEnvironment, bool forceGiven, bool dryRun,
-        bool json = false)
+        string connectedTo, bool overwriteConflicts, bool allowOtherEnvironment, bool dryRun,
+        bool json = false, CancellationToken cancellationToken = default)
     {
         var connects = 0;
         using var stdout = new StringWriter();
@@ -252,13 +253,13 @@ public sealed class PushCommandSafetyMatrixTests : IDisposable
         {
             var exit = await PushCommand.ExecuteAsync(
                 _folder, profile: null, environment: null,
-                overwriteConflicts, allowOtherEnvironment, forceGiven, dryRun, publish: false,
+                overwriteConflicts, allowOtherEnvironment, dryRun, publish: false,
                 new GlobalOptionValues { OutputFormat = json ? OutputFormat.Json : OutputFormat.Text },
-                CancellationToken.None,
+                cancellationToken,
                 connect: _ =>
                 {
                     connects++;
-                    var services = new ServiceCollection()
+                    var services = new ServiceCollection().AddEnvironmentConfirmation()
                         .AddSingleton<IWebResourceSyncService>(_sync)
                         .AddSingleton(new ResolvedConnectionInfo
                         {

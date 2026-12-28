@@ -56,6 +56,7 @@ public static class UpdateCommand
             updateOption,
             deleteOption,
             DataProvidersCommandGroup.ProfileOption,
+            EnvironmentConfirmation.Option,
             DataProvidersCommandGroup.EnvironmentOption
         };
 
@@ -119,6 +120,7 @@ public static class UpdateCommand
                 globalOptions.Debug,
                 ProfileServiceFactory.DefaultDeviceCodeCallback,
                 cancellationToken);
+            await EnvironmentConfirmation.EnsureAsync(serviceProvider, "data-providers.update", globalOptions, cancellationToken);
 
             var dataProviderService = serviceProvider.GetRequiredService<IDataProviderService>();
             var registrationService = serviceProvider.GetRequiredService<IPluginRegistrationService>();

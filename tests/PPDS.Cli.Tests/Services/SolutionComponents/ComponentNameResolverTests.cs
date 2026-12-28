@@ -10,6 +10,7 @@ using Microsoft.Xrm.Sdk;
 using Microsoft.Xrm.Sdk.Query;
 using Moq;
 using PPDS.Dataverse.Client;
+using PPDS.Dataverse.Generated;
 using PPDS.Dataverse.Metadata;
 using PPDS.Dataverse.Metadata.Models;
 using PPDS.Dataverse.Pooling;
@@ -205,5 +206,50 @@ public class ComponentNameResolverTests
         result.Should().HaveCount(2);
         result[id1].LogicalName.Should().Be("new_scripts/form.js");
         result[id2].LogicalName.Should().Be("new_styles/global.css");
+    }
+
+    [Fact]
+    public async Task ResolveAsync_GlobalChoice_UsesOptionSetMetadata()
+    {
+        var id = Guid.NewGuid();
+        _metadataService
+            .Setup(m => m.GetGlobalOptionSetsAsync(It.IsAny<string?>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync([new OptionSetSummary { MetadataId = id, Name = "new_size", DisplayName = "Size", OptionSetType = "Picklist" }]);
+
+        var result = await CreateResolver().ResolveAsync((int)componenttype.OptionSet, [id]);
+
+        result.Should().ContainKey(id);
+        result[id].LogicalName.Should().Be("new_size");
+        result[id].DisplayName.Should().Be("Size");
+    }
+
+    [Theory]
+    [InlineData((int)componenttype.Form, "systemform", "formid")]
+    [InlineData((int)componenttype.SystemForm, "systemform", "formid")]
+    [InlineData((int)componenttype.SavedQuery, "savedquery", "savedqueryid")]
+    [InlineData((int)componenttype.FieldSecurityProfile, "fieldsecurityprofile", "fieldsecurityprofileid")]
+    public async Task ResolveAsync_TableComponent_FiltersOnThePrimaryKeyOfItsTable(int type, string table, string key)
+    {
+        var id = Guid.NewGuid();
+        var client = new Mock<IPooledClient>();
+        client
+            .Setup(c => c.RetrieveMultipleAsync(It.IsAny<QueryBase>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync((QueryBase q, CancellationToken _) =>
+            {
+                // Dataverse refuses a condition on a column that the table does not have.
+                var query = (QueryExpression)q;
+                var column = query.Criteria.Conditions.Single().AttributeName;
+                if (query.EntityName != table || column != key)
+                    throw new InvalidOperationException($"'{query.EntityName}' entity doesn't contain attribute with Name = '{column}'.");
+                return new EntityCollection([new Entity(table, id) { ["name"] = "Main" }]);
+            });
+        _pool
+            .Setup(p => p.GetClientAsync(It.IsAny<DataverseClientOptions>(), It.IsAny<string>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(client.Object);
+
+        var result = await CreateResolver().ResolveAsync(type, [id]);
+
+        result.Should().ContainKey(id);
+        result[id].LogicalName.Should().Be("Main");
     }
 }

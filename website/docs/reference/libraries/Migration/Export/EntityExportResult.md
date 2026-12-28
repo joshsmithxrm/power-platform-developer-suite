@@ -12,6 +12,15 @@ Result for a single entity export.
 
 ## Members
 
+### Constructors
+
+#### EntityExportResult()
+
+`EntityExportResult()`
+
+Documentation summary unavailable. This public member is included from assembly metadata.
+
+
 ### Properties
 
 #### Duration
@@ -43,4 +52,3 @@ Gets or sets the number of records exported.
 `bool Success { get; set; }`
 
 Gets or sets whether this entity export was successful.
-

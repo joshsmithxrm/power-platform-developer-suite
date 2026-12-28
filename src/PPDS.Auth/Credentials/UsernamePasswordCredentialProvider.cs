@@ -80,7 +80,7 @@ public sealed class UsernamePasswordCredentialProvider : ICredentialProvider
         if (string.IsNullOrWhiteSpace(environmentUrl))
             throw new ArgumentNullException(nameof(environmentUrl));
 
-        environmentUrl = environmentUrl.TrimEnd('/');
+        environmentUrl = EnvironmentAddress.Secure(environmentUrl).TrimEnd('/');
 
         await EnsureMsalClientInitializedAsync().ConfigureAwait(false);
 
@@ -178,7 +178,7 @@ public sealed class UsernamePasswordCredentialProvider : ICredentialProvider
         if (string.IsNullOrWhiteSpace(environmentUrl))
             return null;
 
-        environmentUrl = environmentUrl.TrimEnd('/');
+        environmentUrl = EnvironmentAddress.Secure(environmentUrl).TrimEnd('/');
         var scopes = new[] { $"{environmentUrl}/.default" };
 
         AuthDebugLog.WriteLine($"[UsernamePassword] GetCachedTokenInfoAsync: url={environmentUrl}");

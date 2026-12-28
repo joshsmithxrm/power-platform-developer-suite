@@ -15,6 +15,8 @@ export interface ProfileInfo {
     index: number;
     name: string | null;
     identity: string;
+    /** Which saved profile this is, whatever its name and index are later. See `profileSelector`. */
+    profileIdentity?: string;
     authMethod: string;
     cloud: string;
     environment: EnvironmentSummary | null;
@@ -115,43 +117,6 @@ export interface QueryResultResponse {
     executionTimeMs: number;
     queryMode?: 'tds' | 'dataverse' | null;
     warnings?: string[];
-    dryRun?: boolean;
-    plan?: QueryPlanDescription;
-    rowCap?: number;
-    requiresConfirmationForExecution?: boolean;
-    /** DML only, when any row failed (newer daemons): rows that succeeded across all statements. */
-    affectedRows?: number | null;
-    /** DML only, when any row failed (newer daemons): rows that failed across all statements. */
-    failedRows?: number | null;
-    /** DML only, when any row failed (newer daemons): counts and a representative error. */
-    dmlError?: string | null;
-}
-
-/** One environment a DML request writes to, from daemons that send `dmlTargets` (read defensively). */
-export interface DmlWriteTarget {
-    label?: string | null;
-    url?: string | null;
-    type?: string | null;
-    protection?: string | null;
-}
-
-/** `ResponseError.data` of DML safety errors (`Query.DmlConfirmationRequired`, `Query.DmlBlocked`, …). */
-export interface DmlSafetyErrorData {
-    code?: string;
-    message?: string;
-    dmlBlocked?: boolean;
-    dmlConfirmationRequired?: boolean;
-    /** Additive (newer daemons): every environment the request will write to. */
-    dmlTargets?: DmlWriteTarget[];
-}
-
-export interface QueryPlanDescription {
-    nodeType: string;
-    description: string;
-    estimatedRows: number;
-    children: QueryPlanDescription[];
-    poolCapacity?: number | null;
-    effectiveParallelism?: number | null;
 }
 
 export interface QueryColumnInfo {
@@ -168,6 +133,7 @@ export interface ProfileCreateResponse {
     index: number;
     name: string | null;
     identity: string;
+    profileIdentity?: string;
     authMethod: string;
     environment: string | null;
 }
@@ -564,6 +530,8 @@ export interface ImportJobInfoDto {
 }
 
 export interface ImportJobDetailDto extends ImportJobInfoDto {
+    /** Why the import failed, or why its result is unknown. The daemon leaves it out for any other status. */
+    reason?: string | null;
     data: string | null;
 }
 
@@ -572,6 +540,10 @@ export interface ImportJobDetailDto extends ImportJobInfoDto {
 export interface PluginTracesListResponse {
     traces: PluginTraceInfoDto[];
     totalCount?: number;
+    /** Dataverse gave no count, and `totalCount` is the number of traces in the answer. */
+    totalIsUnknown?: boolean;
+    /** The steps could be read, so a trace without `stepStage` names a step that is gone, or none. */
+    stepsRead?: boolean;
 }
 
 export interface PluginTracesGetResponse {
@@ -595,46 +567,58 @@ export interface PluginTracesSetTraceLevelResponse {
     success: boolean;
 }
 
+/** The daemon leaves out every field that has no value. */
 export interface PluginTraceInfoDto {
     id: string;
     typeName: string;
-    messageName: string | null;
-    primaryEntity: string | null;
+    messageName?: string | null;
+    primaryEntity?: string | null;
     mode: string;
     operationType: string;
     depth: number;
+    /** When the trace was written, to the second. */
     createdOn: string;
-    durationMs: number | null;
+    /** When the plugin started, to the millisecond. */
+    executionStartTime?: string | null;
+    durationMs?: number | null;
     hasException: boolean;
-    correlationId: string | null;
+    correlationId?: string | null;
+    pluginStepId?: string | null;
+    /** The stage of the step as it is registered now. The trace does not record one. */
+    stepStage?: number | null;
 }
 
 export interface PluginTraceDetailDto extends PluginTraceInfoDto {
-    constructorDurationMs: number | null;
-    executionStartTime: string | null;
-    exceptionDetails: string | null;
-    messageBlock: string | null;
-    configuration: string | null;
-    secureConfiguration: string | null;
-    requestId: string | null;
-    // Additional fields (PT-01 through PT-09)
-    stage?: string | null;
+    constructorDurationMs?: number | null;
     constructorStartTime?: string | null;
+    exceptionDetails?: string | null;
+    messageBlock?: string | null;
+    configuration?: string | null;
+    secureConfiguration?: string | null;
+    requestId?: string | null;
     isSystemCreated?: boolean;
     createdById?: string | null;
+    createdByName?: string | null;
     createdOnBehalfById?: string | null;
-    pluginStepId?: string | null;
+    createdOnBehalfByName?: string | null;
     persistenceKey?: string | null;
     organizationId?: string | null;
     profile?: string | null;
+    /** Whether the step exists now. Left out when that could not be read. */
+    stepFound?: boolean | null;
+    stepName?: string | null;
+    stepOrder?: number | null;
 }
 
 export interface TimelineNodeDto {
     traceId: string;
     typeName: string;
-    messageName: string | null;
+    messageName?: string | null;
+    primaryEntity?: string | null;
+    createdOn: string;
+    executionStartTime?: string | null;
     depth: number;
-    durationMs: number | null;
+    durationMs?: number | null;
     hasException: boolean;
     offsetPercent: number;
     widthPercent: number;
@@ -652,6 +636,10 @@ export interface TraceFilterDto {
     minDurationMs?: number;
     startDate?: string;
     endDate?: string;
+    /** Only in a list: part of the type name. */
+    typeNameContains?: string;
+    /** Only in a list: whether the names match whole, as they always do in a delete. */
+    exactNames?: boolean;
 }
 
 // ── Connection References ───────────────────────────────────────────────
@@ -660,10 +648,13 @@ export interface ConnectionReferencesListResponse {
     references: ConnectionReferenceInfoDto[];
     totalCount: number;
     filtersApplied: string[] | null;
+    /** Why no connection's status could be read. Absent when the connections were read. */
+    connectionStatusError?: string;
 }
 
 export interface ConnectionReferencesGetResponse {
     reference: ConnectionReferenceDetailDto;
+    connectionStatusError?: string;
 }
 
 export interface ConnectionReferencesAnalyzeResponse {

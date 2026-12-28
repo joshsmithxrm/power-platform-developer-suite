@@ -7,7 +7,9 @@ Start with the environment, approximate time, and operation that failed. If the 
 
 ## Find the trace
 
-In PPDS for VS Code, select the affected environment and open **Plugin Traces**. Inspect a trace near the failure time. Compare its message, plug-in type, and exception with the operation you saw.
+In PPDS for VS Code, select the affected environment and open **Plugin Traces**. Choose **Exceptions**, then select a trace near the failure time. The **Exception** tab shows the message, the stack trace, and the last lines the plug-in logged. Compare the message, plug-in type, and exception with the operation you saw. **Step** opens the registered step that ran, and **Whole operation** lists every trace with the same correlation ID.
+
+A trace can appear half a minute after the plug-in ran, so refresh if yours isn't there yet.
 
 From the terminal, use your own environment URL and widen the time window if needed.
 

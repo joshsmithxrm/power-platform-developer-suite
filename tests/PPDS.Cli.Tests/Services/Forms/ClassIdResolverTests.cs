@@ -24,7 +24,7 @@ public class ClassIdResolverTests
     {
         var result = ClassIdResolver.ResolveForField("Money");
 
-        result.Should().Be("{533B9108-5A8B-42cb-BD37-52D1B8E7C741}");
+        result.Should().Be("{533B9E00-756B-4312-95A0-DC888637AC78}");
     }
 
     [Fact]
@@ -69,7 +69,7 @@ public class ClassIdResolverTests
     {
         var result = ClassIdResolver.ResolveForField("Decimal");
 
-        result.Should().Be("{C3EFE0C3-0EC6-42be-8349-CBD9079C5A6F}");
+        result.Should().Be("{C3EFE0C3-0EC6-42be-8349-CBD9079DFD8E}");
     }
 
     [Fact]

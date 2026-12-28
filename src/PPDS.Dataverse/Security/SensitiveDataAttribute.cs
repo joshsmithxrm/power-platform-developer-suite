@@ -30,7 +30,7 @@ namespace PPDS.Dataverse.Security
     [AttributeUsage(AttributeTargets.Property | AttributeTargets.Field | AttributeTargets.Parameter,
         Inherited = true,
         AllowMultiple = false)]
-    public sealed class SensitiveDataAttribute : Attribute
+    internal sealed class SensitiveDataAttribute : Attribute
     {
         /// <summary>
         /// Gets or sets a description of why this data is sensitive.

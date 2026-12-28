@@ -57,12 +57,49 @@ public sealed partial class PluginRegistrationService
         }
 
         await using var client = await _pool.GetClientAsync(cancellationToken: cancellationToken);
-        var id = await SendUploadAsync("assembly", async () =>
+        try
         {
-            await ExecuteAsync(request, client, cancellationToken);
-            return assembly.Id;
-        });
-        return new NewAssemblyRegistration(id, unclassified);
+            var id = await SendUploadAsync("assembly", async () =>
+            {
+                await ExecuteAsync(request, client, cancellationToken);
+                return assembly.Id;
+            });
+            return new NewAssemblyRegistration(id, unclassified);
+        }
+        catch (PpdsException ex) when (ex.ErrorCode == ErrorCodes.Plugin.UploadRefused && !IsSigned(content))
+        {
+            throw new PpdsException(ex.ErrorCode,
+                $"{ex.UserMessage} The assembly is not signed. Only a plug-in package (.nupkg) can contain an unsigned assembly: sign it, or register a package that contains it.", ex);
+        }
+    }
+
+    /// <summary>
+    /// The plug-in classes in an assembly file, and those of which it is not known because their base class is in an assembly
+    /// that is not next to the file. Null when they cannot be read. This runs after the upload, so it never throws: the
+    /// assembly is registered whatever is wrong with its classes.
+    /// </summary>
+    /// <param name="assemblyPath">The assembly file.</param>
+    /// <param name="reason">Why the classes cannot be read, when PPDS has words for it.</param>
+    internal static (IReadOnlyList<string> PluginTypeNames, IReadOnlyList<string> Unclassified)? FindPluginTypeNames(
+        string assemblyPath, out string? reason)
+    {
+        reason = null;
+        try
+        {
+            var (typeNames, unclassified) = AssemblyExtractor.ReadPluginTypeNames(assemblyPath);
+            return ([.. typeNames.Order(StringComparer.Ordinal)], unclassified);
+        }
+        catch (Exception ex)
+        {
+            reason = (ex as PpdsException)?.UserMessage;
+            return null;
+        }
+    }
+
+    private static bool IsSigned(byte[] content)
+    {
+        using var peReader = new System.Reflection.PortableExecutable.PEReader(new MemoryStream(content, writable: false));
+        return !System.Reflection.Metadata.PEReaderExtensions.GetMetadataReader(peReader).GetAssemblyDefinition().PublicKey.IsNil;
     }
 
     /// <summary>The plug-in classes in an assembly file. A file without one is refused.</summary>

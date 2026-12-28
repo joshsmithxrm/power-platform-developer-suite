@@ -110,4 +110,3 @@ Text string value.
 `QueryColumnType Unknown`
 
 Unknown or undetected type.
-

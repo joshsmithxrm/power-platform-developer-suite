@@ -349,7 +349,7 @@ public sealed class ServiceEndpointService : IServiceEndpointService
             throw new PpdsException(
                 ErrorCodes.ServiceEndpoint.HasDependents,
                 $"Service endpoint '{existing.Name}' has {dependentSteps.Count} dependent step registration(s). " +
-                "Use --force to cascade delete.");
+                "Use --cascade to delete them as well.");
         }
 
         if (dependentSteps.Count > 0)

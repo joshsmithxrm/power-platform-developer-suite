@@ -566,6 +566,13 @@ public sealed class AssemblyExtractor : IDisposable
                 pluginType.Steps.Add(step);
             }
 
+            foreach (var image in imageAttributes.Where(img => !stepAttributes.Any(step => MatchesStep(img, step))))
+            {
+                config.ExtractionWarnings.Add(
+                    $"image '{MapImageAttribute(image).Name}' of {typeName} was left out: no [PluginStep] of the class has " +
+                    $"StepId '{GetStepId(image)}'. The two must be equal, including upper and lower case.");
+            }
+
             config.Types.Add(pluginType);
         }
 
@@ -2042,16 +2049,13 @@ public sealed class AssemblyExtractor : IDisposable
         return image;
     }
 
+    private static string? GetStepId(CustomAttributeData attribute) =>
+        attribute.NamedArguments.FirstOrDefault(na => na.MemberName == "StepId").TypedValue.Value?.ToString();
+
     private static bool MatchesStep(CustomAttributeData imageAttr, CustomAttributeData stepAttr)
     {
-        // Get StepId from both attributes using LINQ for clearer intent
-        var imageStepId = imageAttr.NamedArguments
-            .FirstOrDefault(na => na.MemberName == "StepId")
-            .TypedValue.Value?.ToString();
-
-        var stepStepId = stepAttr.NamedArguments
-            .FirstOrDefault(na => na.MemberName == "StepId")
-            .TypedValue.Value?.ToString();
+        var imageStepId = GetStepId(imageAttr);
+        var stepStepId = GetStepId(stepAttr);
 
         // If image has no StepId, it applies to all steps (or the only step)
         if (string.IsNullOrEmpty(imageStepId))

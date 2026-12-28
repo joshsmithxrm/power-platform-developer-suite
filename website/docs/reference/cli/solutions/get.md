@@ -7,7 +7,7 @@ Get details for a specific solution
 ## Usage
 
 ```
-ppds solutions get [options]
+ppds solutions get <unique-name> [options]
 ```
 
 ## Arguments

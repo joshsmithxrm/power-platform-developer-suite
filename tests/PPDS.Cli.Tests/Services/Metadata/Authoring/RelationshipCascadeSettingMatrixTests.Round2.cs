@@ -12,6 +12,7 @@ using PPDS.Cli.Infrastructure;
 using PPDS.Cli.Infrastructure.Errors;
 using PPDS.Cli.Infrastructure.Safety;
 using PPDS.Cli.Services.Metadata.Authoring;
+using PPDS.Cli.Tests.TestHelpers;
 using PPDS.Dataverse.Metadata.Authoring;
 using PPDS.Dataverse.Resilience;
 using Xunit;
@@ -96,7 +97,7 @@ public sealed partial class RelationshipCascadeSettingMatrixTests
 
         var run = await RunCliAsync(env, ["relationship", "update", "--solution", "SyntheticSolution", "--name", "new_parent_child", option, text, "--output-format", "json"]);
 
-        Assert.Equal(ExitCodes.ValidationError, run.Exit);
+        Assert.Equal(ExitCodes.InvalidArguments, run.Exit);
         Assert.Equal(0, run.ProviderCalls); // refused before connecting
         Assert.Empty(env.Reads);
         Assert.Empty(env.Sent);
@@ -159,7 +160,7 @@ public sealed partial class RelationshipCascadeSettingMatrixTests
 
         var run = await RunCliAsync(env, ["relationship", "update", "--solution", "SyntheticSolution", "--name", "new_parent_child", "--output-format", "json"]);
 
-        Assert.Equal(ExitCodes.ValidationError, run.Exit);
+        Assert.Equal(ExitCodes.InvalidArguments, run.Exit);
         Assert.Equal(0, run.ProviderCalls);
         foreach (var action in Six)
             Assert.Contains("--cascade-" + action.ToLowerInvariant(), run.Stdout);
@@ -394,8 +395,7 @@ public sealed partial class RelationshipCascadeSettingMatrixTests
         Assert.Contains("whether it was applied is unknown", ex.UserMessage);
         Assert.DoesNotContain("nothing was changed", ex.UserMessage);
         Assert.DoesNotContain("synthetic", ex.UserMessage);
-        if (failure == "timeout")
-            Assert.Equal(ExitCodes.ConnectionError, ExceptionMapper.ToExitCode(ex));
+        Assert.Equal(ExitCodes.Incomplete, ExceptionMapper.ToExitCode(ex));
     }
 
     /// <summary>
@@ -535,7 +535,7 @@ public sealed partial class RelationshipCascadeSettingMatrixTests
         Task<ServiceProvider> Provider(CancellationToken _)
         {
             calls++;
-            return Task.FromResult(new ServiceCollection()
+            return Task.FromResult(new ServiceCollection().AddEnvironmentConfirmation()
                 .AddSingleton<IMetadataAuthoringService>(env.Service)
                 .AddSingleton(new ResolvedConnectionInfo { Profile = new AuthProfile { Name = "synthetic-only" }, EnvironmentUrl = "https://fixture.example.test" })
                 .BuildServiceProvider());

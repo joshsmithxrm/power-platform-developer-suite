@@ -102,7 +102,6 @@ public class VersionCommandTests
     // Explicit flags keep their meaning.
     [InlineData("1.4.0", "1.4.0,2.0.0-rc.1", UpdateChannel.PreRelease, "Update to 2.0.0-rc.1? [Y/n] ")]
     [InlineData("2.0.0-rc.1", "1.4.0,2.0.0-rc.1,2.0.0-rc.2", UpdateChannel.Stable, "Update to 1.4.0? [Y/n] ")]
-    [Trait("AC", "AC-28")]
     public async Task GetConfirmationPrompt_ConfirmsTargetOnInstalledTrack(
         string installed, string feed, UpdateChannel channel, string expectedPrompt)
     {
@@ -121,7 +120,6 @@ public class VersionCommandTests
     [InlineData("1.4.0", "1.4.0,2.0.0-rc.1")]
     // Nothing newer at all.
     [InlineData("1.4.0", "1.4.0")]
-    [Trait("AC", "AC-28")]
     public async Task GetConfirmationPrompt_StableInstallWithOnlyPreReleaseNewer_IsUpToDate(
         string installed, string feed)
     {

@@ -13,6 +13,7 @@ using PPDS.Migration.Import.Handlers;
 using PPDS.Migration.Models;
 using PPDS.Migration.Progress;
 using PPDS.Migration.Tests.Analysis;
+using PPDS.Tests.Shared;
 using Xunit;
 
 namespace PPDS.Migration.Tests.Import;
@@ -47,6 +48,7 @@ public class UnresolvedLookupTests
     public UnresolvedLookupTests()
     {
         _pool.Setup(p => p.Statistics).Returns(new PoolStatistics());
+        _pool.AnswerTableTypes();
 
         _schemaValidator
             .Setup(v => v.LoadTargetFieldMetadataAsync(
@@ -334,10 +336,11 @@ public class UnresolvedLookupTests
     public async Task Summary_CountsAffectedRowsButKeepsTheStopDiagnostic(bool continueOnError, bool earlierFailure)
     {
         if (earlierFailure) FailEntityPhaseWriteOf(_c);
-        var failedRows = earlierFailure ? 2 : 1;
+        // The row with the unresolved lookup was written, so it is incomplete. Only the earlier one failed.
+        var failedRows = earlierFailure ? 1 : 0;
         // An import that already stopped at the earlier failure reports the waiting row without a second stop.
         var stops = continueOnError || earlierFailure ? 0 : 1;
-        var loggedLines = failedRows + stops;
+        var loggedLines = failedRows + 1 + stops;
         var dir = Directory.CreateTempSubdirectory();
         try
         {
@@ -367,9 +370,10 @@ public class UnresolvedLookupTests
 
             using var summary = System.Text.Json.JsonDocument.Parse(File.ReadAllText(path + ".summary.json"));
             Assert.Equal(failedRows, summary.RootElement.GetProperty("recordsFailed").GetInt32());
+            Assert.Equal(1, summary.RootElement.GetProperty("recordsIncomplete").GetInt32());
             // Without ContinueOnError an earlier failure means that the lead table is not started.
             var leadRow = earlierFailure && !continueOnError ? "Not attempted: 1" : "Unconfirmed: 1 (verify before retrying)";
-            Assert.EndsWith($"Failed: {failedRows}, {leadRow}", File.ReadLines(path + ".progress.log").Last());
+            Assert.EndsWith($"Failed: {failedRows}, Incomplete: 1, {leadRow}", File.ReadLines(path + ".progress.log").Last());
         }
         finally
         {

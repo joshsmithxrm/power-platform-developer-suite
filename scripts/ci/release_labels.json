@@ -4,11 +4,6 @@
       "name": "release:minor",
       "color": "5319E7",
       "description": "Milestone is ready for a coordinated minor release"
-    },
-    {
-      "name": "release:extension-corelease",
-      "color": "BFD4F2",
-      "description": "A Cli-v* release shipped without an Extension bundled-CLI refresh"
     }
   ]
 }

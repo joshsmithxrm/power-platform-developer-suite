@@ -12,6 +12,15 @@ Container for exported migration data.
 
 ## Members
 
+### Constructors
+
+#### MigrationData()
+
+`MigrationData()`
+
+Documentation summary unavailable. This public member is included from assembly metadata.
+
+
 ### Properties
 
 #### EntityData
@@ -25,7 +34,8 @@ Key is entity logical name, value is the list of records.
 
 `DateTime ExportedAt { get; set; }`
 
-Gets or sets the export timestamp.
+Gets or sets the export timestamp in UTC, or `default` when it is not known. An import moves dates with a
+relative `PPDS.Migration.Models.DateMode` by the time since then, and refuses to start when it needs it and has none.
 
 #### FileData
 
@@ -58,4 +68,3 @@ Gets or sets the source environment URL.
 `int TotalRecordCount { get; }`
 
 Gets the total record count across all entities.
-

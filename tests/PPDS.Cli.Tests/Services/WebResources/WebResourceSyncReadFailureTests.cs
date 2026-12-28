@@ -4,6 +4,7 @@ using Microsoft.Xrm.Sdk;
 using Microsoft.Xrm.Sdk.Messages;
 using Microsoft.Xrm.Sdk.Query;
 using Moq;
+using PPDS.Cli.Infrastructure.Errors;
 using PPDS.Cli.Services.Solutions;
 using PPDS.Cli.Services.WebResources;
 using PPDS.Cli.Tests.Services.Shared;
@@ -37,6 +38,7 @@ public sealed class WebResourceSyncReadFailureTests : IDisposable
     private Exception? _modifiedOnReadFailure;
     private string? _modifiedOnIncompleteReply;
     private Exception? _metadataReadFailure;
+    private Exception? _listFailure;
     private bool _goneFromServer;
 
     public WebResourceSyncReadFailureTests()
@@ -75,10 +77,23 @@ public sealed class WebResourceSyncReadFailureTests : IDisposable
         "missing privilege (PrivilegeDenied fault)",
         "sign-in expired (pooled client)",
         "connection: HTTP request failed",
+        "connection: no token, network error hidden",
         "timeout",
         "timeout: HTTP request cancelled by its own timer",
         "other Dataverse fault",
     };
+
+    [Theory]
+    [MemberData(nameof(Kinds))]
+    public async Task Pull_FailedList_SaysWhatCouldNotBeRead_AndCreatesNothing(string kind)
+    {
+        _listFailure = WebResourceContentReadFailureTests.Make(kind);
+
+        var error = await Assert.ThrowsAnyAsync<PpdsException>(() => _sync.PullAsync(PullOpts(), null));
+
+        Assert.Contains("the list of web resources", error.UserMessage);
+        Assert.Empty(Directory.GetFileSystemEntries(_folder));
+    }
 
     [Theory]
     [MemberData(nameof(Kinds))]
@@ -171,7 +186,7 @@ public sealed class WebResourceSyncReadFailureTests : IDisposable
                 break;
         }
 
-        // --force: the pull would overwrite the file if the read succeeded.
+        // --overwrite: the pull would overwrite the file if the read succeeded.
         var result = await _sync.PullAsync(PullOpts(force: true), null);
 
         Assert.Equal(Name, Assert.Single(result.Errors).Name);
@@ -180,6 +195,23 @@ public sealed class WebResourceSyncReadFailureTests : IDisposable
         var trackedAfter = (await WebResourceTrackingFile.ReadAsync(_folder, CancellationToken.None))!.Resources[Name];
         Assert.Equal(trackedBefore, trackedAfter);
         VerifyNoWrite();
+    }
+
+    /// <summary>#2534: the file held replacement characters and the pull reported success.</summary>
+    [Fact]
+    public async Task Pull_DraftThatIsNotUtf8_IsAnError_AndCreatesNoLocalFile()
+    {
+        var draft = Draft(string.Empty);
+        ((Entity)draft.Results["Entity"])[WebResource.Fields.Content] = Convert.ToBase64String(System.Text.Encoding.Latin1.GetBytes("alert('Größe');"));
+        _client.Setup(c => c.ExecuteAsync(It.IsAny<RetrieveUnpublishedRequest>(), It.IsAny<CancellationToken>())).ReturnsAsync(draft);
+
+        var result = await _sync.PullAsync(PullOpts(), null);
+
+        var error = Assert.Single(result.Errors);
+        Assert.Equal(Name, error.Name);
+        Assert.Contains("not valid UTF-8 text", error.Error);
+        Assert.Empty(result.Pulled);
+        Assert.False(File.Exists(LocalFile));
     }
 
     [Fact]
@@ -294,22 +326,31 @@ public sealed class WebResourceSyncReadFailureTests : IDisposable
         await PullThenEditAsync();
         _metadataReadFailure = WebResourceContentReadFailureTests.Make(kind);
 
-        // The metadata read UpdateContentAsync makes is outside this change: a failure becomes a per-resource error,
-        // except that an HTTP timeout may instead surface as a cancellation that stops the push. Either way nothing
-        // is written. Any other exception fails the test.
-        try
-        {
-            var result = await _sync.PushAsync(PushOpts(overwriteConflicts: true), null);
+        var result = await _sync.PushAsync(PushOpts(overwriteConflicts: true), null);
 
-            Assert.NotNull(result);
-            Assert.Contains(result.Errors, e => e.Name == Name);
-            Assert.Empty(result.Pushed);
-            VerifyNoWrite();
-        }
-        catch (OperationCanceledException) when (kind == "timeout: HTTP request cancelled by its own timer")
-        {
-            VerifyNoWrite();
-        }
+        var error = Assert.Single(result.Errors);
+        Assert.Equal(Name, error.Name);
+        Assert.Contains("the web resource", error.Error);
+        Assert.Empty(result.Pushed);
+        VerifyNoWrite();
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Push_FailedUpload_SaysWhenTheChangeMayHaveBeenMade(bool unanswered)
+    {
+        await PullThenEditAsync();
+        var failure = new TimeoutException("no answer");
+        // The pooled client sets this on a write that Dataverse did not answer.
+        if (unanswered) failure.Data[ExceptionMapper.WriteNotAnsweredKey] = true;
+        _client.Setup(c => c.UpdateAsync(It.IsAny<Entity>(), It.IsAny<CancellationToken>())).ThrowsAsync(failure);
+
+        var result = await _sync.PushAsync(PushOpts(overwriteConflicts: true), null);
+
+        var error = Assert.Single(result.Errors);
+        Assert.StartsWith("no answer", error.Error);
+        Assert.Equal(unanswered, error.Error.Contains("may have been made", StringComparison.Ordinal));
     }
 
     [Fact]
@@ -397,6 +438,7 @@ public sealed class WebResourceSyncReadFailureTests : IDisposable
         }
 
         // ListAsync.
+        if (_listFailure is { } listFailure) throw listFailure;
         return new EntityCollection([Row()]);
     }
 

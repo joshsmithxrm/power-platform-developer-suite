@@ -12,6 +12,7 @@ using System.Text.Json.Serialization;
 using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.Extensions.Logging;
+using PPDS.Internal;
 
 namespace PPDS.Auth.Profiles;
 
@@ -441,6 +442,7 @@ public sealed class ProfileStore : IDisposable
                 return false;
             }
 
+            RefuseNewerFile(current);
             RefuseAmbiguousFile(current);
             var before = ToObject(Serialize(fresh));
             updateAction(profile);
@@ -930,7 +932,7 @@ public sealed class ProfileStore : IDisposable
             _logger?.LogError(ex, "Failed to delete v1 profile file: {FilePath}", _filePath);
             throw new InvalidOperationException(
                 $"Failed to migrate from v1 profile schema. Please manually delete '{_filePath}' and re-authenticate.",
-                ex);
+                ex) { Data = { [ErrorCodeData.Key] = "Validation.ProfilesFileInvalid" } };
         }
     }
 
@@ -950,6 +952,8 @@ public sealed class ProfileStore : IDisposable
         {
             _logger?.LogWarning("Replacing v1 profile schema at '{FilePath}' with schema v2.", _filePath);
         }
+
+        RefuseNewerFile(current);
 
         // Ensure version is set correctly
         collection.Version = CurrentVersion;
@@ -1026,6 +1030,16 @@ public sealed class ProfileStore : IDisposable
             .Where(g => g.Count() > 1)
             .Select(g => (int?)g.Key)
             .Min();
+
+    /// <summary>
+    /// Refuses a change onto a file that a newer PPDS wrote. This version can read it, but a save would drop every field
+    /// it does not know and mark the file as its own version.
+    /// </summary>
+    private void RefuseNewerFile(FileRead current)
+    {
+        if (current.Collection is { Version: > CurrentVersion } newer)
+            throw ProfilesFileException.Newer(_filePath, newer.Version);
+    }
 
     /// <summary>
     /// Refuses a change onto a file in which two profiles have one index, because a profile is found again by its index.

@@ -8,7 +8,7 @@ namespace PPDS.Cli.Infrastructure.InputRules;
 /// <c>0x</c> inside a block is read as hex digits (so <c>+ccccccc-…</c> becomes <c>0ccccccc-…</c>, a different record),
 /// even in its exact "D" mode. So the characters decide, never the parser.
 /// </summary>
-internal static class RecordIdText
+public static class RecordIdText
 {
     /// <summary>
     /// The rule, as stated in option help and refusals: 36 characters, hexadecimal digits (either case) with hyphens at

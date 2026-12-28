@@ -20,7 +20,7 @@ public static class CleanCommand
     internal static Command Create(Func<CancellationToken, Task<ServiceProvider>>? serviceProviderFactory,
         Func<string, CancellationToken, Task<byte[]>>? packageContentReader = null, IOutputWriter? outputWriter = null)
     {
-        var configOption = new Option<FileInfo>("--config", "-c")
+        var configOption = new Option<FileInfo>("--config")
         {
             Description = "Path to registrations.json",
             Required = true
@@ -36,12 +36,13 @@ public static class CleanCommand
             "Remove registrations that are not in the configuration. Version 1.0/missing: delete orphaned steps and " +
             "now-empty unconfigured types. Version 2.0: delete only owned images not listed on configured steps (every " +
             "configured step needs an explicit images list); steps and types are never deleted, and orphaned steps stay " +
-            "drift (deploy verification exits 1) until removed with 'ppds plugins unregister step <step-id>' (add --force if it has images). " +
+            "drift (deploy verification exits 1) until removed with 'ppds plugins unregister step <step-id>' (add --cascade if it has images). " +
             "Secure configuration of configured steps is never read or changed; version 1.0 removes an orphaned step's " +
             "secure configuration record together with that step.")
         {
             configOption,
             PluginsCommandGroup.ProfileOption,
+            EnvironmentConfirmation.Option,
             PluginsCommandGroup.EnvironmentOption,
             dryRunOption
         };
@@ -81,7 +82,7 @@ public static class CleanCommand
         try
         {
             // Load configuration
-            var configJson = await File.ReadAllTextAsync(configFile.FullName, cancellationToken);
+            var configJson = await TextFile.ReadAsync(configFile.FullName, cancellationToken);
             var config = PluginRegistrationJson.Deserialize(configJson);
 
             if (config?.Assemblies == null || config.Assemblies.Count == 0)
@@ -113,6 +114,8 @@ public static class CleanCommand
                 globalOptions.Debug,
                 ProfileServiceFactory.DefaultDeviceCodeCallback,
                 cancellationToken) : await serviceProviderFactory(cancellationToken);
+            if (!dryRun)
+                await EnvironmentConfirmation.EnsureAsync(serviceProvider, "plugins.clean", globalOptions, cancellationToken);
 
             var registrationService = serviceProvider.GetRequiredService<IPluginRegistrationService>();
             var packages = new Dictionary<string, PluginPackageResolution>(StringComparer.OrdinalIgnoreCase);
@@ -313,6 +316,17 @@ public static class CleanCommand
 
         var orphanStepIds = matches.Where(m => m.IsOrphaned).Select(m => m.Env!.Id).ToHashSet();
 
+        // The file keeps a type that has configured steps, is in allTypeNames or handles a configured Custom API
+        // (the step Dataverse adds for such an API is hidden, so the type looks empty here).
+        bool IsInFile(PluginTypeInfo type) =>
+            assemblyConfig.Types.Any(t => t.TypeName == type.TypeName && t.Steps.Count > 0) ||
+            assemblyConfig.AllTypeNames.Contains(type.TypeName) ||
+            (assemblyConfig.CustomApis ?? []).Concat(rootCustomApis ?? []).Any(api => api.PluginTypeName == type.TypeName);
+
+        // Read before the first delete, so that a failure here leaves everything as it was.
+        var dataProviders = existingTypes.All(IsInFile) ? new Dictionary<Guid, string>()
+            : await service.ListDataProvidersByPluginTypeAsync(cancellationToken);
+
         foreach (var existingType in existingTypes)
         {
             cancellationToken.ThrowIfCancellationRequested();
@@ -347,17 +361,7 @@ public static class CleanCommand
                 }
             }
 
-            // Check if type is orphaned (no configured steps, not in allTypeNames and handles no configured
-            // Custom API; the step Dataverse adds for such an API is hidden, so the type looks empty here)
-            var typeHasConfiguredSteps = assemblyConfig.Types
-                .Any(t => t.TypeName == existingType.TypeName && t.Steps.Count > 0);
-
-            var typeInAllTypeNames = assemblyConfig.AllTypeNames.Contains(existingType.TypeName);
-
-            var typeHandlesCustomApi = (assemblyConfig.CustomApis ?? []).Concat(rootCustomApis ?? [])
-                .Any(api => api.PluginTypeName == existingType.TypeName);
-
-            if (!typeHasConfiguredSteps && !typeInAllTypeNames && !typeHandlesCustomApi)
+            if (!IsInFile(existingType))
             {
                 // Calculate remaining steps in memory instead of re-querying
                 var remainingStepsCount = steps.Count - orphanedStepsInType.Count;
@@ -367,6 +371,12 @@ public static class CleanCommand
                 {
                     Warn($"Type {existingType.TypeName} is not in the file, but it is kept because it has the hidden step \"{hidden.Name}\" ({hidden.Id}). " +
                         "Dataverse makes such a step for each Custom API. Remove the Custom API or the step first to delete the type.");
+                }
+                else if (remainingStepsCount == 0 && dataProviders.TryGetValue(existingType.Id, out var providers))
+                {
+                    // Dataverse would delete a type that belongs to a package, and leave the data provider pointing at nothing (GH #2273).
+                    Warn($"Type {existingType.TypeName} is not in the file, but it is kept because the data provider {providers} uses it. " +
+                        "Remove that data provider or give it another type first to delete the type.");
                 }
                 else if (remainingStepsCount == 0)
                 {

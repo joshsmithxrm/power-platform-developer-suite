@@ -3,7 +3,7 @@ import * as vscode from 'vscode';
 import type { DaemonClient } from '../daemonClient.js';
 import type { EnvironmentTreeItem } from '../views/profileTreeView.js';
 import { showErrorWithReport } from '../utils/errorNotify.js';
-import { profileSelector } from '../utils/profileSelector.js';
+import { selectorLabel, selects } from '../utils/profileSelector.js';
 
 type EnvironmentNode = Pick<EnvironmentTreeItem, 'envUrl' | 'envDisplayName' | 'profileName'>;
 
@@ -29,7 +29,7 @@ async function isActiveConnection(daemonClient: DaemonClient, item: EnvironmentN
     if (!item?.profileName) return true;
     const list = await daemonClient.authList();
     const active = list.profiles.find(p => p.isActive);
-    return active !== undefined && profileSelector(active) === item.profileName;
+    return active !== undefined && selects(item.profileName, active);
 }
 
 /**
@@ -69,7 +69,7 @@ export function registerEnvironmentDetailsCommand(
                     await showDetails([
                         `Environment: ${item?.envDisplayName ?? targetUrl}`,
                         `URL: ${targetUrl}`,
-                        ...(item?.profileName ? [`Profile: ${item.profileName}`] : []),
+                        ...(item?.profileName ? [`Profile: ${selectorLabel(item.profileName)}`] : []),
                         '',
                         'Full details (version, org ID, user) are only available for the active profile\'s environment.',
                     ]);

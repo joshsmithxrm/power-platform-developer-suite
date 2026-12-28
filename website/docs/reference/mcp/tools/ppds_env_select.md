@@ -2,13 +2,13 @@
 
 # ppds_env_select
 
-Select a Dataverse environment for subsequent queries. You can specify the environment by URL (e.g., 'https://contoso.crm.dynamics.com'), display name (e.g., 'Contoso Production'), or unique name. All subsequent ppds tools will use this environment.
+Select a Dataverse environment for subsequent queries. Name the environment exactly (any case) by URL (e.g., 'https://contoso.crm.dynamics.com'), host, display name (e.g., 'Contoso Production'), unique name, URL name or ID; part of a name or URL is refused, and so is a name more than one environment carries. All subsequent ppds tools will use this environment.
 
 ## Input schema
 
 | Name | Type | Required | Description |
 |------|------|----------|-------------|
-| environment | `String` | yes | Environment URL, display name, or unique name |
+| environment | `String` | yes | Exact environment URL, host, display name, unique name, URL name or ID |
 
 ## Output
 

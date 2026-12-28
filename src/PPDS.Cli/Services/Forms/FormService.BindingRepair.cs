@@ -5,6 +5,7 @@ using PPDS.Cli.Infrastructure.Errors;
 using PPDS.Cli.Infrastructure.Progress;
 using PPDS.Cli.Services.Environment;
 using PPDS.Dataverse.Resilience;
+using PPDS.Internal;
 
 namespace PPDS.Cli.Services.Forms;
 
@@ -18,7 +19,7 @@ public sealed partial class FormService
         if (request.DryRun && (request.Publish || request.SolutionUniqueName is not null))
             throw new PpdsValidationException("DryRun", "A dry run cannot be combined with publication or solution association (--publish / --solution).");
 
-        // A dry run plans only: like MCP draft dry runs it needs no acknowledgement and makes no request that writes.
+        // A dry run plans only: it needs no acknowledgement and makes no request that writes.
         // A target it was given must still match, so a dry run never silently reports on a different environment.
         if (request.DryRun)
             RequireMatchingTarget(request.ConfirmEnvironment);
@@ -50,7 +51,7 @@ public sealed partial class FormService
             languageCode = await _language.GetBaseLanguageAsync(ct);
             plan = FormXmlEditor.PlanBindingRepair(formXmlStr!, columnNames, languageCode);
             // Validated once, on every path, so a dry run surfaces what the write would reject.
-            FormXmlValidator.Validate(XDocument.Parse(plan.RepairedXml));
+            ReportWarnings(FormXmlValidator.Validate(XDocument.Parse(plan.RepairedXml)), reporter);
             ct.ThrowIfCancellationRequested();
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
@@ -126,9 +127,9 @@ public sealed partial class FormService
         }
         catch (Exception ex)
         {
-            var code = Classify(ex, ct, fallbackCode);
-            // A timeout or cancellation after the request was sent leaves that step's outcome unknown, as for the update.
-            var unknown = ex is OperationCanceledException or TimeoutException || code == ErrorCodes.Connection.Timeout;
+            // Without an answer to the request that step's outcome is unknown, as for the update.
+            var unknown = WriteTransport.IsUnanswered(ex);
+            var code = unknown ? ErrorCodes.Operation.WriteNotConfirmed : Classify(ex, ct, fallbackCode);
             var what = unknown
                 ? $"did not complete and its outcome is unknown ({Describe(ex, ct)})"
                 : $"failed: {Describe(ex, ct)}";
@@ -144,7 +145,7 @@ public sealed partial class FormService
                 $"Dataverse rejected the update of form '{resolvedName}' ({DescribeFault(ex)}); this request did not change the form. " +
                 "No solution association or publication was attempted.", ex);
 
-        return new PpdsException(Classify(ex, ct, FormErrorCodes.RepairWriteOutcomeUnknown),
+        return new PpdsException(WriteTransport.IsUnanswered(ex) ? FormErrorCodes.RepairWriteOutcomeUnknown : Classify(ex, ct, FormErrorCodes.RepairWriteOutcomeUnknown),
             $"The update of form '{resolvedName}' did not complete and its outcome is unknown: it may or may not have been applied " +
             $"({Describe(ex, ct)}). No solution association or publication was attempted; run 'ppds forms repair-bindings --dry-run' " +
             "to see the form's current state.", ex);
@@ -162,7 +163,7 @@ public sealed partial class FormService
         OperationCanceledException => ErrorCodes.Connection.Timeout,
         FaultException<OrganizationServiceFault> fault when ServiceProtectionFaultCodes.Contains(fault.Detail?.ErrorCode ?? 0)
             => ErrorCodes.Connection.Throttled,
-        _ => ExceptionMapper.Map(ex).Code is var code && code != ErrorCodes.Operation.Internal ? code : fallback
+        _ => ExceptionMapper.Map(ex).Code is var code && code is not (ErrorCodes.Operation.Internal or ErrorCodes.External.DataverseRefused or ErrorCodes.External.MissingPrivilege) ? code : fallback
     };
 
     /// <summary>The exception's message, except that a cancellation the caller did not request is described as such.</summary>

@@ -5,15 +5,15 @@ Usage:
   ppds users list [options]
 
 Options:
-  --filter <filter>                  Filter by name, email, or domain
-  --include-disabled                 Include disabled users
-  -t, --top <top>                    Maximum number of results [default: 100]
-  -p, --profile <profile>            Authentication profile to use
-  -e, --environment <environment>    Target environment (name, URL, or ID)
-  -q, --quiet                        Show only warnings and errors
-  -v, --verbose                      Show detailed output including debug messages
-  --debug                            Show trace-level diagnostic output
-  --correlation-id <correlation-id>  Correlation ID for distributed tracing
-  -f, --output-format <Text|Json>    Output format [default: Text]
-  -?, -h, --help                     Show help and usage information
+  --filter <filter>                      Filter by name, email, or domain
+  --include-disabled                     Include disabled users
+  --top <top>                            Maximum number of results [default: 100]
+  -p, --profile <profile>                Authentication profile to use
+  -e, -env, --environment <environment>  Target environment (name, URL, or ID)
+  -q, --quiet                            Show only warnings and errors
+  -v, --verbose                          Show detailed output including debug messages
+  --debug                                Show trace-level diagnostic output
+  --correlation-id <correlation-id>      Correlation ID for distributed tracing
+  -f, --output-format <Text|Json>        Output format [default: Text]
+  -?, -h, --help                         Show help and usage information
 

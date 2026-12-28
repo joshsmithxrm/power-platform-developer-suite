@@ -2,6 +2,7 @@ using System;
 using System.Threading;
 using System.Threading.Tasks;
 using PPDS.Auth.Profiles;
+using PPDS.Internal;
 
 namespace PPDS.Auth.Credentials;
 
@@ -147,7 +148,7 @@ public static class CredentialProviderFactory
 
         throw new InvalidOperationException(
             $"No client secret found for application '{profile.ApplicationId}'. " +
-            $"Set {SpnSecretEnvVar} environment variable or create a profile with 'ppds auth create'.");
+            $"Set {SpnSecretEnvVar} environment variable or create a profile with 'ppds auth create'.") { Data = { [ErrorCodeData.Key] = "Auth.InvalidCredentials" } };
     }
 
     private static ICredentialProvider CreateClientSecretProviderSync(AuthProfile profile, string? envSecret)
@@ -160,7 +161,7 @@ public static class CredentialProviderFactory
 
         throw new InvalidOperationException(
             $"No client secret found for application '{profile.ApplicationId}'. " +
-            $"Set {SpnSecretEnvVar} environment variable or use CreateAsync with a credential store.");
+            $"Set {SpnSecretEnvVar} environment variable or use CreateAsync with a credential store.") { Data = { [ErrorCodeData.Key] = "Auth.InvalidCredentials" } };
     }
 
     private static async Task<ICredentialProvider> CreateCertificateFileProviderAsync(
@@ -201,7 +202,7 @@ public static class CredentialProviderFactory
         {
             throw new InvalidOperationException(
                 $"No password found for user '{profile.Username}'. " +
-                "Create a profile with 'ppds auth create'.");
+                "Create a profile with 'ppds auth create'.") { Data = { [ErrorCodeData.Key] = "Auth.InvalidCredentials" } };
         }
 
         return new UsernamePasswordCredentialProvider(

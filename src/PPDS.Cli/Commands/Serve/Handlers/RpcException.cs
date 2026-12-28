@@ -127,6 +127,12 @@ public class RpcErrorData
     public string? ResourceId { get; set; }
 
     /// <summary>
+    /// The environment that a write needs confirmed, with <c>Environment.ConfirmationRequired</c>. Nothing was written.
+    /// </summary>
+    [JsonPropertyName("protectedEnvironment")]
+    public ProtectedEnvironmentDto? ProtectedEnvironment { get; set; }
+
+    /// <summary>
     /// Optional structured diagnostics for parse errors (from <see cref="QueryParseException"/>).
     /// </summary>
     [JsonPropertyName("diagnostics")]
@@ -147,18 +153,17 @@ public class RpcValidationError
     public string Message { get; set; } = "";
 }
 
-/// <summary>
-/// Extended error data for DML safety violations.
-/// Includes flags that the TypeScript client can use for programmatic flow control
-/// (e.g., showing a confirmation dialog or blocking execution outright).
-/// </summary>
-public sealed class DmlSafetyErrorData : RpcErrorData
+/// <summary>The environment that a refused write was for.</summary>
+public class ProtectedEnvironmentDto
 {
-    /// <summary>Whether the DML operation is blocked outright (e.g., DELETE without WHERE).</summary>
-    [JsonPropertyName("dmlBlocked")]
-    public bool DmlBlocked { get; init; }
+    /// <summary>The address, as <c>confirmEnvironment</c> takes it.</summary>
+    [JsonPropertyName("url")]
+    public string Url { get; set; } = "";
 
-    /// <summary>Whether the DML operation requires user confirmation before execution.</summary>
-    [JsonPropertyName("dmlConfirmationRequired")]
-    public bool DmlConfirmationRequired { get; init; }
+    /// <summary>
+    /// The saved type, or else the type that Dataverse reports, in its words. Null when neither is known: the environment
+    /// is then treated as Production.
+    /// </summary>
+    [JsonPropertyName("type")]
+    public string? Type { get; set; }
 }

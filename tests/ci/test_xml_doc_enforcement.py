@@ -2,7 +2,7 @@
 
 The compiler's CS1591 enforces it: `.editorconfig` raises it to error for the
 library sources and a later `[**/Generated/**.cs]` section turns it off for
-generated code. See specs/docs-generation.md (AC-01, AC-06).
+generated code.
 """
 from pathlib import Path
 import re

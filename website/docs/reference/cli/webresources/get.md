@@ -7,7 +7,7 @@ Get web resource content
 ## Usage
 
 ```
-ppds webresources get [options]
+ppds webresources get <name> [options]
 ```
 
 ## Arguments
@@ -23,7 +23,7 @@ ppds webresources get [options]
 | `--correlation-id` |  | `string` |  | Correlation ID for distributed tracing |
 | `--debug` |  | `bool` |  | Show trace-level diagnostic output |
 | `--environment` | `-e` | `string` |  | Override the environment URL. Takes precedence over profile's bound environment. |
-| `--output` | `-o` | `string` |  | Write content to file instead of stdout |
+| `--output` | `-o` | `string` |  | Write content to file instead of stdout. With JSON output the result then has the path, not the content |
 | `--output-format` | `-f` | `OutputFormat` |  | Output format |
 | `--profile` | `-p` | `string` |  | Authentication profile name |
 | `--quiet` | `-q` | `bool` |  | Show only warnings and errors |

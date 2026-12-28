@@ -38,6 +38,7 @@ public static class AssignCommand
             userOption,
             RolesCommandGroup.BusinessUnitOption,
             RolesCommandGroup.ProfileOption,
+            EnvironmentConfirmation.Option,
             RolesCommandGroup.EnvironmentOption
         };
 
@@ -81,6 +82,7 @@ public static class AssignCommand
                     ProfileServiceFactory.DefaultDeviceCodeCallback,
                     cancellationToken)
                 : await providerFactory(profile, environment, globalOptions, cancellationToken);
+            await EnvironmentConfirmation.EnsureAsync(serviceProvider, "roles.assign", globalOptions, cancellationToken);
 
             var roleService = serviceProvider.GetRequiredService<IRoleService>();
             var userService = serviceProvider.GetRequiredService<IUserService>();

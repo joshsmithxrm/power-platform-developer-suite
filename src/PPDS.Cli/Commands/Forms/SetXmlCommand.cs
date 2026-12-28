@@ -110,7 +110,7 @@ public static class SetXmlCommand
                 throw new PpdsException(ErrorCodes.Validation.FileNotFound, $"File not found: {xmlPath}");
             }
 
-            var xml = await File.ReadAllTextAsync(xmlPath, cancellationToken);
+            var xml = await TextFile.ReadAsync(xmlPath, cancellationToken);
 
             await using var serviceProvider = providerFactory is null
                 ? await ProfileServiceFactory.CreateFromProfilesAsync(
@@ -133,7 +133,8 @@ public static class SetXmlCommand
             }
 
             var request = new SetFormXmlRequest(entity, form, xml, solution, publish);
-            await formService.SetFormXmlAsync(request, reporter: null, cancellationToken);
+            var warnings = new FormWarnings();
+            await formService.SetFormXmlAsync(request, warnings, cancellationToken);
 
             if (globalOptions.IsJsonMode)
             {
@@ -141,7 +142,8 @@ public static class SetXmlCommand
                 {
                     Entity = entity,
                     Form = form,
-                    Message = "Form XML updated successfully."
+                    Message = "Form XML updated successfully.",
+                    Warnings = warnings.ForJson
                 });
             }
             else
@@ -171,6 +173,9 @@ public static class SetXmlCommand
 
         [JsonPropertyName("message")]
         public string Message { get; set; } = string.Empty;
+
+        [JsonPropertyName("warnings")]
+        public IReadOnlyList<string>? Warnings { get; set; }
     }
 
     #endregion

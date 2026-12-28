@@ -100,7 +100,7 @@ public sealed class TextOutputWriter : IOutputWriter
         var successCount = resultsList.Count(r => r.Success);
         var failureCount = resultsList.Count(r => !r.Success);
 
-        WriteWithColor(ConsoleColor.Yellow, Console.Out, $"Partial success: {successCount} succeeded, {failureCount} failed");
+        WriteWithColor(ConsoleColor.Yellow, Console.Error, $"Partial success: {successCount} succeeded, {failureCount} failed");
 
         var failures = resultsList.Where(r => !r.Success).ToList();
         if (failures.Count > 0)
@@ -121,7 +121,6 @@ public sealed class TextOutputWriter : IOutputWriter
 
         if (data != null)
         {
-            Console.WriteLine();
             WriteData(data);
         }
     }
@@ -135,7 +134,7 @@ public sealed class TextOutputWriter : IOutputWriter
     /// <inheritdoc />
     public void WriteWarning(string message)
     {
-        WriteWithColor(ConsoleColor.Yellow, Console.Out, $"Warning: {message}");
+        WriteWithColor(ConsoleColor.Yellow, Console.Error, $"Warning: {message}");
     }
 
     private void WriteData<T>(T data)

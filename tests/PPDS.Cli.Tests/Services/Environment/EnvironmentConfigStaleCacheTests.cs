@@ -66,7 +66,7 @@ public sealed class EnvironmentConfigStaleCacheTests : IDisposable
         var config = await _daemonStore.GetConfigAsync(Url);
 
         config!.Type.Should().Be(EnvironmentType.Production);
-        WriteProtectionResolver.ResolveForSqlDml(config).Should().Be(ProtectionLevel.Production);
+        WriteProtectionResolver.ResolveForConfirmation(config).Should().Be(ProtectionLevel.Production);
         (await new EnvironmentConfigService(_daemonStore).GetConfigAsync(Url))!.Type.Should().Be(EnvironmentType.Production);
     }
 
@@ -95,7 +95,7 @@ public sealed class EnvironmentConfigStaleCacheTests : IDisposable
         var state = await FileStateAsync(Url);
         state!.Type.Should().Be(EnvironmentType.Production);
         state.Profiles.Should().Contain("profile");
-        WriteProtectionResolver.ResolveForSqlDml(state).Should().Be(ProtectionLevel.Production);
+        WriteProtectionResolver.ResolveForConfirmation(state).Should().Be(ProtectionLevel.Production);
     }
 
     [Fact]

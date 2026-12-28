@@ -12,6 +12,15 @@ Result of initializing a seed connection for a pool source.
 
 ## Members
 
+### Constructors
+
+#### SeedInitializationResult()
+
+`SeedInitializationResult()`
+
+Documentation summary unavailable. This public member is included from assembly metadata.
+
+
 ### Properties
 
 #### ConnectionName
@@ -50,4 +59,3 @@ Gets the root cause category of the failure.
 `bool Success { get; set; }`
 
 Gets a value indicating whether the seed was initialized successfully.
-

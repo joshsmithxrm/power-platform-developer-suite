@@ -22,7 +22,7 @@ public sealed class PropagateCancellationAnalyzer : DiagnosticAnalyzer
         isEnabledByDefault: true,
         description: "Async methods that accept a CancellationToken must pass it to all downstream " +
                      "async calls that support cancellation. Dropping the token makes the operation " +
-                     "uncancellable. See Constitution R2.");
+                     "uncancellable. See AGENTS.md.");
 
     public override ImmutableArray<DiagnosticDescriptor> SupportedDiagnostics =>
         ImmutableArray.Create(Rule);

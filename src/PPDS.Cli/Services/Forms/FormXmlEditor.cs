@@ -76,8 +76,9 @@ internal static partial class FormXmlEditor
             // Collect sections from ALL current columns (not just the first) and
             // move them into the first column of the new layout — otherwise a tab
             // that already had sections in columns 2/3 would silently lose them.
+            // The number that the tab already has changes nothing: sections and column widths stay as they are.
             var columns = tab.Element("columns");
-            if (columns is not null)
+            if (columns is not null && columns.Elements("column").Count() != request.Columns.Value)
             {
                 var preserved = columns.Descendants("section")
                     .Select(s => new XElement(s))
@@ -101,7 +102,15 @@ internal static partial class FormXmlEditor
 
     // ── Sections ──────────────────────────────────────────────────────────
 
+    // XDocument-returning form of AddSectionElement, kept for the existing editor tests' fluent style.
     internal static XDocument AddSection(XDocument formXml, AddSectionRequest request, int languageCode)
+    {
+        AddSectionElement(formXml, request, languageCode);
+        return formXml;
+    }
+
+    /// <summary>Appends a new section to the first column of the tab and returns the section.</summary>
+    internal static XElement AddSectionElement(XDocument formXml, AddSectionRequest request, int languageCode)
     {
         var tab = RequireTab(formXml, request.TabLabel, languageCode);
         var column = tab.Element("columns")?.Element("column")
@@ -131,13 +140,13 @@ internal static partial class FormXmlEditor
             new XAttribute("showlabel", Bool(request.ShowLabel)),
             new XAttribute("visible", Bool(request.Visible)),
             new XAttribute("availableforphone", Bool(request.AvailableOnPhone)),
-            new XAttribute("columns", request.Columns.ToString(CultureInfo.InvariantCulture)),
+            new XAttribute("columns", SectionColumns(request.Columns)),
             new XAttribute("labelid", labelId),
             Labels(request.Label, languageCode),
             new XElement("rows"));
 
         sections.Add(section);
-        return formXml;
+        return section;
     }
 
     internal static XDocument UpdateSection(XDocument formXml, UpdateSectionRequest request, int languageCode)
@@ -154,10 +163,17 @@ internal static partial class FormXmlEditor
         if (request.AvailableOnPhone.HasValue)
             section.SetAttributeValue("availableforphone", Bool(request.AvailableOnPhone.Value));
         if (request.Columns.HasValue)
-            section.SetAttributeValue("columns", request.Columns.Value.ToString(CultureInfo.InvariantCulture));
+            section.SetAttributeValue("columns", SectionColumns(request.Columns.Value));
 
         return formXml;
     }
+
+    /// <summary>The section's <c>columns</c> value as the form designer writes it: one "1" per column.</summary>
+    private static string SectionColumns(int count)
+        => count is >= 1 and <= 4
+            ? new string('1', count)
+            : throw new PpdsException(ErrorCodes.Validation.InvalidValue,
+                $"A section has 1 to 4 columns, not {count.ToString(CultureInfo.InvariantCulture)}.");
 
     internal static XDocument RemoveSection(XDocument formXml, string sectionLabel, int languageCode)
     {
@@ -169,8 +185,12 @@ internal static partial class FormXmlEditor
     // ── Fields ────────────────────────────────────────────────────────────
 
     internal static bool ContainsField(XElement section, string fieldLogicalName)
-        => section.Descendants("control").Any(control => string.Equals(
+        => section.Descendants("control").Any(control => !IsQuickView(control) && string.Equals(
             (string?)control.Attribute("datafieldname"), fieldLogicalName, StringComparison.OrdinalIgnoreCase));
+
+    // A quick view form control names its lookup column in datafieldname, but it is not the field.
+    private static bool IsQuickView(XElement control)
+        => string.Equals((string?)control.Attribute("classid"), ClassIdResolver.QuickViewClassId, StringComparison.OrdinalIgnoreCase);
 
     /// <summary>
     /// Returns the stored <c>datafieldname</c> spelling of a control in the section bound to the field (case-insensitive).
@@ -179,6 +199,7 @@ internal static partial class FormXmlEditor
     internal static string? FindStoredBinding(XElement section, string fieldLogicalName)
     {
         var matches = section.Descendants("control")
+            .Where(control => !IsQuickView(control))
             .Select(control => (string?)control.Attribute("datafieldname"))
             .Where(name => string.Equals(name, fieldLogicalName, StringComparison.OrdinalIgnoreCase))
             .ToList();
@@ -240,7 +261,7 @@ internal static partial class FormXmlEditor
         {
             // Scoped removal: remove the field only from the identified section.
             var control = section.Descendants("control")
-                .FirstOrDefault(c => string.Equals(
+                .FirstOrDefault(c => !IsQuickView(c) && string.Equals(
                     (string?)c.Attribute("datafieldname"), fieldLogicalName,
                     StringComparison.OrdinalIgnoreCase));
             RemoveCellAndPruneRow(control?.Parent);
@@ -318,26 +339,23 @@ internal static partial class FormXmlEditor
 
     internal static XDocument RemoveSubgrid(XDocument formXml, string labelOrName, int languageCode)
     {
-        foreach (var cell in formXml.Descendants("cell").ToList())
-        {
-            var control = cell.Element("control");
-            if (control is null) continue;
-            if (!string.Equals((string?)control.Attribute("classid"), ClassIdResolver.SubgridClassId, StringComparison.OrdinalIgnoreCase)) continue;
+        static string ControlName(XElement cell) => (string?)cell.Element("control")!.Attribute("id") ?? string.Empty;
 
-            var cellLabel = GetLabel(cell, languageCode);
-            var controlId = (string?)control.Attribute("id") ?? string.Empty;
-            var matches = string.Equals(cellLabel, labelOrName, StringComparison.OrdinalIgnoreCase)
-                       || string.Equals(controlId, labelOrName, StringComparison.OrdinalIgnoreCase);
+        var subgrids = formXml.Descendants("cell")
+            .Where(cell => string.Equals((string?)cell.Element("control")?.Attribute("classid"), ClassIdResolver.SubgridClassId, StringComparison.OrdinalIgnoreCase))
+            .ToList();
+        // A control name identifies one sub-grid; labels can repeat, so they only count when no name matches.
+        var matches = subgrids.Where(cell => string.Equals(ControlName(cell), labelOrName, StringComparison.OrdinalIgnoreCase)).ToList();
+        if (matches.Count == 0)
+            matches = subgrids.Where(cell => LabelMatches(cell, labelOrName, languageCode)).ToList();
+        if (matches.Count > 1)
+            throw new PpdsException(FormErrorCodes.AmbiguousElement,
+                $"More than one sub-grid matches '{labelOrName}'. Use its name. Candidates: {string.Join(", ", matches.Select(ControlName))}.");
 
-            if (matches)
-            {
-                // Remove only this cell; drop the row only if it becomes empty so
-                // sibling cells in a multi-column row are preserved.
-                RemoveCellAndPruneRow(cell);
-                return formXml;
-            }
-        }
-
+        // Remove only this cell; drop the row only if it becomes empty so
+        // sibling cells in a multi-column row are preserved.
+        if (matches.Count == 1)
+            RemoveCellAndPruneRow(matches[0]);
         return formXml;
     }
 
@@ -352,10 +370,6 @@ internal static partial class FormXmlEditor
 
     internal static XElement RequireSection(XDocument formXml, string sectionLabelOrId, int languageCode)
         => RequireElement(formXml, "section", sectionLabelOrId, FormErrorCodes.SectionNotFound, languageCode);
-
-    internal static XElement RequireSectionById(XDocument formXml, Guid sectionId)
-        => UniqueElement(formXml.Descendants("section").Where(e => IdMatches(e, sectionId)).ToList(), "section", sectionId.ToString())
-            ?? throw new PpdsException(FormErrorCodes.SectionNotFound, $"Section ID '{sectionId}' not found in form XML.");
 
     private static XElement RequireElement(XDocument formXml, string kind, string selector, string notFoundCode, int languageCode)
     {
@@ -376,7 +390,7 @@ internal static partial class FormXmlEditor
         if (matches.Count > 1)
         {
             var candidates = matches.Select(e => $"{DescribeElement(e, languageCode)} ({(string?)e.Attribute("id")})");
-            throw new PpdsException("Forms.AmbiguousElement",
+            throw new PpdsException(FormErrorCodes.AmbiguousElement,
                 $"More than one {kind} matches '{selector}'. Use its ID. Candidates: {string.Join(", ", candidates)}.");
         }
         return matches.SingleOrDefault();
@@ -387,7 +401,7 @@ internal static partial class FormXmlEditor
         {
             1 => matches[0],
             0 => null,
-            _ => throw new PpdsException("Forms.AmbiguousElement", $"More than one {kind} matches '{selector}'. Use its ID.")
+            _ => throw new PpdsException(FormErrorCodes.AmbiguousElement, $"More than one {kind} matches '{selector}'. Use its ID.")
         };
 
     private static bool IdMatches(XElement element, Guid id)

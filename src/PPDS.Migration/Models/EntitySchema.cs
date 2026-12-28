@@ -63,6 +63,12 @@ namespace PPDS.Migration.Models
         public ImportMode? ImportMode { get; set; }
 
         /// <summary>
+        /// The Configuration Migration Tool's setting "Do not update existing records" (<c>skipupdate</c>). An import warns
+        /// that it does not apply it.
+        /// </summary>
+        internal bool SkipUpdate { get; set; }
+
+        /// <summary>
         /// Gets or sets the FetchXML filter for export (optional).
         /// </summary>
         public string? FetchXmlFilter { get; set; }

@@ -151,14 +151,10 @@ public partial class DataverseMetadataAuthoringService : IMetadataAuthoringServi
             SolutionUniqueName = request.SolutionUniqueName
         };
 
-        CreateEntityResponse response;
-        await using (var client = await GetMetadataClientAsync(ct).ConfigureAwait(false))
-        {
-            response = (CreateEntityResponse)await client.ExecuteAsync(sdkRequest, ct).ConfigureAwait(false);
-        }
-
-        _cacheProvider?.InvalidateEntityList();
-        _cacheProvider?.InvalidateEntity(request.SchemaName.ToLowerInvariant());
+        var response = (CreateEntityResponse)await SendWriteAsync(sdkRequest, new MetadataWrite(
+            $"Creating table '{request.SchemaName}'",
+            "created", "Check whether it exists before trying again.", PublishRequested: request.Publish),
+            () => InvalidateTable(request.SchemaName.ToLowerInvariant()), ct).ConfigureAwait(false);
 
         var created = request.SchemaName.ToLowerInvariant();
         reporter?.ReportPhase("Confirming table labels", created);
@@ -173,7 +169,7 @@ public partial class DataverseMetadataAuthoringService : IMetadataAuthoringServi
             new LabelExpectation<AttributeMetadata>("primary column display name", primaryAttrDisplayName, a => a.DisplayName)).ConfigureAwait(false);
 
         if (request.Publish)
-            await PublishCommittedWriteAsync(created, $"Table '{created}' was created.", tableConfirmed || primaryConfirmed, ct).ConfigureAwait(false);
+            await PublishAfterWriteAsync(created, WithConfirmedLabels($"Table '{created}' was created.", tableConfirmed || primaryConfirmed), ct).ConfigureAwait(false);
 
         reporter?.ReportInfo($"Table '{request.SchemaName}' created successfully.");
         _logger?.LogInformation("Created table {SchemaName} with MetadataId {MetadataId}", request.SchemaName, response.EntityId);
@@ -271,13 +267,10 @@ public partial class DataverseMetadataAuthoringService : IMetadataAuthoringServi
             SolutionUniqueName = request.SolutionUniqueName
         };
 
-        await using (var client = await GetMetadataClientAsync(ct).ConfigureAwait(false))
-        {
-            await client.ExecuteAsync(sdkRequest, ct).ConfigureAwait(false);
-        }
-
-        _cacheProvider?.InvalidateEntityList();
-        _cacheProvider?.InvalidateEntity(request.EntityLogicalName);
+        await SendWriteAsync(sdkRequest, new MetadataWrite(
+            $"Updating table '{request.EntityLogicalName}'",
+            "updated", "Check the table before trying again.", PublishRequested: request.Publish),
+            () => InvalidateTable(request.EntityLogicalName), ct).ConfigureAwait(false);
 
         var labelsConfirmed = false;
         if (labelsRequested)
@@ -291,7 +284,7 @@ public partial class DataverseMetadataAuthoringService : IMetadataAuthoringServi
         }
 
         if (request.Publish)
-            await PublishCommittedWriteAsync(request.EntityLogicalName, $"Table '{request.EntityLogicalName}' was updated.", labelsConfirmed, ct).ConfigureAwait(false);
+            await PublishAfterWriteAsync(request.EntityLogicalName, WithConfirmedLabels($"Table '{request.EntityLogicalName}' was updated.", labelsConfirmed), ct).ConfigureAwait(false);
 
         // Issue #1009: keep the message UI-agnostic. Surfaces format their own publish command.
         reporter?.ReportInfo(request.Publish
@@ -356,11 +349,10 @@ public partial class DataverseMetadataAuthoringService : IMetadataAuthoringServi
             LogicalName = request.EntityLogicalName
         };
 
-        await using var client = await _connectionPool.GetClientAsync(cancellationToken: ct).ConfigureAwait(false);
-        await client.ExecuteAsync(sdkRequest, ct).ConfigureAwait(false);
-
-        _cacheProvider?.InvalidateEntityList();
-        _cacheProvider?.InvalidateEntity(request.EntityLogicalName);
+        await SendWriteAsync(sdkRequest, new MetadataWrite(
+            $"Deleting table '{request.EntityLogicalName}'",
+            "deleted", "Check whether it still exists before trying again."),
+            () => InvalidateTable(request.EntityLogicalName), ct).ConfigureAwait(false);
 
         reporter?.ReportInfo($"Table '{request.EntityLogicalName}' deleted successfully.");
         _logger?.LogInformation("Deleted table {Entity}", request.EntityLogicalName);
@@ -379,10 +371,11 @@ public partial class DataverseMetadataAuthoringService : IMetadataAuthoringServi
         ArgumentNullException.ThrowIfNull(request);
         _guard.EnsureCanMutate("metadata.column.create");
 
-        // Text that names no required level or format is refused before anything is read (#1919).
+        // Text that names no required level, format or date behaviour is refused before anything is read (#1919, #1947).
         ValidateCreateColumnText(request);
         ValidateGivenBounds(request.MinValue, request.MaxValue);
         ValidateBoundsForType(request.MinValue, request.MaxValue, request.ColumnType, request.ColumnType.ToString());
+        ValidateCreateDefaultValue(request);
 
         reporter?.ReportPhase("Resolving publisher prefix");
         var prefix = await ResolvePublisherPrefixAsync(request.SolutionUniqueName, ct).ConfigureAwait(false);
@@ -395,6 +388,14 @@ public partial class DataverseMetadataAuthoringService : IMetadataAuthoringServi
         if ((request.ColumnType == SchemaColumnType.Choice || request.ColumnType == SchemaColumnType.Choices)
             && string.IsNullOrEmpty(request.OptionSetName) && options is { Length: > 0 })
             (options, warnings) = await PrepareCreateOptionValuesAsync(options, request.SolutionUniqueName, reporter, ct).ConfigureAwait(false);
+        else if (IgnoresFormat(request))
+            warnings = [new ValidationMessage
+            {
+                Field = "Format",
+                Rule = "DATE_ONLY_FORMAT",
+                Message = $"The format {request.Format!.Trim()} (--format) is ignored: a column with the date behaviour DateOnly " +
+                          "(--date-time-behavior) has the format DateOnly. If the column must hold a time, give another behaviour."
+            }];
 
         if (request.DryRun)
         {
@@ -425,23 +426,20 @@ public partial class DataverseMetadataAuthoringService : IMetadataAuthoringServi
         }
 
         reporter?.ReportPhase("Creating column", request.SchemaName);
-        CreateAttributeResponse response;
-        await using (var client = await _connectionPool.GetClientAsync(cancellationToken: ct).ConfigureAwait(false))
-        {
-            response = (CreateAttributeResponse)await client.ExecuteAsync(sdkRequest, ct).ConfigureAwait(false);
-        }
-
-        _cacheProvider?.InvalidateEntity(request.EntityLogicalName);
+        var response = (CreateAttributeResponse)await SendWriteAsync(sdkRequest, new MetadataWrite(
+            $"Creating column '{request.SchemaName}' on '{request.EntityLogicalName}'",
+            "created", "Check whether it exists before trying again.", PublishRequested: request.Publish),
+            () => _cacheProvider?.InvalidateEntity(request.EntityLogicalName), ct).ConfigureAwait(false);
 
         var createdColumn = request.SchemaName.ToLowerInvariant();
         reporter?.ReportPhase("Confirming column labels", createdColumn);
-        var columnConfirmed = await ConfirmLabelsAsync("column", $"Column '{createdColumn}' was created on '{request.EntityLogicalName}'.", request.Publish, lcid,
-            confirmation => ReadColumnForConfirmationAsync(request.EntityLogicalName, createdColumn, confirmation), ct,
-            CreatedColumnExpectations(attribute, request).ToArray()).ConfigureAwait(false);
+        var columnConfirmed = await ConfirmLabelsAndColorsAsync("column", $"Column '{createdColumn}' was created on '{request.EntityLogicalName}'.", request.Publish, lcid,
+            confirmation => ReadColumnForConfirmationAsync(request.EntityLogicalName, createdColumn, confirmation),
+            CreatedColumnExpectations(attribute, request).ToArray(), CreatedColorExpectations(attribute).ToArray(), ct).ConfigureAwait(false);
 
         if (request.Publish)
-            await PublishCommittedWriteAsync(request.EntityLogicalName,
-                $"Column '{createdColumn}' was created on '{request.EntityLogicalName}'.", columnConfirmed, ct).ConfigureAwait(false);
+            await PublishAfterWriteAsync(request.EntityLogicalName,
+                WithConfirmedLabels($"Column '{createdColumn}' was created on '{request.EntityLogicalName}'.", columnConfirmed), ct).ConfigureAwait(false);
 
         reporter?.ReportInfo($"Column '{request.SchemaName}' created on '{request.EntityLogicalName}'.");
         _logger?.LogInformation("Created column {SchemaName} on {Entity} with MetadataId {MetadataId}",
@@ -547,6 +545,7 @@ public partial class DataverseMetadataAuthoringService : IMetadataAuthoringServi
         {
             expectedLevel = requestedLevel ?? currentLevel;
             await PutColumnDefinitionAsync(request, existingAttr, updateAttr, requestedLevel, lcid, ct).ConfigureAwait(false);
+            _cacheProvider?.InvalidateEntity(request.EntityLogicalName);
         }
         else
         {
@@ -558,15 +557,13 @@ public partial class DataverseMetadataAuthoringService : IMetadataAuthoringServi
                 SolutionUniqueName = request.SolutionUniqueName
             };
 
-            await using var client = await _connectionPool.GetClientAsync(cancellationToken: ct).ConfigureAwait(false);
-            await client.ExecuteAsync(sdkRequest, ct).ConfigureAwait(false);
+            await SendWriteAsync(sdkRequest, ColumnUpdate(request), () => _cacheProvider?.InvalidateEntity(request.EntityLogicalName), ct).ConfigureAwait(false);
         }
 
-        _cacheProvider?.InvalidateEntity(request.EntityLogicalName);
         var labelsConfirmed = await ConfirmColumnUpdateAsync(request, lcid, ct, expectedLevel).ConfigureAwait(false);
 
         if (request.Publish)
-            await PublishCommittedWriteAsync(request.EntityLogicalName, ColumnUpdatedText(request), labelsConfirmed, ct).ConfigureAwait(false);
+            await PublishAfterWriteAsync(request.EntityLogicalName, WithConfirmedLabels(ColumnUpdatedText(request), labelsConfirmed), ct).ConfigureAwait(false);
 
         // Issue #1009: keep the message UI-agnostic. Surfaces format their own publish command.
         reporter?.ReportInfo(request.Publish
@@ -607,10 +604,10 @@ public partial class DataverseMetadataAuthoringService : IMetadataAuthoringServi
             LogicalName = request.ColumnLogicalName
         };
 
-        await using var client = await _connectionPool.GetClientAsync(cancellationToken: ct).ConfigureAwait(false);
-        await client.ExecuteAsync(sdkRequest, ct).ConfigureAwait(false);
-
-        _cacheProvider?.InvalidateEntity(request.EntityLogicalName);
+        await SendWriteAsync(sdkRequest, new MetadataWrite(
+            $"Deleting column '{request.ColumnLogicalName}' from '{request.EntityLogicalName}'",
+            "deleted", "Check whether it still exists before trying again."),
+            () => _cacheProvider?.InvalidateEntity(request.EntityLogicalName), ct).ConfigureAwait(false);
 
         reporter?.ReportInfo($"Column '{request.ColumnLogicalName}' deleted from '{request.EntityLogicalName}'.");
         _logger?.LogInformation("Deleted column {Column} from {Entity}", request.ColumnLogicalName, request.EntityLogicalName);
@@ -681,14 +678,15 @@ public partial class DataverseMetadataAuthoringService : IMetadataAuthoringServi
             SolutionUniqueName = request.SolutionUniqueName
         };
 
-        CreateOneToManyResponse response;
-        await using (var client = await _connectionPool.GetClientAsync(cancellationToken: ct).ConfigureAwait(false))
+        void InvalidateTables()
         {
-            response = (CreateOneToManyResponse)await client.ExecuteAsync(sdkRequest, ct).ConfigureAwait(false);
+            _cacheProvider?.InvalidateEntity(request.ReferencedEntity);
+            _cacheProvider?.InvalidateEntity(request.ReferencingEntity);
         }
 
-        _cacheProvider?.InvalidateEntity(request.ReferencedEntity);
-        _cacheProvider?.InvalidateEntity(request.ReferencingEntity);
+        var response = (CreateOneToManyResponse)await SendWriteAsync(sdkRequest, new MetadataWrite(
+            $"Creating 1:N relationship '{request.SchemaName}'",
+            "created", "Check whether it exists before trying again."), InvalidateTables, ct).ConfigureAwait(false);
 
         var lookupColumn = request.LookupSchemaName.ToLowerInvariant();
         await ConfirmLabelsAsync("lookup column", $"1:N relationship '{request.SchemaName}' was created.", publishRequested: false, lcid,
@@ -766,11 +764,15 @@ public partial class DataverseMetadataAuthoringService : IMetadataAuthoringServi
             IntersectEntitySchemaName = intersectSchemaName
         };
 
-        await using var client = await _connectionPool.GetClientAsync(cancellationToken: ct).ConfigureAwait(false);
-        var response = (CreateManyToManyResponse)await client.ExecuteAsync(sdkRequest, ct).ConfigureAwait(false);
+        void InvalidateTables()
+        {
+            _cacheProvider?.InvalidateEntity(request.Entity1LogicalName);
+            _cacheProvider?.InvalidateEntity(request.Entity2LogicalName);
+        }
 
-        _cacheProvider?.InvalidateEntity(request.Entity1LogicalName);
-        _cacheProvider?.InvalidateEntity(request.Entity2LogicalName);
+        var response = (CreateManyToManyResponse)await SendWriteAsync(sdkRequest, new MetadataWrite(
+            $"Creating N:N relationship '{request.SchemaName}'",
+            "created", "Check whether it exists before trying again."), InvalidateTables, ct).ConfigureAwait(false);
 
         reporter?.ReportInfo($"N:N relationship '{request.SchemaName}' created.");
         _logger?.LogInformation("Created N:N relationship {SchemaName} with MetadataId {MetadataId}",
@@ -902,24 +904,17 @@ public partial class DataverseMetadataAuthoringService : IMetadataAuthoringServi
             SolutionUniqueName = request.SolutionUniqueName
         };
 
-        // Until ExecuteAsync is called nothing has been submitted, so a cancellation or a failure while the client is
-        // acquired keeps its own meaning; only a failure of the write itself is reported as a write failure.
-        await using (var client = await GetMetadataClientAsync(ct).ConfigureAwait(false))
+        // UpdateRelationshipRequest doesn't carry entity logical names, so all entity caches are cleared.
+        try
         {
-            ct.ThrowIfCancellationRequested();
-            try
-            {
-                await client.ExecuteAsync(sdkRequest, ct).ConfigureAwait(false);
-            }
-            catch (Exception ex) when (ex is not PpdsException and not MetadataValidationException)
-            {
-                throw RelationshipWriteFailure(ex);
-            }
+            await SendWriteAsync(sdkRequest, new MetadataWrite("The relationship update", "applied",
+                "Read the relationship's current settings (a dry run of the same update shows them) before trying again."),
+                () => _cacheProvider?.InvalidateAll(), ct).ConfigureAwait(false);
         }
-
-        // UpdateRelationshipRequest doesn't carry entity logical names, so we must
-        // invalidate all entity caches to ensure stale relationship data is cleared.
-        _cacheProvider?.InvalidateAll();
+        catch (Exception ex) when (ex is not OperationCanceledException and not PpdsException and not MetadataValidationException)
+        {
+            throw RelationshipWriteFailure(ex);
+        }
 
         reporter?.ReportInfo($"Relationship '{request.SchemaName}' updated. Changes must be published to take effect.");
         _logger?.LogInformation("Updated relationship {SchemaName}", request.SchemaName);
@@ -961,9 +956,8 @@ public partial class DataverseMetadataAuthoringService : IMetadataAuthoringServi
 
     /// <summary>
     /// The relationship write failed. A Dataverse fault is a refusal: the single request was not applied, so nothing
-    /// was changed, and only Dataverse's typed fault code is shown (its message can carry ids). A timeout or a
-    /// cancellation leaves the outcome unknown, and so may a failure with no answer from Dataverse; the message says
-    /// so. The mapper's classification (sign-in, connection) is kept.
+    /// was changed, and only Dataverse's typed fault code is shown (its message can carry ids). Any other failure may
+    /// have no answer from Dataverse behind it, so its outcome is unknown.
     /// </summary>
     private static PpdsException RelationshipWriteFailure(Exception ex)
     {
@@ -972,13 +966,12 @@ public partial class DataverseMetadataAuthoringService : IMetadataAuthoringServi
             return NormalizeColumnLabelSdkFailure(ex,
                 AppendDataverseFaultCode("Dataverse refused the relationship update because of the sign-in or a missing privilege, so nothing was changed.", ex));
 
-        if (!IsIndeterminate(ex) && FindTypedFault(ex) is not null)
+        if (FindTypedFault(ex) is not null)
             return new PpdsException(MetadataErrorCodes.SdkOperationFailed,
                 AppendDataverseFaultCode("Dataverse refused the relationship update, so nothing was changed.", ex), ex);
 
-        var interruption = IsIndeterminate(ex) ? Interruption(ex) : "failed without an answer from Dataverse";
-        return NormalizeColumnLabelSdkFailure(ex,
-            $"The relationship update {interruption}, so whether it was applied is unknown. Read the relationship's current settings (a dry run of the same update shows them) before trying again.");
+        return new PpdsException(MetadataErrorCodes.WriteNotConfirmed,
+            "The relationship update failed without an answer from Dataverse, so whether it was applied is unknown. Read the relationship's current settings (a dry run of the same update shows them) before trying again.", ex);
     }
 
     /// <summary>
@@ -1082,12 +1075,11 @@ public partial class DataverseMetadataAuthoringService : IMetadataAuthoringServi
             Name = request.SchemaName
         };
 
-        await using var client = await _connectionPool.GetClientAsync(cancellationToken: ct).ConfigureAwait(false);
-        await client.ExecuteAsync(sdkRequest, ct).ConfigureAwait(false);
-
-        // DeleteRelationshipRequest doesn't carry entity logical names, so we must
-        // invalidate all entity caches to ensure stale relationship data is cleared.
-        _cacheProvider?.InvalidateAll();
+        // DeleteRelationshipRequest doesn't carry entity logical names, so all entity caches are cleared.
+        await SendWriteAsync(sdkRequest, new MetadataWrite(
+            $"Deleting relationship '{request.SchemaName}'",
+            "deleted", "Check whether it still exists before trying again."),
+            () => _cacheProvider?.InvalidateAll(), ct).ConfigureAwait(false);
 
         reporter?.ReportInfo($"Relationship '{request.SchemaName}' deleted.");
         _logger?.LogInformation("Deleted relationship {SchemaName}", request.SchemaName);
@@ -1150,13 +1142,13 @@ public partial class DataverseMetadataAuthoringService : IMetadataAuthoringServi
             SolutionUniqueName = request.SolutionUniqueName
         };
 
-        CreateOptionSetResponse response;
-        await using (var client = await _connectionPool.GetClientAsync(cancellationToken: ct).ConfigureAwait(false))
-        {
-            response = (CreateOptionSetResponse)await client.ExecuteAsync(sdkRequest, ct).ConfigureAwait(false);
-        }
-
-        _cacheProvider?.InvalidateGlobalOptionSets();
+        var response = (CreateOptionSetResponse)await SendWriteAsync(sdkRequest, new MetadataWrite(
+            $"Creating global choice '{request.SchemaName}'",
+            "created", "Check whether it exists before trying again."),
+            () => _cacheProvider?.InvalidateGlobalOptionSets(), ct).ConfigureAwait(false);
+        // Logged before the read-back: its failure reports the name only, and this is where the id is kept.
+        _logger?.LogInformation("Created global choice {SchemaName} with MetadataId {MetadataId}",
+            request.SchemaName, response.OptionSetId);
 
         reporter?.ReportPhase("Confirming global choice labels", request.SchemaName);
         var expectations = new List<LabelExpectation<OptionSetMetadataBase>>
@@ -1178,8 +1170,6 @@ public partial class DataverseMetadataAuthoringService : IMetadataAuthoringServi
             ct, expectations.ToArray()).ConfigureAwait(false);
 
         reporter?.ReportInfo($"Global choice '{request.SchemaName}' created.");
-        _logger?.LogInformation("Created global choice {SchemaName} with MetadataId {MetadataId}",
-            request.SchemaName, response.OptionSetId);
 
         return new CreateChoiceResult
         {
@@ -1242,12 +1232,10 @@ public partial class DataverseMetadataAuthoringService : IMetadataAuthoringServi
             SolutionUniqueName = request.SolutionUniqueName
         };
 
-        await using (var client = await _connectionPool.GetClientAsync(cancellationToken: ct).ConfigureAwait(false))
-        {
-            await client.ExecuteAsync(sdkRequest, ct).ConfigureAwait(false);
-        }
-
-        _cacheProvider?.InvalidateGlobalOptionSets();
+        await SendWriteAsync(sdkRequest, new MetadataWrite(
+            $"Updating global choice '{request.Name}'",
+            "updated", "Check the global choice before trying again."),
+            () => _cacheProvider?.InvalidateGlobalOptionSets(), ct).ConfigureAwait(false);
 
         var storedName = existingOs.Name ?? request.Name;
         reporter?.ReportPhase("Confirming global choice labels", storedName);
@@ -1299,10 +1287,10 @@ public partial class DataverseMetadataAuthoringService : IMetadataAuthoringServi
             Name = request.Name
         };
 
-        await using var client = await _connectionPool.GetClientAsync(cancellationToken: ct).ConfigureAwait(false);
-        await client.ExecuteAsync(sdkRequest, ct).ConfigureAwait(false);
-
-        _cacheProvider?.InvalidateGlobalOptionSets();
+        await SendWriteAsync(sdkRequest, new MetadataWrite(
+            $"Deleting global choice '{request.Name}'",
+            "deleted", "Check whether it still exists before trying again."),
+            () => _cacheProvider?.InvalidateGlobalOptionSets(), ct).ConfigureAwait(false);
 
         reporter?.ReportInfo($"Global choice '{request.Name}' deleted.");
         _logger?.LogInformation("Deleted global choice {Name}", request.Name);
@@ -1344,8 +1332,9 @@ public partial class DataverseMetadataAuthoringService : IMetadataAuthoringServi
                 sdkRequest["AttributeLogicalName"] = request.AttributeLogicalName;
             WithColor(sdkRequest, request.Color);
 
-            await using var client = await GetMetadataClientAsync(ct).ConfigureAwait(false);
-            return (InsertOptionValueResponse)await client.ExecuteAsync(sdkRequest, ct).ConfigureAwait(false);
+            return (InsertOptionValueResponse)await SendWriteAsync(sdkRequest, new MetadataWrite(
+                $"Adding option '{request.Label}' to '{optionSetName}'",
+                "added", CheckBeforeAdding("Check its options", request.Value)), () => InvalidateOptionCache(request.EntityLogicalName, request.AttributeLogicalName), ct).ConfigureAwait(false);
         }
 
         // #1535: a global choice is inserted under the caller's spelling first; only a server rejection
@@ -1357,8 +1346,7 @@ public partial class DataverseMetadataAuthoringService : IMetadataAuthoringServi
         else
             (optionSetName, response) = await WithGlobalChoiceNameAsync(optionSetName, "OptionSetName", InsertAsync, null, ct).ConfigureAwait(false);
 
-        // The insert is committed: invalidate first, then confirm the label, description and colour that rode on it.
-        InvalidateOptionCache(request.EntityLogicalName, request.AttributeLogicalName);
+        // The insert is committed: confirm the label, description and colour that rode on it.
         await ConfirmOptionWriteAsync(optionSetName, request.EntityLogicalName, request.AttributeLogicalName, response.NewOptionValue, lcid,
             request.Label, string.IsNullOrEmpty(request.Description) ? null : request.Description, request.Color,
             $"Option '{request.Label}' was added with value {response.NewOptionValue}.", publishRequested: false, ct).ConfigureAwait(false);
@@ -1419,13 +1407,12 @@ public partial class DataverseMetadataAuthoringService : IMetadataAuthoringServi
             sdkRequest["AttributeLogicalName"] = request.AttributeLogicalName;
         WithColor(sdkRequest, request.Color);
 
-        await using (var client = await GetMetadataClientAsync(ct).ConfigureAwait(false))
-        {
-            await client.ExecuteAsync(sdkRequest, ct).ConfigureAwait(false);
-        }
+        await SendWriteAsync(sdkRequest, new MetadataWrite(
+            $"Updating option {target.Value} in '{target.OptionSetName}'",
+            "updated", "Check the option before trying again."),
+            () => InvalidateOptionCache(request.EntityLogicalName, request.AttributeLogicalName), ct).ConfigureAwait(false);
 
-        // The update is committed: invalidate first, then confirm the label, description and colour that rode on it.
-        InvalidateOptionCache(request.EntityLogicalName, request.AttributeLogicalName);
+        // The update is committed: confirm the label, description and colour that rode on it.
         await ConfirmOptionWriteAsync(target.OptionSetName, request.EntityLogicalName, request.AttributeLogicalName, target.Value, lcid,
             request.NewLabel, request.Description, request.Color,
             $"Option {target.Value} was updated ({Sent(request.NewLabel, request.Description, request.Color)}).", publishRequested: false, ct).ConfigureAwait(false);
@@ -1471,10 +1458,11 @@ public partial class DataverseMetadataAuthoringService : IMetadataAuthoringServi
         if (!string.IsNullOrEmpty(request.AttributeLogicalName))
             sdkRequest["AttributeLogicalName"] = request.AttributeLogicalName;
 
-        await using var client = await _connectionPool.GetClientAsync(cancellationToken: ct).ConfigureAwait(false);
-        await client.ExecuteAsync(sdkRequest, ct).ConfigureAwait(false);
+        await SendWriteAsync(sdkRequest, new MetadataWrite(
+            $"Deleting option {target.Value} from '{target.OptionSetName}'",
+            "deleted", "Check whether it still exists before trying again."),
+            () => InvalidateOptionCache(request.EntityLogicalName, request.AttributeLogicalName), ct).ConfigureAwait(false);
 
-        InvalidateOptionCache(request.EntityLogicalName, request.AttributeLogicalName);
         _logger?.LogInformation("Deleted option value {Value} from {OptionSet}", target.Value, request.OptionSetName);
     }
 
@@ -1586,8 +1574,9 @@ public partial class DataverseMetadataAuthoringService : IMetadataAuthoringServi
             if (!string.IsNullOrEmpty(request.AttributeLogicalName))
                 sdkRequest["AttributeLogicalName"] = request.AttributeLogicalName;
 
-            await using var client = await _connectionPool.GetClientAsync(cancellationToken: ct).ConfigureAwait(false);
-            return await client.ExecuteAsync(sdkRequest, ct).ConfigureAwait(false);
+            return await SendWriteAsync(sdkRequest, new MetadataWrite(
+                $"Reordering the options of '{optionSetName}'",
+                "applied", "Check the order before trying again."), () => InvalidateOptionCache(request.EntityLogicalName, request.AttributeLogicalName), ct).ConfigureAwait(false);
         }
 
         // #1535: a global choice is ordered under the caller's spelling first; only a server rejection
@@ -1597,7 +1586,6 @@ public partial class DataverseMetadataAuthoringService : IMetadataAuthoringServi
         else
             await WithGlobalChoiceNameAsync(request.OptionSetName, "OptionSetName", OrderAsync, null, ct).ConfigureAwait(false);
 
-        InvalidateOptionCache(request.EntityLogicalName, request.AttributeLogicalName);
         _logger?.LogInformation("Reordered options in {OptionSet}", request.OptionSetName);
     }
 
@@ -1621,12 +1609,10 @@ public partial class DataverseMetadataAuthoringService : IMetadataAuthoringServi
             MergeLabels = true // The request carries only the base-language label. Preserve other translations.
         };
 
-        await using (var client = await _connectionPool.GetClientAsync(cancellationToken: ct).ConfigureAwait(false))
-        {
-            await client.ExecuteAsync(sdkRequest, ct).ConfigureAwait(false);
-        }
-
-        _cacheProvider?.InvalidateEntity(request.EntityLogicalName);
+        await SendWriteAsync(sdkRequest, new MetadataWrite(
+            $"Updating state value {request.Value} on '{request.EntityLogicalName}.{request.AttributeLogicalName}'",
+            "updated", "Check the value before trying again."),
+            () => _cacheProvider?.InvalidateEntity(request.EntityLogicalName), ct).ConfigureAwait(false);
         await ConfirmOptionWriteAsync(null, request.EntityLogicalName, request.AttributeLogicalName, request.Value, lcid,
             request.Label, description: null, color: null,
             $"State value {request.Value} on '{request.EntityLogicalName}.{request.AttributeLogicalName}' was updated (label).", publishRequested: false, ct).ConfigureAwait(false);
@@ -1683,13 +1669,10 @@ public partial class DataverseMetadataAuthoringService : IMetadataAuthoringServi
             SolutionUniqueName = request.SolutionUniqueName
         };
 
-        CreateEntityKeyResponse response;
-        await using (var client = await _connectionPool.GetClientAsync(cancellationToken: ct).ConfigureAwait(false))
-        {
-            response = (CreateEntityKeyResponse)await client.ExecuteAsync(sdkRequest, ct).ConfigureAwait(false);
-        }
-
-        _cacheProvider?.InvalidateEntity(request.EntityLogicalName);
+        var response = (CreateEntityKeyResponse)await SendWriteAsync(sdkRequest, new MetadataWrite(
+            $"Creating alternate key '{request.SchemaName}' on '{request.EntityLogicalName}'",
+            "created", "Check whether it exists before trying again."),
+            () => _cacheProvider?.InvalidateEntity(request.EntityLogicalName), ct).ConfigureAwait(false);
         var keyName = request.SchemaName.ToLowerInvariant();
         await ConfirmLabelsAsync("alternate key", $"Alternate key '{request.SchemaName}' was created on '{request.EntityLogicalName}'.", publishRequested: false, lcid,
             confirmation => ReadForConfirmationAsync(new RetrieveEntityKeyRequest { EntityLogicalName = request.EntityLogicalName, LogicalName = keyName, RetrieveAsIfPublished = true },
@@ -1740,10 +1723,10 @@ public partial class DataverseMetadataAuthoringService : IMetadataAuthoringServi
             Name = request.KeyLogicalName
         };
 
-        await using var client = await _connectionPool.GetClientAsync(cancellationToken: ct).ConfigureAwait(false);
-        await client.ExecuteAsync(sdkRequest, ct).ConfigureAwait(false);
-
-        _cacheProvider?.InvalidateEntity(request.EntityLogicalName);
+        await SendWriteAsync(sdkRequest, new MetadataWrite(
+            $"Deleting alternate key '{request.KeyLogicalName}' from '{request.EntityLogicalName}'",
+            "deleted", "Check whether it still exists before trying again."),
+            () => _cacheProvider?.InvalidateEntity(request.EntityLogicalName), ct).ConfigureAwait(false);
 
         reporter?.ReportInfo($"Alternate key '{request.KeyLogicalName}' deleted from '{request.EntityLogicalName}'.");
         _logger?.LogInformation("Deleted alternate key {Key} from {Entity}", request.KeyLogicalName, request.EntityLogicalName);
@@ -1764,8 +1747,10 @@ public partial class DataverseMetadataAuthoringService : IMetadataAuthoringServi
             EntityKeyLogicalName = request.KeyLogicalName
         };
 
-        await using var client = await _connectionPool.GetClientAsync(cancellationToken: ct).ConfigureAwait(false);
-        await client.ExecuteAsync(sdkRequest, ct).ConfigureAwait(false);
+        await SendWriteAsync(sdkRequest, new MetadataWrite(
+            $"Reactivating alternate key '{request.KeyLogicalName}' on '{request.EntityLogicalName}'",
+            "reactivated", "Check the state of the key before trying again."),
+            () => _cacheProvider?.InvalidateEntity(request.EntityLogicalName), ct).ConfigureAwait(false);
 
         _logger?.LogInformation("Reactivated alternate key {Key} on {Entity}", request.KeyLogicalName, request.EntityLogicalName);
     }
@@ -1819,25 +1804,11 @@ public partial class DataverseMetadataAuthoringService : IMetadataAuthoringServi
         };
         WithColor(sdkRequest, request.Color);
 
-        InsertStatusValueResponse response;
-        try
-        {
-            await using var client = await _connectionPool.GetClientAsync(cancellationToken: ct).ConfigureAwait(false);
-            response = (InsertStatusValueResponse)await client.ExecuteAsync(sdkRequest, ct).ConfigureAwait(false);
-        }
-        catch (Exception ex) when (ex is not PpdsException and not MetadataValidationException)
-        {
-            throw new PpdsException(
-                MetadataErrorCodes.SdkOperationFailed,
-                IsIndeterminate(ex)
-                    ? $"Adding status reason '{request.Label}' to '{request.EntityLogicalName}' {Interruption(ex)}, so whether it was added is unknown. " +
-                      $"List the status reasons (ppds metadata entity list-statusreasons {request.EntityLogicalName}) before retrying" +
-                      (request.Value.HasValue ? "." : "; a retry could add a second one with a new value.")
-                    : AppendDataverseFaultCode($"Failed to add status reason '{request.Label}' to '{request.EntityLogicalName}'.", ex),
-                ex);
-        }
-
-        _cacheProvider?.InvalidateEntity(request.EntityLogicalName);
+        var response = (InsertStatusValueResponse)await SendWriteAsync(sdkRequest, new MetadataWrite(
+            $"Adding status reason '{request.Label}' to '{request.EntityLogicalName}'",
+            "added", CheckBeforeAdding($"List the status reasons (ppds metadata entity list-statusreasons {request.EntityLogicalName})", request.Value),
+            $"Failed to add status reason '{request.Label}' to '{request.EntityLogicalName}'.", request.Publish),
+            () => _cacheProvider?.InvalidateEntity(request.EntityLogicalName), ct).ConfigureAwait(false);
         await ConfirmOptionWriteAsync(null, request.EntityLogicalName, "statuscode", response.NewOptionValue, lcid, request.Label, description: null, request.Color,
             $"Status reason '{request.Label}' was added with value {response.NewOptionValue}.", request.Publish, ct).ConfigureAwait(false);
 
@@ -1850,8 +1821,65 @@ public partial class DataverseMetadataAuthoringService : IMetadataAuthoringServi
     }
 
     /// <inheritdoc />
-    public Task<IReadOnlyList<StatusReasonInfo>> ListStatusReasonsAsync(string entityLogicalName, CancellationToken ct = default)
-        => ReadStatusReasonsAsync(entityLogicalName, retrieveAsIfPublished: false, ct);
+    public async Task<IReadOnlyList<StatusReasonInfo>> ListStatusReasonsAsync(string entityLogicalName, CancellationToken ct = default)
+    {
+        var reasons = await ReadStatusReasonsAsync(entityLogicalName, retrieveAsIfPublished: false, ct).ConfigureAwait(false);
+        var states = (await ReadStatesAsync(entityLogicalName, retrieveAsIfPublished: false, ct).ConfigureAwait(false))
+            .ToDictionary(state => state.Code, state => state.Label);
+        foreach (var reason in reasons)
+            reason.StateLabel = states.GetValueOrDefault(reason.StateCode) ?? $"State{reason.StateCode}";
+        return reasons;
+    }
+
+    /// <inheritdoc />
+    public async Task<int> ResolveStateCodeAsync(string entityLogicalName, string stateName, CancellationToken ct = default)
+    {
+        _validator.ValidateRequiredString(entityLogicalName, "EntityLogicalName");
+        _validator.ValidateRequiredString(stateName, "State");
+
+        var states = await ReadStatesAsync(entityLogicalName, retrieveAsIfPublished: true, ct).ConfigureAwait(false);
+        var matches = states.Where(state => state.Names.Contains(stateName.Trim(), StringComparer.OrdinalIgnoreCase)).ToList();
+        if (matches.Count == 1)
+            return matches[0].Code;
+
+        throw new PpdsException(ErrorCodes.Validation.InvalidValue,
+            (matches.Count == 0
+                ? $"Table '{entityLogicalName}' has no state '{stateName}'."
+                : $"Several states of table '{entityLogicalName}' are named '{stateName}'.")
+            + $" Its states are: {string.Join(", ", states.Select(state => $"{state.Label} ({state.Code})"))}.");
+    }
+
+    // The table's own states. Names holds every label and the language-independent name, so that --state Active
+    // also works for a caller whose language shows another label.
+    private async Task<IReadOnlyList<(int Code, string Label, IReadOnlyList<string> Names)>> ReadStatesAsync(
+        string entityLogicalName, bool retrieveAsIfPublished, CancellationToken ct)
+    {
+        await using var client = await _connectionPool.GetClientAsync(cancellationToken: ct).ConfigureAwait(false);
+        OrganizationResponse response;
+        try
+        {
+            response = await client.ExecuteAsync(new RetrieveAttributeRequest
+            {
+                EntityLogicalName = entityLogicalName,
+                LogicalName = "statecode",
+                RetrieveAsIfPublished = retrieveAsIfPublished
+            }, ct).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            throw new PpdsException(MetadataErrorCodes.EntityNotFound, $"Could not retrieve statecode attribute for '{entityLogicalName}'.", ex);
+        }
+
+        var options = ((response as RetrieveAttributeResponse)?.AttributeMetadata as StateAttributeMetadata)?.OptionSet?.Options;
+        return (options ?? []).Where(option => option.Value.HasValue).Select(option =>
+        {
+            var invariant = (option as StateOptionMetadata)?.InvariantName;
+            var names = (option.Label?.LocalizedLabels ?? []).Select(label => label.Label)
+                .Prepend(option.Label?.UserLocalizedLabel?.Label).Append(invariant)
+                .Where(name => !string.IsNullOrWhiteSpace(name)).Select(name => name!).ToList();
+            return (option.Value!.Value, names.FirstOrDefault() ?? $"State{option.Value}", (IReadOnlyList<string>)names);
+        }).ToList();
+    }
 
     // Allocation and write-target resolution need draft values (#1531); the public list remains published.
     private async Task<IReadOnlyList<StatusReasonInfo>> ReadStatusReasonsAsync(
@@ -1907,8 +1935,6 @@ public partial class DataverseMetadataAuthoringService : IMetadataAuthoringServi
                     ?? statusOpt.Label?.LocalizedLabels?.FirstOrDefault()?.Label
                     ?? "",
                 StateCode = statusOpt.State ?? 0,
-                // Standard Dataverse entities use 0=Active, 1=Inactive; custom multi-state entities (state code >1) are out of scope for #1160
-                StateLabel = (statusOpt.State ?? 0) switch { 0 => "Active", 1 => "Inactive", var n => $"State{n}" },
                 Color = statusOpt.Color
             }, statusOpt.Label));
         }
@@ -1996,22 +2022,11 @@ public partial class DataverseMetadataAuthoringService : IMetadataAuthoringServi
         sdkRequest["AttributeLogicalName"] = "statuscode";
         WithColor(sdkRequest, request.Color);
 
-        await using (var client = await GetMetadataClientAsync(ct).ConfigureAwait(false))
-        {
-            try
-            {
-                await client.ExecuteAsync(sdkRequest, ct).ConfigureAwait(false);
-            }
-            catch (Exception ex) when (ex is not PpdsException and not MetadataValidationException && !(ex is OperationCanceledException && ct.IsCancellationRequested))
-            {
-                throw new PpdsException(
-                    MetadataErrorCodes.SdkOperationFailed,
-                    AppendDataverseFaultCode($"Failed to update status reason (value {targetValue}) on '{request.EntityLogicalName}'.", ex),
-                    ex);
-            }
-        }
-
-        _cacheProvider?.InvalidateEntity(request.EntityLogicalName);
+        await SendWriteAsync(sdkRequest, new MetadataWrite(
+            $"Updating status reason {targetValue} on '{request.EntityLogicalName}'",
+            "updated", "Check the status reason before trying again.",
+            $"Failed to update status reason (value {targetValue}) on '{request.EntityLogicalName}'.", request.Publish),
+            () => _cacheProvider?.InvalidateEntity(request.EntityLogicalName), ct).ConfigureAwait(false);
         await ConfirmOptionWriteAsync(null, request.EntityLogicalName, "statuscode", targetValue, lcid, request.NewLabel, description: null, request.Color,
             $"Status reason {targetValue} was updated ({Sent(request.NewLabel, null, request.Color)}).", request.Publish, ct).ConfigureAwait(false);
 
@@ -2087,26 +2102,15 @@ public partial class DataverseMetadataAuthoringService : IMetadataAuthoringServi
         sdkRequest["EntityLogicalName"] = request.EntityLogicalName;
         sdkRequest["AttributeLogicalName"] = "statuscode";
 
-        await using (var client = await GetMetadataClientAsync(ct).ConfigureAwait(false))
-        {
-            try
-            {
-                await client.ExecuteAsync(sdkRequest, ct).ConfigureAwait(false);
-            }
-            catch (Exception ex) when (ex is not PpdsException and not MetadataValidationException && !(ex is OperationCanceledException && ct.IsCancellationRequested))
-            {
-                throw new PpdsException(
-                    MetadataErrorCodes.SdkOperationFailed,
-                    AppendDataverseFaultCode($"Failed to remove status reason (value {targetValue}) from '{request.EntityLogicalName}'.", ex),
-                    ex);
-            }
-        }
-
-        _cacheProvider?.InvalidateEntity(request.EntityLogicalName);
+        await SendWriteAsync(sdkRequest, new MetadataWrite(
+            $"Removing status reason {targetValue} from '{request.EntityLogicalName}'",
+            "removed", "Check whether it still exists before trying again.",
+            $"Failed to remove status reason (value {targetValue}) from '{request.EntityLogicalName}'.", request.Publish),
+            () => _cacheProvider?.InvalidateEntity(request.EntityLogicalName), ct).ConfigureAwait(false);
         _logger?.LogInformation("Removed status reason (value {Value}) from '{Entity}'", targetValue, request.EntityLogicalName);
 
         if (request.Publish)
-            await PublishEntityInternalAsync(request.EntityLogicalName, ct).ConfigureAwait(false);
+            await PublishAfterWriteAsync(request.EntityLogicalName, $"Status reason {targetValue} was removed from '{request.EntityLogicalName}'.", ct).ConfigureAwait(false);
     }
 
     #endregion
@@ -2115,17 +2119,18 @@ public partial class DataverseMetadataAuthoringService : IMetadataAuthoringServi
 
     /// <inheritdoc />
     public Task<IReadOnlyList<ColumnOptionInfo>> ListColumnOptionsAsync(string entityLogicalName, string columnLogicalName, CancellationToken ct = default)
-        => ReadColumnOptionsAsync(entityLogicalName, columnLogicalName, retrieveAsIfPublished: false, ct);
+        => ReadColumnOptionsAsync(entityLogicalName, columnLogicalName, retrieveAsIfPublished: false, "list-statusreasons", ct);
 
     // Draft-aware reads serve allocation and update/remove target resolution (#1531); the public list stays published.
+    // statusReasonCommand is the 'ppds metadata entity' command that does the caller's operation on a status reason.
     private async Task<IReadOnlyList<ColumnOptionInfo>> ReadColumnOptionsAsync(
-        string entityLogicalName, string columnLogicalName, bool retrieveAsIfPublished, CancellationToken ct)
-        => (await ReadColumnOptionEntriesAsync(entityLogicalName, columnLogicalName, retrieveAsIfPublished, ct).ConfigureAwait(false))
+        string entityLogicalName, string columnLogicalName, bool retrieveAsIfPublished, string statusReasonCommand, CancellationToken ct)
+        => (await ReadColumnOptionEntriesAsync(entityLogicalName, columnLogicalName, retrieveAsIfPublished, statusReasonCommand, ct).ConfigureAwait(false))
             .Select(entry => entry.Info).ToList();
 
     // Each option with its full label, for target resolution and the base-language label notice.
     private async Task<IReadOnlyList<(ColumnOptionInfo Info, Label? Labels)>> ReadColumnOptionEntriesAsync(
-        string entityLogicalName, string columnLogicalName, bool retrieveAsIfPublished, CancellationToken ct)
+        string entityLogicalName, string columnLogicalName, bool retrieveAsIfPublished, string statusReasonCommand, CancellationToken ct)
     {
         _validator.ValidateRequiredString(entityLogicalName, "EntityLogicalName");
         _validator.ValidateRequiredString(columnLogicalName, "ColumnLogicalName");
@@ -2154,7 +2159,8 @@ public partial class DataverseMetadataAuthoringService : IMetadataAuthoringServi
                 $"Could not retrieve attribute '{columnLogicalName}' on '{entityLogicalName}'.", ex);
         }
 
-        var optionSet = (retrieveResponse as RetrieveAttributeResponse)?.AttributeMetadata switch
+        var attribute = (retrieveResponse as RetrieveAttributeResponse)?.AttributeMetadata;
+        var optionSet = attribute switch
         {
             PicklistAttributeMetadata p => p.OptionSet,
             MultiSelectPicklistAttributeMetadata m => m.OptionSet,
@@ -2163,7 +2169,17 @@ public partial class DataverseMetadataAuthoringService : IMetadataAuthoringServi
 
         if (optionSet?.Options == null)
             throw new MetadataValidationException(MetadataErrorCodes.InvalidConstraint,
-                $"Attribute '{columnLogicalName}' on '{entityLogicalName}' is not a Choice/Choices column with a local option set.",
+                attribute switch
+                {
+                    StatusAttributeMetadata =>
+                        $"Attribute '{columnLogicalName}' on '{entityLogicalName}' holds the table's status reasons, which have their own commands. " +
+                        $"Use 'ppds metadata entity {statusReasonCommand} {entityLogicalName}' instead.",
+                    StateAttributeMetadata =>
+                        $"Attribute '{columnLogicalName}' on '{entityLogicalName}' holds the table's states, which PPDS cannot add, change or remove. " +
+                        "The status reasons of each state can be changed: use 'ppds metadata entity list-statusreasons', " +
+                        $"'add-statusreason', 'update-statusreason' or 'remove-statusreason' with '{entityLogicalName}'.",
+                    _ => $"Attribute '{columnLogicalName}' on '{entityLogicalName}' is not a Choice/Choices column with a local option set."
+                },
                 "ColumnLogicalName");
 
         var result = new List<(ColumnOptionInfo Info, Label? Labels)>();
@@ -2195,7 +2211,7 @@ public partial class DataverseMetadataAuthoringService : IMetadataAuthoringServi
             throw new MetadataValidationException(MetadataErrorCodes.MissingRequiredField,
                 "Provide an explicit value or --solution to derive the option value.", "Value");
 
-        var existing = await ReadColumnOptionsAsync(request.EntityLogicalName, request.ColumnLogicalName, retrieveAsIfPublished: true, ct).ConfigureAwait(false);
+        var existing = await ReadColumnOptionsAsync(request.EntityLogicalName, request.ColumnLogicalName, retrieveAsIfPublished: true, "add-statusreason", ct).ConfigureAwait(false);
         var existingValues = existing.Select(o => o.Value).ToList();
 
         int? optionPrefix = null;
@@ -2221,23 +2237,11 @@ public partial class DataverseMetadataAuthoringService : IMetadataAuthoringServi
         sdkRequest["AttributeLogicalName"] = request.ColumnLogicalName;
         WithColor(sdkRequest, request.Color);
 
-        InsertOptionValueResponse response;
-        try
-        {
-            await using var client = await _connectionPool.GetClientAsync(cancellationToken: ct).ConfigureAwait(false);
-            response = (InsertOptionValueResponse)await client.ExecuteAsync(sdkRequest, ct).ConfigureAwait(false);
-        }
-        catch (Exception ex) when (ex is not PpdsException and not MetadataValidationException)
-        {
-            throw new PpdsException(MetadataErrorCodes.SdkOperationFailed,
-                IsIndeterminate(ex)
-                    ? $"Adding option '{request.Label}' to '{request.EntityLogicalName}.{request.ColumnLogicalName}' {Interruption(ex)}, so whether it was added is unknown. " +
-                      "Check the column's options in Dataverse before retrying" +
-                      (request.Value.HasValue ? "." : "; a retry could add a second one with a new value.")
-                    : AppendDataverseFaultCode($"Failed to add option '{request.Label}' to '{request.EntityLogicalName}.{request.ColumnLogicalName}'.", ex), ex);
-        }
-
-        _cacheProvider?.InvalidateEntity(request.EntityLogicalName);
+        var response = (InsertOptionValueResponse)await SendWriteAsync(sdkRequest, new MetadataWrite(
+            $"Adding option '{request.Label}' to '{request.EntityLogicalName}.{request.ColumnLogicalName}'",
+            "added", CheckBeforeAdding("Check the column's options", request.Value),
+            $"Failed to add option '{request.Label}' to '{request.EntityLogicalName}.{request.ColumnLogicalName}'.", request.Publish),
+            () => _cacheProvider?.InvalidateEntity(request.EntityLogicalName), ct).ConfigureAwait(false);
         await ConfirmOptionWriteAsync(null, request.EntityLogicalName, request.ColumnLogicalName, response.NewOptionValue, lcid, request.Label, description: null, request.Color,
             $"Option '{request.Label}' was added with value {response.NewOptionValue} to '{request.EntityLogicalName}.{request.ColumnLogicalName}'.", request.Publish, ct).ConfigureAwait(false);
         if (request.Publish)
@@ -2263,7 +2267,7 @@ public partial class DataverseMetadataAuthoringService : IMetadataAuthoringServi
         EnsureSomethingToUpdate(request.NewLabel, null, request.Color, "--new-label or --color");
 
         // #1531: resolve the target (and its current label) from draft metadata so an unpublished option is visible.
-        var (target, targetLabels) = await ResolveDraftColumnOptionAsync(request.EntityLogicalName, request.ColumnLogicalName, request.Value, request.Label, ct).ConfigureAwait(false);
+        var (target, targetLabels) = await ResolveDraftColumnOptionAsync(request.EntityLogicalName, request.ColumnLogicalName, request.Value, request.Label, "update-statusreason", ct).ConfigureAwait(false);
 
         var lcid = request.NewLabel != null ? await BaseLanguageAsync(ct).ConfigureAwait(false) : 0;
         var notices = BaseLanguageNotices(lcid, ("NewLabel", "label", request.NewLabel, targetLabels));
@@ -2285,18 +2289,11 @@ public partial class DataverseMetadataAuthoringService : IMetadataAuthoringServi
         sdkRequest["AttributeLogicalName"] = request.ColumnLogicalName;
         WithColor(sdkRequest, request.Color);
 
-        try
-        {
-            await using var client = await _connectionPool.GetClientAsync(cancellationToken: ct).ConfigureAwait(false);
-            await client.ExecuteAsync(sdkRequest, ct).ConfigureAwait(false);
-        }
-        catch (Exception ex) when (ex is not PpdsException and not MetadataValidationException && !(ex is OperationCanceledException && ct.IsCancellationRequested))
-        {
-            throw new PpdsException(MetadataErrorCodes.SdkOperationFailed,
-                AppendDataverseFaultCode($"Failed to update option {target.Value} on '{request.EntityLogicalName}.{request.ColumnLogicalName}'.", ex), ex);
-        }
-
-        _cacheProvider?.InvalidateEntity(request.EntityLogicalName);
+        await SendWriteAsync(sdkRequest, new MetadataWrite(
+            $"Updating option {target.Value} on '{request.EntityLogicalName}.{request.ColumnLogicalName}'",
+            "updated", "Check the option before trying again.",
+            $"Failed to update option {target.Value} on '{request.EntityLogicalName}.{request.ColumnLogicalName}'.", request.Publish),
+            () => _cacheProvider?.InvalidateEntity(request.EntityLogicalName), ct).ConfigureAwait(false);
         await ConfirmOptionWriteAsync(null, request.EntityLogicalName, request.ColumnLogicalName, target.Value, lcid, request.NewLabel, description: null, request.Color,
             $"Option {target.Value} on '{request.EntityLogicalName}.{request.ColumnLogicalName}' was updated ({Sent(request.NewLabel, null, request.Color)}).", request.Publish, ct).ConfigureAwait(false);
         if (request.Publish)
@@ -2320,7 +2317,7 @@ public partial class DataverseMetadataAuthoringService : IMetadataAuthoringServi
                 "Provide --value or --label to identify the target option.", "Value");
 
         // #1531: resolve the target from draft metadata so an unpublished option can be removed.
-        var (target, _) = await ResolveDraftColumnOptionAsync(request.EntityLogicalName, request.ColumnLogicalName, request.Value, request.Label, ct).ConfigureAwait(false);
+        var (target, _) = await ResolveDraftColumnOptionAsync(request.EntityLogicalName, request.ColumnLogicalName, request.Value, request.Label, "remove-statusreason", ct).ConfigureAwait(false);
 
         if (request.DryRun)
         {
@@ -2336,20 +2333,14 @@ public partial class DataverseMetadataAuthoringService : IMetadataAuthoringServi
         sdkRequest["EntityLogicalName"] = request.EntityLogicalName;
         sdkRequest["AttributeLogicalName"] = request.ColumnLogicalName;
 
-        try
-        {
-            await using var client = await _connectionPool.GetClientAsync(cancellationToken: ct).ConfigureAwait(false);
-            await client.ExecuteAsync(sdkRequest, ct).ConfigureAwait(false);
-        }
-        catch (Exception ex) when (ex is not PpdsException and not MetadataValidationException && !(ex is OperationCanceledException && ct.IsCancellationRequested))
-        {
-            throw new PpdsException(MetadataErrorCodes.SdkOperationFailed,
-                AppendDataverseFaultCode($"Failed to remove option {target.Value} from '{request.EntityLogicalName}.{request.ColumnLogicalName}'.", ex), ex);
-        }
-
-        _cacheProvider?.InvalidateEntity(request.EntityLogicalName);
+        await SendWriteAsync(sdkRequest, new MetadataWrite(
+            $"Removing option {target.Value} from '{request.EntityLogicalName}.{request.ColumnLogicalName}'",
+            "removed", "Check whether it still exists before trying again.",
+            $"Failed to remove option {target.Value} from '{request.EntityLogicalName}.{request.ColumnLogicalName}'.", request.Publish),
+            () => _cacheProvider?.InvalidateEntity(request.EntityLogicalName), ct).ConfigureAwait(false);
         if (request.Publish)
-            await PublishEntityInternalAsync(request.EntityLogicalName, ct).ConfigureAwait(false);
+            await PublishAfterWriteAsync(request.EntityLogicalName,
+                $"Option {target.Value} was removed from '{request.EntityLogicalName}.{request.ColumnLogicalName}'.", ct).ConfigureAwait(false);
 
         _logger?.LogInformation("Removed local option {Value} from {Entity}.{Column}", target.Value, request.EntityLogicalName, request.ColumnLogicalName);
     }
@@ -2586,6 +2577,13 @@ public partial class DataverseMetadataAuthoringService : IMetadataAuthoringServi
         }
     }
 
+    /// <summary>The colours sent with the options of a created column. A refused or dropped colour must not look applied (#1763).</summary>
+    private static IEnumerable<ColorExpectation<AttributeMetadata>> CreatedColorExpectations(AttributeMetadata sent)
+        => sent is not EnumAttributeMetadata { OptionSet: { IsGlobal: false } local } ? []
+            : local.Options.Where(o => o.Value.HasValue && !string.IsNullOrEmpty(o.Color)).Select(o => new ColorExpectation<AttributeMetadata>(
+                $"option {o.Value} color", o.Color,
+                a => (a as EnumAttributeMetadata)?.OptionSet?.Options?.FirstOrDefault(stored => stored.Value == o.Value)?.Color));
+
     /// <summary>The single text of a label this service built (one base-language entry), or null when there is none.</summary>
     private static string? BaseLabelText(Label? label) => label?.LocalizedLabels?.FirstOrDefault()?.Label;
 
@@ -2688,58 +2686,9 @@ public partial class DataverseMetadataAuthoringService : IMetadataAuthoringServi
     private static bool IsIndeterminate(Exception ex) => ex is TimeoutException or OperationCanceledException
         || ex.InnerException is TimeoutException or OperationCanceledException;
 
-    private static string Interruption(Exception ex)
-        => ex is OperationCanceledException && ex is not TaskCanceledException ? "was cancelled" : "timed out or was cancelled";
-
-    /// <summary>
-    /// Publishes after a committed option write. A failure keeps its own code, exit classification and
-    /// re-authentication signal, and its message says what was already written and that it is not published.
-    /// </summary>
-    private async Task PublishAfterWriteAsync(string entityLogicalName, string written, CancellationToken ct)
-    {
-        var publication = new PostWriteRequest(ct);
-        try
-        {
-            await PublishEntityInternalAsync(entityLogicalName, ct, publication).ConfigureAwait(false);
-        }
-        catch (OperationCanceledException ex)
-        {
-            throw PublishNotCompleted(entityLogicalName, written, ex, ct, publication.Sent);
-        }
-        catch (Exception ex)
-        {
-            var (mapped, exit) = ExceptionMapper.MapWithExitCode(ex);
-            var reason = ex switch
-            {
-                PpdsException or MetadataValidationException => "publishing failed: " + ex.Message.TrimEnd('.'),
-                _ => "publishing failed"
-            };
-            var message = $"{written} It is saved but not published: {reason}. Run 'ppds metadata publish {entityLogicalName}' to publish it.";
-            if (ex is MetadataValidationException validation)
-                throw new MetadataValidationException(validation.ErrorCode, message, validation.Field, ex);
-            if (exit == ExitCodes.AuthError)
-                throw new PpdsAuthException(mapped.Code, message, ex) { RequiresReauthentication = ReauthenticationContext(ex).Count > 0 };
-            throw new PpdsException(mapped.Code, message, ex);
-        }
-    }
-
-    /// <summary>
-    /// Publishes after a committed table or column write (#1761). A cancellation of the publish is never a plain
-    /// cancellation: it is <see cref="MetadataErrorCodes.PublishNotCompleted"/>, saying what was written (and that its
-    /// labels were confirmed, when <paramref name="labelsConfirmed"/>). Other publish failures keep their existing handling.
-    /// </summary>
-    private async Task PublishCommittedWriteAsync(string entityLogicalName, string written, bool labelsConfirmed, CancellationToken ct)
-    {
-        var publication = new PostWriteRequest(ct);
-        try
-        {
-            await PublishEntityInternalAsync(entityLogicalName, ct, publication).ConfigureAwait(false);
-        }
-        catch (OperationCanceledException ex)
-        {
-            throw PublishNotCompleted(entityLogicalName, WithConfirmedLabels(written, labelsConfirmed), ex, ct, publication.Sent);
-        }
-    }
+    /// <summary>What to do before an insert whose outcome is unknown is tried again.</summary>
+    private static string CheckBeforeAdding(string check, int? givenValue)
+        => $"{check} before retrying{(givenValue.HasValue ? "." : "; a retry could add a second one with a new value.")}";
 
     /// <summary>What was written, followed by "Its labels were confirmed." when a label was sent and confirmed.</summary>
     private static string WithConfirmedLabels(string written, bool labelsConfirmed)
@@ -2756,10 +2705,17 @@ public partial class DataverseMetadataAuthoringService : IMetadataAuthoringServi
         => new(MetadataErrorCodes.PublishNotCompleted,
             requestSent
                 ? $"{written} The change is saved, but publication (--publish) {(ct.IsCancellationRequested ? "was cancelled" : "timed out or was cancelled")}, " +
-                  $"so whether it is published is unknown. Run 'ppds metadata publish {entityLogicalName}' to publish it."
+                  $"so whether it is published is unknown: Dataverse may still finish it. Run 'ppds metadata publish {entityLogicalName}' to publish it."
                 : $"{written} The change is saved, but publication (--publish) was cancelled before the publish request was sent, " +
                   $"so it is not published. Run 'ppds metadata publish {entityLogicalName}' to publish it.",
             ex);
+
+    /// <summary>The cache entries that a write to a table's definition makes stale.</summary>
+    private void InvalidateTable(string entityLogicalName)
+    {
+        _cacheProvider?.InvalidateEntityList();
+        _cacheProvider?.InvalidateEntity(entityLogicalName);
+    }
 
     /// <summary>The cache entries a committed option write makes stale: the table for a local target, else the global choices.</summary>
     private void InvalidateOptionCache(string? entityLogicalName, string? attributeLogicalName)
@@ -2816,10 +2772,10 @@ public partial class DataverseMetadataAuthoringService : IMetadataAuthoringServi
             OptionSetMetadataBase? read;
             (optionSetName, read) = await WithGlobalChoiceNameAsync(optionSetName, "OptionSetName", async name =>
             {
-                await using var client = await GetMetadataClientAsync(ct).ConfigureAwait(false);
+                await using var lease = await GetSendingLeaseAsync(ct).ConfigureAwait(false);
                 confirmation.BeforeSend();
-                var response = await client
-                    .ExecuteAsync(new RetrieveOptionSetRequest { Name = name, RetrieveAsIfPublished = true }, ct).ConfigureAwait(false);
+                var response = await lease.SendAsync(client => client
+                    .ExecuteAsync(new RetrieveOptionSetRequest { Name = name, RetrieveAsIfPublished = true }, ct), ct).ConfigureAwait(false);
                 return (response as RetrieveOptionSetResponse)?.Results.TryGetValue("OptionSetMetadata", out var metadata) == true
                     ? metadata as OptionSetMetadataBase : null;
             }, metadata => metadata?.Name, ct).ConfigureAwait(false);
@@ -2845,12 +2801,12 @@ public partial class DataverseMetadataAuthoringService : IMetadataAuthoringServi
     {
         var ct = confirmation.Token;
         AttributeMetadata? attribute;
-        await using (var client = await GetMetadataClientAsync(ct).ConfigureAwait(false))
+        await using (var lease = await GetSendingLeaseAsync(ct).ConfigureAwait(false))
         {
             try
             {
                 confirmation.BeforeSend();
-                var retrieveResponse = await client.ExecuteAsync(
+                var retrieveResponse = await lease.SendAsync(client => client.ExecuteAsync(
                     new RetrieveAttributeRequest
                     {
                         EntityLogicalName = entityLogicalName,
@@ -2858,7 +2814,7 @@ public partial class DataverseMetadataAuthoringService : IMetadataAuthoringServi
                         // The inserted option and other pending changes may not yet be published.
                         RetrieveAsIfPublished = true
                     },
-                    ct).ConfigureAwait(false);
+                    ct), ct).ConfigureAwait(false);
                 attribute = (retrieveResponse as RetrieveAttributeResponse)?.Results.TryGetValue("AttributeMetadata", out var metadata) == true
                     ? metadata as AttributeMetadata : null;
             }
@@ -2939,10 +2895,7 @@ public partial class DataverseMetadataAuthoringService : IMetadataAuthoringServi
             attr.OptionSet = BuildLocalOptionSet(options, lcid);
         }
 
-        if (request.DefaultValue.HasValue)
-            attr.DefaultFormValue = request.DefaultValue;
-
-        return attr;
+        return attr; // no default: Dataverse keeps none for a multi-select choice, and the request is refused earlier
     }
 
     private async Task ValidatePrimaryIdLabelUpdateAsync(
@@ -3116,12 +3069,14 @@ public partial class DataverseMetadataAuthoringService : IMetadataAuthoringServi
 
     /// <summary>
     /// Create: blank text is not given (the default applies); other text must name a level, and a format given for a
-    /// String, Integer or DateTime column must name one that type takes. Checked before anything is read.
+    /// String, Integer or DateTime column must name one that type takes. A date behaviour that is given, blank included,
+    /// must name one. Checked before anything is read.
     /// </summary>
     private static void ValidateCreateColumnText(CreateColumnRequest request)
     {
         if (!string.IsNullOrWhiteSpace(request.RequiredLevel))
             ParseNamedRequiredLevel(request.RequiredLevel);
+        ParseDateTimeBehavior(request.DateTimeBehavior);
         if (string.IsNullOrWhiteSpace(request.Format))
             return;
         _ = request.ColumnType switch
@@ -3131,6 +3086,19 @@ public partial class DataverseMetadataAuthoringService : IMetadataAuthoringServi
             SchemaColumnType.DateTime => (object?)ParseDateTimeFormat(request.Format),
             _ => null
         };
+    }
+
+    /// <summary>
+    /// Only a Choice and a Boolean column keep a default. Dataverse accepts one for a multi-select choice and drops it,
+    /// and the other types never send it, so the create reported a default that the column does not have.
+    /// </summary>
+    private static void ValidateCreateDefaultValue(CreateColumnRequest request)
+    {
+        if (request.DefaultValue.HasValue && request.ColumnType is not (SchemaColumnType.Choice or SchemaColumnType.Boolean))
+            throw new MetadataValidationException(MetadataErrorCodes.InvalidConstraint,
+                $"DefaultValue does not apply to a column of type {request.ColumnType}. Only Choice and Boolean columns keep a default" +
+                (request.ColumnType == SchemaColumnType.Choices ? "; Dataverse drops it for a multi-select choice" : "") +
+                ". Nothing was changed.", "DefaultValue");
     }
 
     /// <summary>
@@ -3182,6 +3150,13 @@ public partial class DataverseMetadataAuthoringService : IMetadataAuthoringServi
         };
     }
 
+    /// <summary>True when a format other than DateOnly was given with the behaviour DateOnly, which takes no other (#2533).</summary>
+    private static bool IgnoresFormat(CreateColumnRequest request)
+        => request.ColumnType == SchemaColumnType.DateTime
+            && ParseDateTimeBehavior(request.DateTimeBehavior) == Microsoft.Xrm.Sdk.Metadata.DateTimeBehavior.DateOnly
+            && !string.IsNullOrWhiteSpace(request.Format)
+            && ParseDateTimeFormat(request.Format) != DateTimeFormat.DateOnly;
+
     private static DateTimeAttributeMetadata BuildDateTimeAttribute(CreateColumnRequest request)
     {
         var behavior = ParseDateTimeBehavior(request.DateTimeBehavior);
@@ -3192,18 +3167,11 @@ public partial class DataverseMetadataAuthoringService : IMetadataAuthoringServi
         return new DateTimeAttributeMetadata { DateTimeBehavior = behavior, Format = format };
     }
 
-    private static DateTimeBehavior? ParseDateTimeBehavior(string? behavior)
-    {
-        if (string.IsNullOrWhiteSpace(behavior))
-            return Microsoft.Xrm.Sdk.Metadata.DateTimeBehavior.UserLocal;
-
-        return behavior.ToLowerInvariant() switch
-        {
-            "dateonly" => Microsoft.Xrm.Sdk.Metadata.DateTimeBehavior.DateOnly,
-            "timezoneindependent" => Microsoft.Xrm.Sdk.Metadata.DateTimeBehavior.TimeZoneIndependent,
-            _ => Microsoft.Xrm.Sdk.Metadata.DateTimeBehavior.UserLocal
-        };
-    }
+    private static DateTimeBehavior ParseDateTimeBehavior(string? behavior)
+        => behavior == null
+            ? Microsoft.Xrm.Sdk.Metadata.DateTimeBehavior.UserLocal
+            : DateTimeBehaviorText.Read(behavior)
+                ?? throw new MetadataValidationException(MetadataErrorCodes.InvalidConstraint, DateTimeBehaviorText.Refusal, "DateTimeBehavior");
 
     private static DateTimeFormat? ParseDateTimeFormat(string? format)
     {
@@ -3262,15 +3230,15 @@ public partial class DataverseMetadataAuthoringService : IMetadataAuthoringServi
     /// <param name="entityLogicalName">The table to publish.</param>
     /// <param name="ct">Cancellation token.</param>
     /// <param name="publication">Tracks dispatch when publishing a committed write (#1761).</param>
-    private async Task PublishEntityInternalAsync(string entityLogicalName, CancellationToken ct, PostWriteRequest? publication = null)
+    private async Task PublishEntityInternalAsync(string entityLogicalName, CancellationToken ct, PostWriteRequest publication)
     {
         var parameterXml = $"<importexportxml><entities><entity>{entityLogicalName}</entity></entities></importexportxml>";
         var publishRequest = new PublishXmlRequest { ParameterXml = parameterXml };
 
-        publication?.Token.ThrowIfCancellationRequested();
-        await using var client = await GetMetadataClientAsync(ct).ConfigureAwait(false);
-        publication?.BeforeSend();
-        await client.ExecuteAsync(publishRequest, ct).ConfigureAwait(false);
+        publication.Token.ThrowIfCancellationRequested();
+        await using var lease = await GetSendingLeaseAsync(ct).ConfigureAwait(false);
+        publication.BeforeSend();
+        await lease.SendAsync(client => client.ExecuteAsync(publishRequest, ct), ct).ConfigureAwait(false);
 
         _logger?.LogInformation("Published entity '{Entity}'", entityLogicalName);
     }

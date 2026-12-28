@@ -18,11 +18,15 @@ namespace PPDS.Cli.Tests.Commands.Api;
 public sealed class ApiRequestMissingTypeTests : IDisposable
 {
     private const string Url = "https://a.invalid";
-    private const string Refusal = "Error: Mutating request blocked on Production environment '" + Url + "'. Add --confirm to proceed.";
 
     private sealed class WindowsOnlyTheoryAttribute : TheoryAttribute
     {
         public WindowsOnlyTheoryAttribute() => Skip = OperatingSystem.IsWindows() ? null : "Needs the Windows credential store.";
+    }
+
+    private sealed class WindowsOnlyFactAttribute : FactAttribute
+    {
+        public WindowsOnlyFactAttribute() => Skip = OperatingSystem.IsWindows() ? null : "Needs the Windows credential store.";
     }
 
     private readonly DirectoryInfo _config = Directory.CreateTempSubdirectory("ppds-api-type-");
@@ -54,12 +58,34 @@ public sealed class ApiRequestMissingTypeTests : IDisposable
     }
 
     [WindowsOnlyTheory]
-    [InlineData(null, null, true)]
-    [InlineData(EnvironmentType.Unknown, null, true)]
-    [InlineData(EnvironmentType.Production, null, false)]
-    [InlineData(EnvironmentType.Development, ProtectionLevel.Production, false)]
-    [InlineData(EnvironmentType.Unknown, ProtectionLevel.Production, false)]
-    public async Task ARefusedWrite_SaysWhenOnlyTheMissingTypeMakesItProduction(EnvironmentType? type, ProtectionLevel? protection, bool explained)
+    [InlineData(EnvironmentType.Unknown, null)]
+    [InlineData(EnvironmentType.Production, null)]
+    [InlineData(EnvironmentType.Development, ProtectionLevel.Production)]
+    [InlineData(EnvironmentType.Unknown, ProtectionLevel.Production)]
+    public async Task ARefusedWrite_DoesNotBlameAMissingType_WhenOneIsSaved(EnvironmentType? type, ProtectionLevel? protection)
+    {
+        var exit = await PostAsync(type, protection);
+
+        Assert.True(exit == ExitCodes.ConfirmationRequired, $"Exit code {exit}: {_error}");
+        Assert.Contains($"--confirm-env {Url}", _error.ToString());
+        Assert.DoesNotContain("This environment has no saved type, so it is treated as Production.", _error.ToString());
+
+        // A caller refused for a missing confirmation is not shown how to lower the protection (#1829).
+        Assert.DoesNotContain("env config", _error.ToString());
+    }
+
+    /// <summary>The type is read from Dataverse then, and this profile cannot connect (#2551).</summary>
+    [WindowsOnlyFact]
+    public async Task AWriteWithNoSavedType_ThatCannotConnect_IsAFailedConnection()
+    {
+        var exit = await PostAsync(type: null, protection: null);
+
+        Assert.True(exit == ExitCodes.ConnectionError, $"Exit code {exit}: {_error}");
+        Assert.Contains($"Could not connect to '{Url}'. Check the address", _error.ToString());
+        Assert.DoesNotContain("--confirm-env", _error.ToString());
+    }
+
+    private async Task<int> PostAsync(EnvironmentType? type, ProtectionLevel? protection)
     {
         var profiles = new ProfileCollection();
         profiles.Add(new AuthProfile
@@ -80,14 +106,32 @@ public sealed class ApiRequestMissingTypeTests : IDisposable
             });
         }
 
-        var exit = await new RootCommand { ApiRequestCommand.Create() }
+        return await new RootCommand { ApiRequestCommand.Create() }
             .Parse(["request", "--path", "/api/data/v9.2/accounts", "--method", "POST", "--body", "{}"]).InvokeAsync();
+    }
 
-        Assert.True(exit == ExitCodes.Failure, $"Exit code {exit}: {_error}");
-        var expected = Refusal + (explained ? " This environment has no saved type, so it is treated as Production." : "");
-        Assert.Contains(expected + Environment.NewLine, _error.ToString());
+    [Theory]
+    [InlineData("--path accounts", 3, "Validation.InvalidArguments")]
+    [InlineData("--path /api/data/v9.2/accounts --body-file absent.json", 6, "Validation.FileNotFound")]
+    [InlineData("--path /api/data/v9.2/accounts --profile nobody", 6, "Auth.ProfileNotFound")]
+    public async Task AFailure_HasTheExitCodeOfItsError_AndIsJsonWhenAsked(string arguments, int expectedExit, string expectedCode)
+    {
+        var originalOut = Console.Out;
+        using var output = new StringWriter();
+        Console.SetOut(output);
+        int exit;
+        try
+        {
+            exit = await new RootCommand { ApiRequestCommand.Create() }
+                .Parse(["request", .. arguments.Split(' '), "--output-format", "json"]).InvokeAsync();
+        }
+        finally
+        {
+            Console.SetOut(originalOut);
+        }
 
-        // A caller refused for a missing confirmation is not shown how to lower the protection (#1829).
-        Assert.DoesNotContain("env config", _error.ToString());
+        Assert.True(exit == expectedExit, $"Exit code {exit}: {output}{_error}");
+        using var json = System.Text.Json.JsonDocument.Parse(output.ToString());
+        Assert.Equal(expectedCode, json.RootElement.GetProperty("error").GetProperty("code").GetString());
     }
 }

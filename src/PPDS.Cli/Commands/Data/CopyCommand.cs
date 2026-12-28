@@ -2,8 +2,8 @@ using System.CommandLine;
 using Microsoft.Extensions.DependencyInjection;
 using PPDS.Cli.Infrastructure;
 using PPDS.Cli.Infrastructure.Errors;
-using PPDS.Cli.Infrastructure.Safety;
 using PPDS.Dataverse.BulkOperations;
+using PPDS.Dataverse.Pooling;
 using PPDS.Migration.Export;
 using PPDS.Migration.Formats;
 using PPDS.Migration.Import;
@@ -24,7 +24,7 @@ public static class CopyCommand
         Func<ServiceProvider>? targetFactory,
         Func<IServiceProvider, IExporter>? getExporter = null)
     {
-        var schemaOption = new Option<FileInfo>("--schema", "-s")
+        var schemaOption = new Option<FileInfo>("--schema")
         {
             Description = "Path to schema.xml file",
             Required = true
@@ -100,11 +100,7 @@ public static class CopyCommand
             DefaultValueFactory = _ => false
         };
 
-        var continueOnErrorOption = new Option<bool>("--continue-on-error")
-        {
-            Description = "Continue import on individual record failures",
-            DefaultValueFactory = _ => true
-        };
+        var continueOnErrorOption = DataWriteOutcome.CreateContinueOnErrorOption(severalTables: true);
 
         var stripOwnerFieldsOption = new Option<bool>("--strip-owner-fields")
         {
@@ -114,9 +110,9 @@ public static class CopyCommand
 
         var skipUnresolvedLookupsOption = ImportCommand.CreateSkipUnresolvedLookupsOption();
 
-        var userMappingOption = new Option<FileInfo?>("--user-mapping", "-u")
+        var userMappingOption = new Option<FileInfo?>("--user-mapping")
         {
-            Description = "Path to user mapping XML file for remapping user references"
+            Description = "Path to user mapping XML file for remapping user references. An owner who is not in the file: a new record belongs to the user who runs the copy, and an existing record keeps its owner. The copy says how many records this affects. useCurrentUserAsDefault=\"false\" in the file sends such owners unchanged. Any other user who is not in the file is sent unchanged"
         };
         userMappingOption.Validators.Add(result =>
         {
@@ -146,6 +142,7 @@ public static class CopyCommand
             targetProfileOption,
             sourceEnvOption,
             targetEnvOption,
+            EnvironmentConfirmation.Option,
             tempDirOption,
             parallelOption,
             batchSizeOption,
@@ -168,6 +165,7 @@ public static class CopyCommand
             var targetProfile = parseResult.GetValue(targetProfileOption);
             var sourceEnv = parseResult.GetValue(sourceEnvOption)!;
             var targetEnv = parseResult.GetValue(targetEnvOption)!;
+            var confirmedEnvironment = parseResult.GetValue(EnvironmentConfirmation.Option);
             var tempDir = parseResult.GetValue(tempDirOption);
             var parallel = parseResult.GetValue(parallelOption);
             var batchSize = parseResult.GetValue(batchSizeOption);
@@ -186,7 +184,7 @@ public static class CopyCommand
 
             return await ExecuteAsync(
                 sourceProfile, targetProfile,
-                sourceEnv, targetEnv,
+                sourceEnv, targetEnv, confirmedEnvironment,
                 schema, tempDir, parallel, batchSize,
                 bypassPlugins, bypassFlows, skipMissingColumns,
                 continueOnError, stripOwnerFields, skipUnresolvedLookups, userMappingFile,
@@ -211,11 +209,29 @@ public static class CopyCommand
         return true;
     }
 
+    /// <summary>
+    /// The export is only the first half of a copy, so in JSON its end is progress, not a second "complete" event that
+    /// says success before anything is written.
+    /// </summary>
+    private sealed class ExportPhaseProgress(IProgressReporter progress) : IProgressReporter
+    {
+        public string OperationName { get => progress.OperationName; set => progress.OperationName = value; }
+        public void Report(ProgressEventArgs args) => progress.Report(args);
+        public void Complete(MigrationResult result) => progress.Report(new ProgressEventArgs
+        {
+            Phase = MigrationPhase.Exporting,
+            Message = $"Export finished: {result.SuccessCount} record(s) read from the source."
+        });
+        public void Error(Exception exception, string? context = null) => progress.Error(exception, context);
+        public void Reset() => progress.Reset();
+    }
+
     private static async Task<int> ExecuteAsync(
         string? sourceProfileName,
         string? targetProfileName,
         string sourceEnv,
         string targetEnv,
+        string? confirmedEnvironment,
         FileInfo schema,
         DirectoryInfo? tempDir,
         int parallel,
@@ -236,15 +252,20 @@ public static class CopyCommand
         CancellationToken cancellationToken)
     {
         string? tempDataFile = null;
+        var importStarted = false;
+        var importReturned = false;
+        Exception? failure = null;
+        ExportResult? exportResult = null;
         var progressReporter = ServiceFactory.CreateProgressReporter(outputFormat, "Copy");
+        // Holds the last event of the import back until the connections are closed.
+        var reports = new ImportCommand.ReportCompletion(progressReporter, "Copy");
 
         try
         {
             var tempDirectory = tempDir?.FullName ?? Path.GetTempPath();
             if (!Directory.Exists(tempDirectory))
             {
-                progressReporter.Error(new DirectoryNotFoundException($"Temporary directory does not exist: {tempDirectory}"), null);
-                return ExitCodes.InvalidArguments;
+                throw new DirectoryNotFoundException($"Temporary directory does not exist: {tempDirectory}");
             }
 
             // Refuse a schema setting PPDS cannot read before signing in to either environment (#2081)
@@ -272,14 +293,20 @@ public static class CopyCommand
                 ProfileServiceFactory.DefaultDeviceCodeCallback, beforeInteractiveAuth: null,
                 cancellationToken, "--target-profile", "--target-env");
 
-            // Before the export, so a refused copy does no work.
-            sourceProvider.GetRequiredService<IShakedownGuard>().EnsureCanMutate("data.copy");
+            // Before the export, so a refused copy does no work. Only the target is written to.
+            await EnvironmentConfirmation.EnsureAsync(targetProvider, "data.copy", confirmedEnvironment, cancellationToken);
 
             if (outputFormat != OutputFormat.Json)
             {
                 var sourceConnectionInfo = sourceProvider.GetRequiredService<ResolvedConnectionInfo>();
                 ConsoleHeader.WriteConnectedAsLabeled("Source", sourceConnectionInfo);
             }
+
+            // Before the export too, so that a copy that cannot finish reads no data (#45).
+            await ImportPlanGuard.EnsureNoElasticTablesAsync(
+                importSchema, sourceProvider.GetRequiredService<IDataverseConnectionPool>(), "source", cancellationToken);
+            await ImportPlanGuard.EnsureNoElasticTablesAsync(
+                importSchema, targetProvider.GetRequiredService<IDataverseConnectionPool>(), "target", cancellationToken);
 
             var exporter = getExporter?.Invoke(sourceProvider) ?? sourceProvider.GetRequiredService<IExporter>();
 
@@ -292,16 +319,91 @@ public static class CopyCommand
             // Set operation name for export phase
             progressReporter.OperationName = "Export";
 
-            var exportResult = await exporter.ExportAsync(
+            exportResult = await exporter.ExportAsync(
                 schema.FullName,
                 tempDataFile,
                 exportOptions,
-                progressReporter,
+                outputFormat == OutputFormat.Json ? new ExportPhaseProgress(progressReporter) : progressReporter,
                 cancellationToken);
 
-            if (!PrepareImportPhase(exportResult, progressReporter, cancellationToken))
-                return ExitCodes.Failure;
+            if (PrepareImportPhase(exportResult, progressReporter, cancellationToken))
+                await ImportAsync(targetProvider);
+        }
+        catch (ProfileBindingException ex)
+        {
+            return ex.WriteTo(ServiceFactory.CreateOutputWriter(outputFormat, debug));
+        }
+        catch (Exception ex)
+        {
+            failure = ex;
+        }
+        finally
+        {
+            // Clean up temp file
+            if (tempDataFile != null && File.Exists(tempDataFile))
+            {
+                try
+                {
+                    // Do not emit a second completion event after the import result.
+                    File.Delete(tempDataFile);
+                }
+                catch
+                {
+                    // Ignore cleanup errors
+                }
+            }
+        }
 
+        if (exportResult is { Success: false })
+        {
+            // The exporter has reported each table it could not read.
+            var notRead = ExportCommand.BuildFailure(exportResult, outputPath: null);
+            ExportCommand.WriteFailure(notRead, outputFormat, Console.Out);
+            return ErrorExitCodes.Of(notRead.Error!.Code);
+        }
+
+        // The reporter clears its result when it publishes the last event.
+        var outcome = new ImportOutcome(outputFormat, debug) { Exported = exportResult, Result = reports.Result, Stop = reports.Stop };
+
+        if (failure is null)
+        {
+            reports.Publish();
+            if (outputFormat != OutputFormat.Json)
+            {
+                ImportCommand.WriteUnresolvedLookupWarnings(outcome.Result!);
+                DataWriteOutcome.WriteRefusedBatches(
+                    outcome.Result!.Errors.Select(e => (e.RefusedBatch, $"{e.EntityLogicalName} {e.RecordId}")), continueOnError, hasBatchSize: false);
+            }
+
+            return outcome.Write();
+        }
+
+        // The importer returns or reports its counts for every failure after it started to write, so without them
+        // nothing was written. Only a cancelled import may have written something without saying so.
+        if (!importStarted || (failure is not OperationCanceledException && !importReturned && !reports.HasOutcome))
+        {
+            return SchemaAttributeRefusal.Report(
+                DataCommandFailure.Name(failure, "Copy", cancellationToken), outputFormat, debug, ImportCommand.NothingWritten);
+        }
+
+        if (failure is OperationCanceledException && !importReturned)
+        {
+            var byUser = cancellationToken.IsCancellationRequested;
+            ImportCommand.ReportCancellation(progressReporter, reportsRequested: false,
+                outcome: reports.Result == null ? "" : reports.DescribeOutcome(cancelled: true), byUser: byUser, operation: "Copy");
+            return outcome.WriteCancelled("Copy", byUser, failure);
+        }
+
+        progressReporter.Error(failure, $"{(reports.Result == null ? "" : reports.DescribeOutcome())}Copy failed. Check the target before retrying.");
+        if (debug && outputFormat != OutputFormat.Json)
+            Console.Error.WriteLine(failure.StackTrace);
+        // After the import returned, only closing the connections can fail.
+        return importReturned
+            ? outcome.WriteCleanupFailure("Copy", failure)
+            : outcome.Write(ImportOutcome.CodeOf(failure), $"{failure.Message} Check the target before you try again.", failure);
+
+        async Task ImportAsync(ServiceProvider targetProvider)
+        {
             if (outputFormat != OutputFormat.Json)
             {
                 var targetConnectionInfo = targetProvider.GetRequiredService<ResolvedConnectionInfo>();
@@ -351,68 +453,14 @@ public static class CopyCommand
                 UserMappings = userMappings
             };
 
-            var importResult = await importer.ImportAsync(
+            importStarted = true;
+            using var writing = CommandCancellation.Writing();
+            reports.Result = await importer.ImportAsync(
                 tempDataFile,
                 importOptions,
-                progressReporter,
+                reports,
                 cancellationToken);
-
-            if (outputFormat != OutputFormat.Json)
-            {
-                ImportCommand.WriteUnresolvedLookupWarnings(importResult);
-            }
-
-            return ImportCommand.ToExitCode(importResult);
-        }
-        catch (OperationCanceledException)
-        {
-            progressReporter.Error(new OperationCanceledException(), "Copy cancelled by user.");
-            return ExitCodes.Failure;
-        }
-        catch (SchemaMismatchException ex)
-        {
-            // Schema mismatch gets special handling - display the detailed message
-            Console.Error.WriteLine();
-            Console.Error.WriteLine(ex.Message);
-            return ExitCodes.Failure;
-        }
-        catch (ProfileBindingException ex)
-        {
-            return ex.WriteTo(ServiceFactory.CreateOutputWriter(outputFormat, debug));
-        }
-        catch (ImportRefusedException ex)
-        {
-            return SchemaAttributeRefusal.Report(ex, outputFormat);
-        }
-        catch (SchemaAttributeException ex)
-        {
-            // The schema holds a setting PPDS cannot read; nothing was exported or imported (#2081)
-            return SchemaAttributeRefusal.Report(ex, outputFormat, debug);
-        }
-        catch (Exception ex)
-        {
-            progressReporter.Error(ex, "Copy failed");
-            if (debug)
-            {
-                Console.Error.WriteLine(ex.StackTrace);
-            }
-            return ExitCodes.Failure;
-        }
-        finally
-        {
-            // Clean up temp file
-            if (tempDataFile != null && File.Exists(tempDataFile))
-            {
-                try
-                {
-                    // Do not emit a second completion event after the import result.
-                    File.Delete(tempDataFile);
-                }
-                catch
-                {
-                    // Ignore cleanup errors
-                }
-            }
+            importReturned = true;
         }
     }
 }

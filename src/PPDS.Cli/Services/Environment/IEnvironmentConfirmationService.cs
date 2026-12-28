@@ -36,6 +36,42 @@ public interface IEnvironmentConfirmationService
         string operation,
         string? confirmedEnvironment = null,
         CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// The target and its write protection now. Reads only; it neither asks the user nor acknowledges. It connects when
+    /// no type or protection is saved, to read the type.
+    /// </summary>
+    Task<EnvironmentWriteProtection> GetProtectionAsync(CancellationToken cancellationToken = default);
+}
+
+/// <summary>The write protection of one environment.</summary>
+/// <param name="EnvironmentUrl">The normalized address.</param>
+/// <param name="Type">The saved type, or else the one Dataverse reports; Unknown when neither is known.</param>
+/// <param name="Protection">The protection that follows from it.</param>
+/// <param name="Note">Says what the type and the protection leave open: why an environment without a saved type is protected, or under
+/// which other address the type is saved. Empty otherwise.</param>
+/// <param name="ReportedType">The type as Dataverse reports it, when that is what decided; null otherwise.</param>
+/// <param name="IsTypeSaved">Whether <paramref name="Type"/> is one that the user saved.</param>
+public sealed record EnvironmentWriteProtection(
+    string EnvironmentUrl, EnvironmentType Type, ProtectionLevel Protection, string Note, string? ReportedType = null,
+    bool IsTypeSaved = false)
+{
+    /// <summary>
+    /// Whether a write needs the environment confirmed. Anything but Development does, so a level that is not a defined
+    /// member can never pass unconfirmed (#1829).
+    /// </summary>
+    public bool NeedsConfirmation => Protection is not ProtectionLevel.Development;
+
+    /// <summary>
+    /// The type, where it comes from, and the protection, for example "(saved type: Production, protection: Production)".
+    /// </summary>
+    public string Describe()
+    {
+        var type = ReportedType is not null ? $"type from Dataverse: {ReportedType}"
+            : IsTypeSaved ? $"saved type: {Type}"
+            : "type: Unknown";
+        return $"({type}, protection: {Protection})";
+    }
 }
 
 /// <summary>Stable codes for target acknowledgement failures.</summary>

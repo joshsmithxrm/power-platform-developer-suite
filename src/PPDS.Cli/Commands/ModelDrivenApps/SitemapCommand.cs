@@ -34,6 +34,7 @@ public static class SitemapCommand
             ModelDrivenAppCommandGroup.EnvironmentOption
         };
 
+        var outputOption = OutputFile.AddTo(command, "sitemap XML", "--raw", result => result.GetValue(rawOption));
         GlobalOptions.AddToCommand(command);
 
         command.SetAction(async (parseResult, ct) =>
@@ -41,10 +42,11 @@ public static class SitemapCommand
             var app = parseResult.GetValue(ModelDrivenAppCommandGroup.AppOption);
             var unpublished = parseResult.GetValue(unpublishedOption);
             var raw = parseResult.GetValue(rawOption);
+            var output = parseResult.GetValue(outputOption);
             var profile = parseResult.GetValue(ModelDrivenAppCommandGroup.ProfileOption);
             var environment = parseResult.GetValue(ModelDrivenAppCommandGroup.EnvironmentOption);
             var globalOptions = GlobalOptions.GetValues(parseResult);
-            return await ExecuteAsync(app, unpublished, raw, profile, environment, globalOptions, ct);
+            return await ExecuteAsync(app, unpublished, raw, output, profile, environment, globalOptions, ct);
         });
 
         return command;
@@ -54,6 +56,7 @@ public static class SitemapCommand
         string? appName,
         bool unpublished,
         bool raw,
+        string? output,
         string? profile,
         string? environment,
         GlobalOptionValues globalOptions,
@@ -69,6 +72,8 @@ public static class SitemapCommand
 
         try
         {
+            OutputFile.EnsureNew(output);
+
             await using var serviceProvider = await ProfileServiceFactory.CreateFromProfilesAsync(
                 profile, environment, globalOptions.Verbose, globalOptions.Debug,
                 ProfileServiceFactory.DefaultDeviceCodeCallback, ct);
@@ -86,7 +91,11 @@ public static class SitemapCommand
             {
                 var xml = await service.GetSitemapXmlAsync(appName, unpublished, ct);
 
-                if (globalOptions.IsJsonMode)
+                if (output is not null)
+                {
+                    await OutputFile.WriteAsync(output, xml, writer, ct);
+                }
+                else if (globalOptions.IsJsonMode)
                 {
                     writer.WriteSuccess(new { xml });
                 }

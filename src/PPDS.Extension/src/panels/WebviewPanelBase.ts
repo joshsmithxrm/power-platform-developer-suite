@@ -2,21 +2,30 @@ import * as vscode from 'vscode';
 
 import type { DaemonClient } from '../daemonClient.js';
 import type { ProfileInfo } from '../types.js';
+import type { WriteTarget } from '../utils/confirmedWrite.js';
+import { secureEnvironmentUrl } from '../utils/environmentAddress.js';
 import { showErrorWithReport } from '../utils/errorNotify.js';
-import { profileSelector } from '../utils/profileSelector.js';
+import { profileSelector, sameProfile, selectorLabel, selects } from '../utils/profileSelector.js';
 
 import { type ContextPickerResult, showContextPicker } from './environmentPicker.js';
 
-function organizationUrlKey(value: string | undefined): string | undefined {
+export function organizationUrlKey(value: string | undefined): string | undefined {
     if (!value) return undefined;
     try {
-        const url = new URL(value);
+        const url = new URL(secureEnvironmentUrl(value));
         if ((url.protocol !== 'https:' && url.protocol !== 'http:') || url.username || url.password || url.search || url.hash) return undefined;
         return url.origin + url.pathname.replace(/\/+$/, '');
     } catch {
         return undefined;
     }
 }
+
+/** Messages that reach no environment, choose one, or only help to write a query. All others need the panel's profile and environment. */
+const NEEDS_NO_TARGET: ReadonlySet<string> = new Set([
+    'ready', 'goBack', 'showLog', 'webviewError', 'copyToClipboard', 'requestClipboard', 'requestEnvironmentList', 'openHelp', 'persistState',
+    'cancelQuery', 'clearResults', 'saveQuery', 'loadQueryFromFile', 'openInNotebook', 'showHistory', 'openRecordUrl',
+    'convertQuery', 'requestCompletions', 'requestValidation',
+]);
 
 /**
  * Base class for webview panels with safe messaging, lifecycle management,
@@ -41,6 +50,13 @@ export abstract class WebviewPanelBase<
     private readonly _requestGenerations = new Map<string, number>();
     private _environmentEpoch = 0;
     private _acceptedPicks = 0;
+    private _start: (() => Promise<void>) | undefined;
+    private _starting: Promise<void> | undefined;
+    private _restarting = false;
+    /** The panel this one was opened from, which its page offers to go back to. */
+    private _openedFrom: { label: string; panel: vscode.WebviewPanel } | undefined;
+    /** Messages the page sent by itself before the panel started. A start that finds the target passes them on. */
+    private _early: (() => void)[] = [];
 
     // ── Shared environment state ──────────────────────────────────────
     protected environmentUrl: string | undefined;
@@ -60,6 +76,11 @@ export abstract class WebviewPanelBase<
         if (!profileName) return;
         this.profileName = profileName;
         this._profileSource = 'preset';
+    }
+
+    /** The panel's own profile as requests name it (see `profileSelector`). */
+    protected get profileSelector(): string | undefined {
+        return this.profileName;
     }
 
     /** True when the panel was opened for a given profile rather than the active one. */
@@ -105,23 +126,50 @@ export abstract class WebviewPanelBase<
         environmentUrl: string | undefined,
         environmentName: string | undefined,
         profileName: string | undefined,
-        matches: (panel: T) => boolean = () => true,
     ): T | undefined {
-        const url = organizationUrlKey(environmentUrl);
-        const match = url && profileName
-            ? open.find(p => organizationUrlKey(p.environmentUrl) === url && p.profileName === profileName && matches(p))
-            : undefined;
+        const match = WebviewPanelBase.findOpenPanel(open, environmentUrl, profileName);
         if (match) {
             match.panel?.reveal();
             return match;
         }
         const requested = environmentUrl
-            ? `, and none is on ${environmentName ?? environmentUrl}${profileName ? ` with profile "${profileName}"` : ''}`
+            ? `, and none is on ${environmentName ?? environmentUrl}${profileName ? ` with profile "${selectorLabel(profileName)}"` : ''}`
             : '';
         void vscode.window.showWarningMessage(
             `${open.length} ${open[0].panelLabel} panels are open, which is the most at once${requested}. Close one of them, then try again.`,
         );
         return undefined;
+    }
+
+    /** The open panel that is on this environment with this profile, or undefined. */
+    protected static findOpenPanel<T extends WebviewPanelBase<never, never>>(
+        open: readonly T[], environmentUrl: string | undefined, profileName: string | undefined,
+    ): T | undefined {
+        const url = organizationUrlKey(environmentUrl);
+        return url && profileName
+            ? open.find(p => organizationUrlKey(p.environmentUrl) === url && sameProfile(p.profileSelector, profileName))
+            : undefined;
+    }
+
+    /** Brings this panel forward and lets its page go back to the panel that asked for it. */
+    protected showOpenedFrom(label: string, panel: vscode.WebviewPanel): void {
+        this._openedFrom = { label, panel };
+        this.disposables.push(panel.onDidDispose(() => {
+            if (this._openedFrom?.panel !== panel) return;
+            this._openedFrom = undefined;
+            this.postOpenedFrom();
+        }));
+        this.postOpenedFrom();
+        this.panel?.reveal();
+    }
+
+    private postOpenedFrom(): void {
+        this.postMessage({ command: 'openedFrom', label: this._openedFrom?.label ?? null } as unknown as TOutgoing);
+    }
+
+    /** For the page's link back. The panel it leads to keeps what it showed. */
+    protected goBack(): void {
+        this._openedFrom?.panel.reveal();
     }
 
     /**
@@ -132,6 +180,32 @@ export abstract class WebviewPanelBase<
     protected captureEnvironment(): () => boolean {
         const epoch = this._environmentEpoch;
         return () => !this._disposed && epoch === this._environmentEpoch;
+    }
+
+    /** Where a write started now goes. Take it before asking the user, and send the write exactly there. */
+    protected writeTarget(): WriteTarget {
+        return {
+            environmentUrl: this.environmentUrl,
+            profileName: this.profileName,
+            environmentName: this.environmentDisplayName ?? this.environmentUrl,
+        };
+    }
+
+    /**
+     * Tells how a write ended when the panel has moved to another environment since: its page then shows other
+     * data, and a text on it would read as if it were about that. Returns whether it has moved.
+     */
+    protected movedFrom(target: WriteTarget, outcome: string, failed = false): boolean {
+        if (this.environmentUrl === target.environmentUrl && sameProfile(this.profileName, target.profileName)) return false;
+        this.notifyAbout(target, outcome, failed);
+        return true;
+    }
+
+    /** Tells how a write ended when no page can: the panel has moved to another environment, or was closed. */
+    protected notifyAbout(target: WriteTarget, outcome: string, failed: boolean): void {
+        const text = `${outcome} (environment: ${target.environmentName})`;
+        if (failed) void showErrorWithReport(text);
+        else void vscode.window.showInformationMessage(text);
     }
 
     /**
@@ -150,24 +224,72 @@ export abstract class WebviewPanelBase<
     protected initPanel(panel: vscode.WebviewPanel): void {
         this.panel = panel;
         this.disposables.push(
-            panel.webview.onDidReceiveMessage((msg: TIncoming) => {
-                try {
-                    const result = this.handleMessage(msg);
-                    if (result instanceof Promise) {
-                        result.catch((err: unknown) => {
-                            const errMsg = err instanceof Error ? err.message : String(err);
-                            // eslint-disable-next-line no-console -- unhandled message handler error
-                            console.error(`[PPDS] Unhandled message error: ${errMsg}`);
-                        });
-                    }
-                } catch (err) {
+            panel.webview.onDidReceiveMessage((msg: TIncoming) => this.receive(msg)),
+            panel.onDidDispose(() => this.dispose()),
+        );
+    }
+
+    private receive(msg: TIncoming): void {
+        try {
+            const result = this.hasTarget || NEEDS_NO_TARGET.has(msg.command)
+                ? this.handleMessage(msg)
+                : this.handleWithoutTarget(msg);
+            if (result instanceof Promise) {
+                result.catch((err: unknown) => {
                     const errMsg = err instanceof Error ? err.message : String(err);
                     // eslint-disable-next-line no-console -- unhandled message handler error
                     console.error(`[PPDS] Unhandled message error: ${errMsg}`);
-                }
-            }),
-            panel.onDidDispose(() => this.dispose()),
-        );
+                });
+            }
+        } catch (err) {
+            const errMsg = err instanceof Error ? err.message : String(err);
+            // eslint-disable-next-line no-console -- unhandled message handler error
+            console.error(`[PPDS] Unhandled message error: ${errMsg}`);
+        }
+    }
+
+    /** Whether the panel knows which profile and environment it acts on. */
+    protected get hasTarget(): boolean {
+        return !!this.profileName && !!this.environmentUrl;
+    }
+
+    /** Runs the panel's start, and keeps it so that a panel whose start failed can run it again. */
+    protected initialize(start: () => Promise<void>): Promise<void> {
+        this._start = start;
+        const running = start().finally(() => {
+            if (this._starting === running) this._starting = undefined;
+        });
+        this._starting = running;
+        return running;
+    }
+
+    /**
+     * A message for a panel that does not know its profile or environment. Sent on, the daemon would
+     * act on whichever profile is active by then, which the panel never showed (#2156). A message sent
+     * while the panel starts waits for that. After a failed start the panel starts again, but the
+     * message is dropped: the user has not seen the profile and environment it would act on.
+     */
+    private async handleWithoutTarget(message: TIncoming): Promise<void> {
+        if (!this._start) {
+            this._early.push(() => this.receive(message));
+            return;
+        }
+        if (this._starting && !this._restarting) {
+            await this._starting;
+            if (this._disposed) return;
+            if (this.hasTarget) return this.handleMessage(message);
+        } else {
+            this._restarting = true;
+            try {
+                await (this._starting ?? this.initialize(this._start));
+            } finally {
+                this._restarting = false;
+            }
+            if (this._disposed || (this.hasTarget && message.command === 'refresh')) return;
+        }
+        void vscode.window.showWarningMessage(this.hasTarget
+            ? `Nothing was done, because this panel had not read its profile and environment. It now uses ${this.environmentDisplayName ?? this.environmentUrl} with profile "${selectorLabel(this.profileName)}". Check them, then try again.`
+            : 'Nothing was done, because this panel does not know its profile and environment. Choose an environment in the panel, then try again.');
     }
 
     protected postMessage(message: TOutgoing): void {
@@ -186,7 +308,8 @@ export abstract class WebviewPanelBase<
                 // every panel's TOutgoing includes, but TypeScript can't verify that
                 // structurally from the base class.
                 this.postMessage({ command: 'daemonReconnected' } as unknown as TOutgoing);
-                this.onDaemonReconnected();
+                if (this.hasTarget) this.onDaemonReconnected();
+                else if (this._start && !this._starting) void this.initialize(this._start);
             })
         );
     }
@@ -237,7 +360,8 @@ export abstract class WebviewPanelBase<
     }
 
     /**
-     * Single source of truth for panel titles. Do not override — all panels use this format.
+     * The panel's title. `PluginTracesPanel`, the first panel of the new design, puts its name first; the others
+     * follow with their own redesign (#2577).
      *
      * Produces: `profileName · envName — PanelLabel` (or `PanelLabel #N` for multi-instance panels).
      *
@@ -246,16 +370,41 @@ export abstract class WebviewPanelBase<
      */
     protected updatePanelTitle(panelId: number, multipleInstances: boolean): void {
         if (!this.panel) return;
-        const ctx = [this.profileName, this.environmentDisplayName].filter(Boolean).join(' \u00B7 ');
+        const ctx = [selectorLabel(this.profileName), this.environmentDisplayName].filter(Boolean).join(' \u00B7 ');
         const suffix = multipleInstances ? ` ${panelId}` : '';
         this.panel.title = ctx ? `${ctx} \u2014 ${this.panelLabel}${suffix}` : `${this.panelLabel}${suffix}`;
+    }
+
+    /** Names the panel's profile and environment in its title and toolbar. */
+    private showTarget(panelId: number, multipleInstances: boolean): void {
+        this.updatePanelTitle(panelId, multipleInstances);
+        this.postMessage({
+            command: 'updateEnvironment',
+            name: this.environmentDisplayName ?? 'No environment',
+            profileName: selectorLabel(this.profileName),
+            envType: this.environmentType,
+            envColor: this.environmentColor,
+        } as unknown as TOutgoing);
+        if (this._openedFrom) this.postOpenedFrom(); // The page may not have been there when the panel was opened.
+    }
+
+    /**
+     * Shows the loading state for a new environment. The page also drops what it holds of the previous one, such as
+     * its rows, selection and open details, so that no button can act here on something chosen there.
+     */
+    protected showLoading(): void {
+        this.postMessage({ command: 'loading', environmentChanged: true } as unknown as TOutgoing);
     }
 
     /**
      * Standard initialization flow: auth → env resolution → config → title → data load.
      * Called from subclass `handleMessage` when receiving the 'ready' message.
      */
-    protected async initializePanel(daemon: DaemonClient, panelId: number, multipleInstances: boolean): Promise<void> {
+    protected initializePanel(daemon: DaemonClient, panelId: number, multipleInstances: boolean): Promise<void> {
+        return this.initialize(() => this.startPanel(daemon, panelId, multipleInstances));
+    }
+
+    private async startPanel(daemon: DaemonClient, panelId: number, multipleInstances: boolean): Promise<void> {
         const current = this.beginRequest('initialize');
         try {
             if (this._profileSource !== 'picked') {
@@ -277,15 +426,14 @@ export abstract class WebviewPanelBase<
                     this.environmentColor = null;
                 }
             }
-            this.updatePanelTitle(panelId, multipleInstances);
-            this.postMessage({
-                command: 'updateEnvironment',
-                name: this.environmentDisplayName ?? 'No environment',
-                profileName: this.profileName,
-                envType: this.environmentType,
-                envColor: this.environmentColor,
-            } as unknown as TOutgoing);
-            await this.onInitialized();
+            this.showTarget(panelId, multipleInstances);
+            if (this.hasTarget) {
+                // First, so that the panel's own requests are the latest ones.
+                for (const passOn of this._early.splice(0)) passOn();
+                await this.onInitialized();
+            } else {
+                this.postMessage({ command: 'error', message: 'No environment is selected for the active profile. Choose an environment in this panel.' } as unknown as TOutgoing);
+            }
         } catch (error) {
             if (!current()) return;
             const msg = error instanceof Error ? error.message : String(error);
@@ -316,7 +464,7 @@ export abstract class WebviewPanelBase<
         if (!current()) return;
         let own: ProfileInfo | undefined;
         if (this.isProfilePreset) {
-            own = list.profiles.find(p => profileSelector(p) === this.profileName);
+            own = list.profiles.find(p => selects(this.profileName, p));
         } else {
             own = list.profiles.find(p => p.isActive);
             this.profileName = own ? profileSelector(own) : list.activeProfile ?? undefined;
@@ -340,7 +488,7 @@ export abstract class WebviewPanelBase<
     }
 
     /**
-     * Standard environment picker flow: pick → update state → config → title → data reload.
+     * Standard environment picker flow: pick → update state → title and toolbar → config → toolbar → data reload.
      * Called from subclass `handleMessage` when receiving 'requestEnvironmentList'.
      */
     protected async handleEnvironmentPickerClick(daemon: DaemonClient, panelId: number, multipleInstances: boolean): Promise<void> {
@@ -357,6 +505,13 @@ export abstract class WebviewPanelBase<
         this.environmentUrl = result.url;
         this.environmentDisplayName = result.displayName;
         this.environmentType = result.type;
+        // From here on every action goes to the new target, so the panel names it before it waits for the
+        // daemon (#2123). What belongs to the previous one goes: its rows, colour and id. With its id, a
+        // Maker link or a web resource document would mix the two environments.
+        this.environmentColor = null;
+        this.environmentId = null;
+        this.showTarget(panelId, multipleInstances);
+        this.showLoading();
         const environmentId = await this.resolveEnvironmentId(daemon);
         if (!pickCurrent()) return;
         this.environmentId = environmentId;
@@ -371,14 +526,7 @@ export abstract class WebviewPanelBase<
         if (!this.environmentType && config?.resolvedType) {
             this.environmentType = config.resolvedType;
         }
-        this.updatePanelTitle(panelId, multipleInstances);
-        this.postMessage({
-            command: 'updateEnvironment',
-            name: result.displayName,
-            profileName: this.profileName,
-            envType: this.environmentType,
-            envColor: this.environmentColor,
-        } as unknown as TOutgoing);
+        this.showTarget(panelId, multipleInstances);
         await this.onEnvironmentChanged();
     }
 

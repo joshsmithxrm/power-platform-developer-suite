@@ -22,8 +22,8 @@ public static class TimelineHierarchyBuilder
             return new List<TimelineNode>();
         }
 
-        // Sort traces chronologically by creation time
-        var sortedTraces = traces.OrderBy(t => t.CreatedOn).ToList();
+        var startOf = StartOf(traces);
+        var sortedTraces = traces.OrderBy(startOf).ThenBy(t => t.Depth).ToList();
 
         // Build depth-based hierarchy
         // Track mutable children lists separately to avoid casting IReadOnlyList to List
@@ -76,8 +76,9 @@ public static class TimelineHierarchyBuilder
     {
         if (traces.Count == 0) return 0;
 
-        var earliest = traces.Min(t => t.CreatedOn);
-        var latestEnd = traces.Max(t => t.CreatedOn.AddMilliseconds(t.DurationMs ?? 0));
+        var startOf = StartOf(traces);
+        var earliest = traces.Min(startOf);
+        var latestEnd = traces.Max(t => startOf(t).AddMilliseconds(t.DurationMs ?? 0));
 
         return (long)(latestEnd - earliest).TotalMilliseconds;
     }
@@ -98,6 +99,13 @@ public static class TimelineHierarchyBuilder
     }
 
     /// <summary>
+    /// When a trace started. The time a trace was written is to the second, and after the plugin ran, so a plugin can be
+    /// written later than the one it caused. The two kinds of time are never compared with each other.
+    /// </summary>
+    private static Func<PluginTraceInfo, DateTime> StartOf(IReadOnlyList<PluginTraceInfo> traces)
+        => traces.All(t => t.ExecutionStartTime.HasValue) ? t => t.ExecutionStartTime!.Value : t => t.CreatedOn;
+
+    /// <summary>
     /// Builds a hierarchy with positioning calculated upfront.
     /// </summary>
     /// <param name="traces">Traces to build hierarchy from.</param>
@@ -109,12 +117,12 @@ public static class TimelineHierarchyBuilder
             return new List<TimelineNode>();
         }
 
-        // Sort traces chronologically
-        var sortedTraces = traces.OrderBy(t => t.CreatedOn).ToList();
+        var startOf = StartOf(traces);
+        var sortedTraces = traces.OrderBy(startOf).ThenBy(t => t.Depth).ToList();
 
         // Calculate timeline bounds
-        var timelineStart = sortedTraces.First().CreatedOn;
-        var timelineEnd = sortedTraces.Max(t => t.CreatedOn.AddMilliseconds(t.DurationMs ?? 0));
+        var timelineStart = startOf(sortedTraces[0]);
+        var timelineEnd = sortedTraces.Max(t => startOf(t).AddMilliseconds(t.DurationMs ?? 0));
         var totalDuration = Math.Max(1, (timelineEnd - timelineStart).TotalMilliseconds);
 
         // Build hierarchy with positioning
@@ -125,7 +133,7 @@ public static class TimelineHierarchyBuilder
 
         foreach (var trace in sortedTraces)
         {
-            var offsetMs = (trace.CreatedOn - timelineStart).TotalMilliseconds;
+            var offsetMs = (startOf(trace) - timelineStart).TotalMilliseconds;
             var offsetPercent = (offsetMs / totalDuration) * 100;
             var widthPercent = Math.Max(0.5, ((trace.DurationMs ?? 0) / totalDuration) * 100);
 

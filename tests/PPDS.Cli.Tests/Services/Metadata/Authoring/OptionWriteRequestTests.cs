@@ -33,7 +33,6 @@ public sealed class OptionWriteRequestTests
 
     [Theory]
     [MemberData(nameof(Operations))]
-    [Trait("AC", "AC-146")]
     public async Task BlankSolution_IsSentAsNoSolution_OnEveryOptionMessage(string operation)
     {
         foreach (var blank in new[] { "", " " })
@@ -47,7 +46,6 @@ public sealed class OptionWriteRequestTests
 
     [Theory]
     [MemberData(nameof(Operations))]
-    [Trait("AC", "AC-146")]
     public async Task NamedSolution_IsSentUnchanged(string operation)
     {
         var f = new Fixture();
@@ -59,7 +57,6 @@ public sealed class OptionWriteRequestTests
     [InlineData("global")]
     [InlineData("status")]
     [InlineData("column")]
-    [Trait("AC", "AC-146")]
     public async Task UpdateThatRequestsNothing_IsRefusedBeforeAnyDataverseCall(string kind)
     {
         var f = new Fixture();
@@ -76,7 +73,6 @@ public sealed class OptionWriteRequestTests
     }
 
     [Fact]
-    [Trait("AC", "AC-146")]
     public async Task EmptyDescription_IsSentAsAnEmptyEnglishDescription()
     {
         // Asserted live: UpdateOptionValue with an empty 1033 description clears it.
@@ -92,7 +88,6 @@ public sealed class OptionWriteRequestTests
     [InlineData("statecode")]
     [InlineData("statuscode")]
     [InlineData(Column)]
-    [Trait("AC", "AC-146")]
     public async Task GenericUpdate_WithEntityAndAttribute_WritesAndConfirmsTheColorOnThatAttribute(string attribute)
     {
         var f = new Fixture();
@@ -111,7 +106,6 @@ public sealed class OptionWriteRequestTests
     }
 
     [Fact]
-    [Trait("AC", "AC-146")]
     public async Task StoredColor_IsComparedExactly()
     {
         // Dataverse stores the Color parameter verbatim (asserted live), so a value stored with another case is a mismatch.
@@ -130,7 +124,6 @@ public sealed class OptionWriteRequestTests
     [InlineData("global-reorder", "global")]
     [InlineData("status-remove", "entity")]
     [InlineData("column-remove", "entity")]
-    [Trait("AC", "AC-146")]
     public async Task SuccessfulRemoveOrReorder_InvalidatesTheCache_WithoutPublish(string operation, string scope)
     {
         var f = new Fixture();

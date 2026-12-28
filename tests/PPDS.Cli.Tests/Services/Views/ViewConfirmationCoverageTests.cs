@@ -4,6 +4,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Xrm.Sdk;
+using Microsoft.Xrm.Sdk.Organization;
 using Microsoft.Xrm.Sdk.Query;
 using Moq;
 using PPDS.Auth.Profiles;
@@ -57,6 +58,8 @@ public sealed class ViewConfirmationCoverageTests
         var config = new Mock<IEnvironmentConfigService>(MockBehavior.Strict);
         config.Setup(c => c.GetConfigAsync(target, It.IsAny<CancellationToken>()))
             .ReturnsAsync(type is null ? null : new EnvironmentConfig { Type = type, Protection = protection });
+        config.Setup(c => c.FindSavedChoiceAsync(It.IsAny<IEnumerable<string>>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync((EnvironmentConfig?)null);
         return (new(new InactiveFakeShakedownGuard(), new EnvironmentConfirmationContext(session, identity, target, readOnly),
             config.Object, store ?? new()), config);
     }
@@ -67,8 +70,9 @@ public sealed class ViewConfirmationCoverageTests
     {
         var pool = new Mock<IDataverseConnectionPool>(MockBehavior.Strict);
         var metadata = new Mock<ICachedMetadataProvider>(MockBehavior.Strict);
-        var legacy = new ViewService(pool.Object, metadata.Object, Mock.Of<IShakedownGuard>(), NullLogger<ViewService>.Instance);
-        var missing = await Assert.ThrowsAsync<PpdsException>(() => Write(legacy, writer));
+        var unresolved = new ViewService(pool.Object, metadata.Object, Mock.Of<IShakedownGuard>(),
+            NullLogger<ViewService>.Instance, MissingEnvironmentConfirmationService.Instance);
+        var missing = await Assert.ThrowsAsync<PpdsException>(() => Write(unresolved, writer));
         Assert.Equal(EnvironmentConfirmationErrorCodes.Unresolved, missing.ErrorCode);
         var guarded = new ViewService(pool.Object, metadata.Object, Mock.Of<IShakedownGuard>(),
             NullLogger<ViewService>.Instance, Confirmation().Service);
@@ -188,10 +192,14 @@ public sealed class ViewConfirmationCoverageTests
         {
             Assert.Equal(EnvironmentConfirmationErrorCodes.Required,
                 (await Assert.ThrowsAsync<PpdsException>(() => Write(view, "clear-sort"))).ErrorCode);
-            fixture.Pool.Verify(p => p.GetClientAsync(null, null, It.IsAny<CancellationToken>()), Times.Never);
+            // With no saved type, the one connection is to ask the environment for its type.
+            fixture.Pool.Verify(p => p.GetClientAsync(null, null, It.IsAny<CancellationToken>()),
+                Times.Exactly(type is null ? 1 : 0));
             Assert.Empty(fixture.Mutations);
         }
         config.Verify(c => c.GetConfigAsync(Target, It.IsAny<CancellationToken>()), Times.AtLeastOnce);
+        config.Verify(c => c.FindSavedChoiceAsync(It.IsAny<IEnumerable<string>>(), It.IsAny<CancellationToken>()),
+            Times.Exactly(type is null ? 1 : 0));
         config.VerifyNoOtherCalls();
     }
 
@@ -238,14 +246,11 @@ public sealed class ViewConfirmationCoverageTests
     }
 
     [Fact]
-    public async Task LegacyConstructor_PreservesSignatureAndReadAccess()
+    public async Task Reads_NeedNoTargetConfirmation()
     {
-        Assert.NotNull(typeof(ViewService).GetConstructor([
-            typeof(IDataverseConnectionPool), typeof(ICachedMetadataProvider),
-            typeof(IShakedownGuard), typeof(ILogger<ViewService>)]));
         var fixture = new ReadWriteFixture();
         var service = new ViewService(fixture.Pool.Object, fixture.Metadata.Object,
-            Mock.Of<IShakedownGuard>(), NullLogger<ViewService>.Instance);
+            Mock.Of<IShakedownGuard>(), NullLogger<ViewService>.Instance, MissingEnvironmentConfirmationService.Instance);
         Assert.Single((await service.ListAsync("account")).Items);
         Assert.Equal("View", (await service.GetAsync("account", "View")).Name);
         Assert.Empty(fixture.Mutations);
@@ -280,6 +285,12 @@ public sealed class ViewConfirmationCoverageTests
                 {
                     if (request is RetrieveUnpublishedMultipleRequest)
                         return new RetrieveUnpublishedMultipleResponse { Results = new() { ["EntityCollection"] = new EntityCollection([state]) } };
+                    if (request is RetrieveCurrentOrganizationRequest)
+                    {
+                        var organization = new OrganizationDetail { OrganizationType = OrganizationType.Customer };
+                        organization.Endpoints.Add(EndpointType.WebApplication, Target);
+                        return new RetrieveCurrentOrganizationResponse { Results = new() { ["Detail"] = organization } };
+                    }
                     Mutations.Add(request is AddSolutionComponentRequest ? "solution" : "publish");
                     Assert.True(request is AddSolutionComponentRequest or PublishXmlRequest);
                     return new OrganizationResponse();

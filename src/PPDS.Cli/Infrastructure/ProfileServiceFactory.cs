@@ -56,10 +56,16 @@ public sealed class ResolvedConnectionInfo
     public string? EnvironmentDisplayName { get; init; }
 
     /// <summary>
-    /// Gets the Power Platform environment ID if available.
+    /// Gets the Power Platform environment ID if available, never blank.
     /// Required for Power Apps Admin API operations.
     /// </summary>
-    public string? EnvironmentId { get; init; }
+    public string? EnvironmentId
+    {
+        get => _environmentId;
+        init => _environmentId = string.IsNullOrWhiteSpace(value) ? null : value;
+    }
+
+    private readonly string? _environmentId;
 }
 
 /// <summary>
@@ -113,7 +119,7 @@ public static class ProfileServiceFactory
         CancellationToken cancellationToken)
     {
         // No override - use profile's saved environment
-        if (string.IsNullOrWhiteSpace(environmentOverride))
+        if (environmentOverride is null)
         {
             if (string.IsNullOrWhiteSpace(profile.Environment?.Url))
             {
@@ -123,15 +129,22 @@ public static class ProfileServiceFactory
                     "  1. Select an environment: ppds env select <name>\n" +
                     "  2. Specify on command: --environment <url>");
             }
+            EnvironmentAddress.AnnounceSaved(profile.Environment, profile.DisplayIdentifier);
             return (profile.Environment.Url, profile.Environment.DisplayName, profile.Environment.EnvironmentId);
         }
+
+        environmentOverride = EnvironmentResolverHelper.HostToUrl(profile, environmentOverride);
 
         // Check if it's already a URL
         if (Uri.TryCreate(environmentOverride, UriKind.Absolute, out var uri) &&
             (uri.Scheme == "https" || uri.Scheme == "http"))
         {
-            // URL override - we don't have the environment ID
-            return (environmentOverride.TrimEnd('/'), uri.Host, null);
+            // A URL carries no environment ID, but the profile has the ID of its own saved environment.
+            var saved = profile.Environment;
+            var isSaved = !string.IsNullOrWhiteSpace(saved?.Url)
+                && EnvironmentConfirmationService.NormalizeOrganizationUrl(saved.Url) is { } savedUrl
+                && savedUrl == EnvironmentConfirmationService.NormalizeOrganizationUrl(environmentOverride);
+            return (EnvironmentAddress.Accept(environmentOverride).TrimEnd('/'), uri.Host, isSaved ? saved!.EnvironmentId : null);
         }
 
         // Resolve name/ID to URL using GlobalDiscoveryService
@@ -188,14 +201,17 @@ public static class ProfileServiceFactory
     private static AuthProfile SelectProfile(ProfileCollection collection, string name, string profileOption)
     {
         var byName = collection.GetByName(name);
-        var profile = collection.GetByNameOrIndex(name) ?? byName
-            ?? throw new ProfileBindingException(ErrorCodes.Auth.ProfileNotFound, $"Profile '{name}' not found.");
+        var profile = collection.GetByNameOrIndex(name) ?? byName;
+        // "[N] name": the lookup finds nothing when profile N exists under another name.
+        var bracketEnd = name.StartsWith('[') ? name.IndexOf(']') : -1;
+        if (byName is null && bracketEnd > 0 && bracketEnd < name.Length - 1 &&
+            (profile ?? collection.GetByNameOrIndex(name[..(bracketEnd + 1)])) is { } indexed &&
+            !string.Equals(name, indexed.DisplayIdentifier, StringComparison.OrdinalIgnoreCase))
+            throw new ProfileBindingException($"{profileOption} index and display name do not match.");
+        if (profile is null)
+            throw new ProfileBindingException(ErrorCodes.Auth.ProfileNotFound, $"Profile '{name}' not found.");
         if (byName != null && byName.Index != profile.Index)
             throw new ProfileBindingException($"Ambiguous {profileOption} selector '{name}'. Use a bracketed index.");
-        if (byName is null && name.StartsWith('[') &&
-            name != $"[{profile.Index}]" &&
-            !string.Equals(name, profile.DisplayIdentifier, StringComparison.OrdinalIgnoreCase))
-            throw new ProfileBindingException($"{profileOption} index and display name do not match.");
         return profile;
     }
 
@@ -278,7 +294,11 @@ public static class ProfileServiceFactory
         }
 
         var unattendedUrl = ambient is { } configured ? NormalizeBindingUrl(configured.Profile.Environment!.Url) : null;
-        bool explicitTarget = !string.IsNullOrWhiteSpace(environmentOverride);
+        // Blank is not the same as absent: falling back to the saved environment would act on one nobody named (#2062).
+        if (environmentOverride is not null && string.IsNullOrWhiteSpace(environmentOverride))
+            throw new ProfileBindingException(ErrorCodes.Validation.InvalidArguments,
+                $"{environmentOption} was given without a value. Name the environment, or leave the option out to use the saved one.");
+        bool explicitTarget = environmentOverride is not null;
         if (unattendedUrl != null && explicitTarget &&
             (!Uri.TryCreate(environmentOverride, UriKind.Absolute, out var explicitUri) ||
              (explicitUri.Scheme != Uri.UriSchemeHttps && explicitUri.Scheme != Uri.UriSchemeHttp)))

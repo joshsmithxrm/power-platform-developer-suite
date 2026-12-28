@@ -4,5 +4,6 @@
 
 | Command | Description |
 | --- | --- |
+| `history` | Show one past query, or clear them all. |
 | `run` | Run a FetchXML or SQL query against Dataverse. |
 

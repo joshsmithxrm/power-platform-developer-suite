@@ -122,9 +122,20 @@ public sealed class ElapsedTimeConsoleFormatter : ConsoleFormatter
         return "  " + string.Join(" ---> ", parts);
     }
 
-    /// <summary>Replaces each run of line breaks (\r\n, \n, \r) with one space, so the summary stays on one line.</summary>
-    private static string OnOneLine(string? text) =>
-        System.Text.RegularExpressions.Regex.Replace(text ?? string.Empty, "[\r\n]+", " ");
+    /// <summary>
+    /// Replaces each run of line-breaking characters (CR, LF, FF, VT, NEL, LS, PS) with one space
+    /// and trims leading/trailing line breaks so the summary stays on one line without extra padding.
+    /// </summary>
+    private static string OnOneLine(string? text)
+    {
+        if (string.IsNullOrEmpty(text))
+        {
+            return string.Empty;
+        }
+
+        var trimmed = text.Trim('\r', '\n', '\f', '\v', '\u0085', '\u2028', '\u2029');
+        return System.Text.RegularExpressions.Regex.Replace(trimmed, "[\r\n\f\v\u0085\u2028\u2029]+", " ");
+    }
 
     private static string GetLogLevelString(LogLevel logLevel) => logLevel switch
     {

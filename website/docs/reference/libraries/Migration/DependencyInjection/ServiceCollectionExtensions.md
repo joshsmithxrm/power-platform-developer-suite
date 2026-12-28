@@ -35,4 +35,3 @@ Adds Dataverse migration services to the service collection.
 - Param `configure`: Action to configure migration options.
 
 - Returns: The service collection for chaining.
-

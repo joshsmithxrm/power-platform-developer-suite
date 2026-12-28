@@ -14,6 +14,7 @@ using Microsoft.Xrm.Sdk.Query;
 using Moq;
 using PPDS.Cli.Infrastructure.Errors;
 using PPDS.Cli.Infrastructure.Safety;
+using PPDS.Cli.Services.Environment;
 using PPDS.Cli.Services.Views;
 using PPDS.Cli.Tests.Services.Shared;
 using PPDS.Dataverse.Metadata;
@@ -310,7 +311,7 @@ public class ViewServiceTests
         var meta = new Mock<ICachedMetadataProvider>().Object;
         var guard = new InactiveFakeShakedownGuard();
         var logger = new NullLogger<ViewService>();
-        var act = () => new ViewService(null!, meta, guard, logger);
+        var act = () => new ViewService(null!, meta, guard, logger, MissingEnvironmentConfirmationService.Instance);
         act.Should().Throw<ArgumentNullException>().WithParameterName("pool");
     }
 
@@ -320,7 +321,7 @@ public class ViewServiceTests
         var pool = new Mock<IDataverseConnectionPool>().Object;
         var guard = new InactiveFakeShakedownGuard();
         var logger = new NullLogger<ViewService>();
-        var act = () => new ViewService(pool, null!, guard, logger);
+        var act = () => new ViewService(pool, null!, guard, logger, MissingEnvironmentConfirmationService.Instance);
         act.Should().Throw<ArgumentNullException>().WithParameterName("cachedMetadata");
     }
 
@@ -330,7 +331,7 @@ public class ViewServiceTests
         var pool = new Mock<IDataverseConnectionPool>().Object;
         var meta = new Mock<ICachedMetadataProvider>().Object;
         var logger = new NullLogger<ViewService>();
-        var act = () => new ViewService(pool, meta, null!, logger);
+        var act = () => new ViewService(pool, meta, null!, logger, MissingEnvironmentConfirmationService.Instance);
         act.Should().Throw<ArgumentNullException>().WithParameterName("guard");
     }
 
@@ -410,7 +411,7 @@ public class ViewServiceTests
         var meta = new Mock<ICachedMetadataProvider>();
         meta.Setup(m => m.GetEntitiesAsync(It.IsAny<CancellationToken>()))
             .ReturnsAsync([new EntitySummary { LogicalName = "account", DisplayName = "Account", SchemaName = "account", ObjectTypeCode = 1 }]);
-        var service = new ViewService(pool.Object, meta.Object, new InactiveFakeShakedownGuard(), NullLogger<ViewService>.Instance);
+        var service = new ViewService(pool.Object, meta.Object, new InactiveFakeShakedownGuard(), NullLogger<ViewService>.Instance, MissingEnvironmentConfirmationService.Instance);
 
         var detail = await service.GetAsync("account", "My View");
 
@@ -437,7 +438,7 @@ public class ViewServiceTests
         var meta = new Mock<ICachedMetadataProvider>();
         meta.Setup(m => m.GetEntitiesAsync(It.IsAny<CancellationToken>()))
             .ReturnsAsync([new EntitySummary { LogicalName = "account", DisplayName = "Account", SchemaName = "account", ObjectTypeCode = 1 }]);
-        var service = new ViewService(pool.Object, meta.Object, new InactiveFakeShakedownGuard(), NullLogger<ViewService>.Instance);
+        var service = new ViewService(pool.Object, meta.Object, new InactiveFakeShakedownGuard(), NullLogger<ViewService>.Instance, MissingEnvironmentConfirmationService.Instance);
 
         var detail = await service.GetAsync("account", "My View", unpublished: true);
 
@@ -594,6 +595,24 @@ public class ViewServiceTests
 
         ex.Which.ErrorCode.Should().Be(ErrorCodes.View.UpdateFailed);
         ex.Which.Message.Should().Contain("0x80040203").And.Contain("FetchXml is invalid");
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task SetFetchXml_WithoutAnAnswer_SaysThatItMayHaveBeenMade(bool isManaged)
+    {
+        // #1672: a managed view was reported as one that cannot be edited, and any other as not changed.
+        foreach (var failure in new Exception[] { new TimeoutException("no answer"), new HttpRequestException("broken off"), new TaskCanceledException("no answer", new TimeoutException()) })
+        {
+            var svc = BuildViewWriteService(isManaged, updateThrows: failure, fetchAfterWrite: OriginalFetch);
+
+            var ex = await FluentActions.Awaiting(() => svc.SetFetchXmlAsync("contact", ViewName, NewFetch))
+                .Should().ThrowAsync<PpdsException>();
+
+            ex.Which.ErrorCode.Should().Be(ErrorCodes.Operation.WriteNotConfirmed);
+            ExceptionMapper.ToExitCode(ex.Which).Should().Be(ExitCodes.Incomplete);
+        }
     }
 
     [Theory]

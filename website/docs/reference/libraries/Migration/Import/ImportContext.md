@@ -74,29 +74,8 @@ Gets the execution plan defining tier order and deferred fields.
 `IProgressReporter Progress { get; }`
 
 Gets the progress reporter (never null; defaults to `PPDS.Migration.Progress.IProgressReporter.Silent`).
-
-#### SourceEntityTypeCodes
-
-`Dictionary<int, string> SourceEntityTypeCodes { get; set; }`
-
-Gets or sets the source Entity Type Code to logical name mapping.
-Used by DuplicateRuleHandler to remap baseentitytypecode and matchingentitytypecode fields.
-Key is the source ETC (int), value is the entity logical name.
-
-#### StateTransitions
-
-`StateTransitionCollection StateTransitions { get; }`
-
-Gets the collection of state transitions to apply after record import.
-Thread-safe for concurrent access during parallel import.
-
-#### TargetEntityTypeCodes
-
-`Dictionary<string, int> TargetEntityTypeCodes { get; set; }`
-
-Gets or sets the target logical name to Entity Type Code mapping.
-Used by DuplicateRuleHandler to remap baseentitytypecode and matchingentitytypecode fields.
-Key is the entity logical name, value is the target ETC (int).
+This is the same object the caller passed in, never a wrapper, so handlers, filters and
+transformers can cast it to the caller's reporter type.
 
 #### TargetFieldMetadata
 
@@ -120,4 +99,3 @@ Gets or sets the warning collector shared across the import pipeline.
 Phase processors write non-fatal warnings here (e.g., skipped role mappings)
 so `PPDS.Migration.Import.TieredImporter` can surface them in the final result.
 Defaults to a local `PPDS.Migration.Progress.WarningCollector` so phase tests do not need to wire it.
-

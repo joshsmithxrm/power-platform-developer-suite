@@ -72,6 +72,6 @@ public class LogsTailCommandTests
             levelFilter: null,
             CancellationToken.None);
 
-        Assert.Equal(2, exitCode); // ExitCodes.Failure
+        Assert.Equal(3, exitCode); // ExitCodes.InvalidArguments
     }
 }

@@ -2,7 +2,7 @@
 
 # who
 
-Show the current active profile
+Show the active profile, or the one named with --profile
 
 ## Usage
 
@@ -15,4 +15,5 @@ ppds auth who [options]
 | Long | Short | Type | Default | Description |
 | --- | --- | --- | --- | --- |
 | `--output-format` | `-f` | `OutputFormat` |  | Output format |
+| `--profile` | `-p` | `string` |  | Authentication profile name. Uses the active profile if not specified. |
 

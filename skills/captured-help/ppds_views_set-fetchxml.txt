@@ -1,5 +1,5 @@
 Description:
-  Apply a complete FetchXML document to a view, replacing the existing fetchxml.
+  Apply a complete FetchXML document to a view, replacing the existing fetchxml. Replacing the current document overwrites changes others saved since you exported your copy.
   
   Expected format (file must have <fetch> as root element):
     <fetch version="1.0" output-format="xml-platform" mapping="logical" no-lock="false">
@@ -16,17 +16,18 @@ Usage:
   ppds views set-fetchxml [options]
 
 Options:
-  -p, --profile <profile>            Authentication profile name
-  -e, --environment <environment>    Override the environment URL.
-  --entity <entity>                  [Required] Entity logical name (e.g., account)
-  -v, --view <view>                  [Required] View name or ID
-  --fetchxml <fetchxml>              [Required] Path to a file containing a complete FetchXML document with <fetch> root element.
-  --solution <solution>              Add the view to this solution after the operation
-  --publish                          Publish the entity after the operation
-  -q, --quiet                        Show only warnings and errors
-  -v, --verbose                      Show detailed output including debug messages
-  --debug                            Show trace-level diagnostic output
-  --correlation-id <correlation-id>  Correlation ID for distributed tracing
-  -f, --output-format <Text|Json>    Output format [default: Text]
-  -?, -h, --help                     Show help and usage information
+  -p, --profile <profile>                Authentication profile name
+  -e, -env, --environment <environment>  Override the environment URL.
+  --confirm-env <confirm-env>            Confirm writing to this environment, by its full URL. Not needed for a sandbox, developer or trial environment, unless it is saved as Production
+  --entity <entity>                      [Required] Entity logical name (e.g., account)
+  --view <view>                          [Required] View name or ID
+  --fetchxml <fetchxml>                  [Required] Path to a file containing a complete FetchXML document with <fetch> root element.
+  --solution <solution>                  Add the view to this solution after the operation
+  --publish                              Publish the entity after the operation
+  -q, --quiet                            Show only warnings and errors
+  -v, --verbose                          Show detailed output including debug messages
+  --debug                                Show trace-level diagnostic output
+  --correlation-id <correlation-id>      Correlation ID for distributed tracing
+  -f, --output-format <Text|Json>        Output format [default: Text]
+  -?, -h, --help                         Show help and usage information
 

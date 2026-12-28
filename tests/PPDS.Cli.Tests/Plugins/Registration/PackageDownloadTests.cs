@@ -31,6 +31,7 @@ public sealed class PackageDownloadTests
         ("FileContinuationToken", "opaque-token"), ("FileSizeInBytes", 3L), ("IsChunkingSupported", true));
     private readonly PluginRegistrationService _service;
     private string? _legacyContent;
+    private string _packageName = "TestPackage";
     private byte[] _fileBytes = [1, 2, 3];
     private int _retrieves;
     private Guid? _returnedFileId;
@@ -58,7 +59,7 @@ public sealed class PackageDownloadTests
                         if (columns.Columns.Contains(PluginPackage.Fields.Content))
                         {
                             Assert.Equal(new[] { "content", "name", "version" }, columns.Columns.Order().ToArray());
-                            entity[PluginPackage.Fields.Name] = "TestPackage";
+                            entity[PluginPackage.Fields.Name] = _packageName;
                             entity[PluginPackage.Fields.Version] = "1.2.3";
                             entity[PluginPackage.Fields.Content] = _legacyContent;
                         }
@@ -115,6 +116,39 @@ public sealed class PackageDownloadTests
         // All requests sharing a continuation token use one lease/principal.
         if (_requests.Count > 0) Assert.Single(_requestLeases.Distinct());
         foreach (var lease in _leases) lease.Verify(c => c.DisposeAsync(), Times.Once);
+    }
+
+    [Theory]
+    [InlineData("../tools/Pack", ".._tools_Pack.1.2.3.nupkg")]
+    [InlineData("..\\tools\\Pack", ".._tools_Pack.1.2.3.nupkg")]
+    [InlineData("C:Pack\t?", "C_Pack__.1.2.3.nupkg")]
+    [InlineData("Contoso.Pack-1 (é)", "Contoso.Pack-1 (é).1.2.3.nupkg")]
+    public async Task TheFileNameNeverHoldsAPath(string packageName, string fileName)
+    {
+        _legacyContent = Convert.ToBase64String(_fileBytes);
+        _packageName = packageName;
+
+        Assert.Equal(fileName, (await _service.DownloadPackageAsync(_packageId)).FileName);
+    }
+
+    [Theory]
+    [InlineData("../tools/Assembly", ".._tools_Assembly.dll")]
+    [InlineData("..\\tools\\Assembly.dll", ".._tools_Assembly.dll")]
+    [InlineData("Contoso.Plugins", "Contoso.Plugins.dll")]
+    public async Task TheFileNameOfAnAssemblyNeverHoldsAPath(string assemblyName, string fileName)
+    {
+        var id = Guid.NewGuid();
+        var client = new Mock<IPooledClient>();
+        client.Setup(c => c.RetrieveAsync(PluginAssembly.EntityLogicalName, id, It.IsAny<ColumnSet>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new Entity(PluginAssembly.EntityLogicalName, id)
+            {
+                [PluginAssembly.Fields.Name] = assemblyName,
+                [PluginAssembly.Fields.Content] = Convert.ToBase64String(_fileBytes)
+            });
+        _pool.Setup(p => p.GetClientAsync(It.IsAny<DataverseClientOptions?>(), It.IsAny<string?>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(client.Object);
+
+        Assert.Equal(fileName, (await _service.DownloadAssemblyAsync(id)).FileName);
     }
 
     [Fact]

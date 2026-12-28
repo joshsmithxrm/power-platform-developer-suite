@@ -189,7 +189,7 @@ public sealed class PluginsGetToolTests
             using var context = new McpToolContext(store,
                 new Mock<ISecureCredentialStore>(MockBehavior.Strict).Object, new McpSessionOptions())
             {
-                ServiceProviderFactory = (_, _, _, _) => new ServiceCollection().AddSingleton(executor).BuildServiceProvider()
+                ServiceProviderFactory = (_, _) => new ServiceCollection().AddSingleton(executor).BuildServiceProvider()
             };
             await context.InitializeAsync();
 

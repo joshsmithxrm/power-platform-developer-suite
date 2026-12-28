@@ -26,7 +26,7 @@ public sealed class CliCommandNeedsDescriptionAnalyzer : DiagnosticAnalyzer
         isEnabledByDefault: true,
         description: "Every System.CommandLine Command, Option<T>, and Argument<T> created in " +
                      "CLI factory methods must expose a non-empty Description so generated reference docs " +
-                     "and --help output are meaningful. See specs/docs-generation.md.");
+                     "and --help output are meaningful.");
 
     // Fully-qualified metadata names of the types we enforce. Generic arity
     // markers are part of the metadata name; Option`1 / Argument`1 catch the

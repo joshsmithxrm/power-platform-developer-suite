@@ -6,7 +6,7 @@ namespace PPDS.Dataverse.Pooling.Strategies
     /// <summary>
     /// Strategy for selecting which connection to use from the pool.
     /// </summary>
-    public interface IConnectionSelectionStrategy
+    internal interface IConnectionSelectionStrategy
     {
         /// <summary>
         /// Selects a connection based on the strategy's criteria.

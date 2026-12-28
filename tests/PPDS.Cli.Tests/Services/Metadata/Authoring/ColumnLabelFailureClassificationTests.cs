@@ -26,7 +26,6 @@ public sealed class ColumnLabelFailureClassificationTests(ITestOutputHelper outp
     [InlineData("string", "RetrieveAttribute", "timeout")]
     [InlineData("legacy-primary", "RetrieveAttribute", "auth")]
     [InlineData("legacy-primary", "RetrieveAttribute", "timeout")]
-    [Trait("AC", "AC-127")]
     public async Task RawSdkFailures_RetainClassificationAndPrivateOutput(string shape, string operation, string failure)
     {
         using var h = new ColumnLabelHarness(shape, output);
@@ -36,8 +35,14 @@ public sealed class ColumnLabelFailureClassificationTests(ITestOutputHelper outp
             : new TimeoutException("ClientSecret=" + SecretMarker);
         h.FaultOperation = operation;
         h.Fault = raw;
-        var expectedCode = failure == "auth" ? ErrorCodes.Auth.Expired : ErrorCodes.Connection.Timeout;
-        var expectedExit = failure == "auth" ? ExitCodes.AuthError : ExitCodes.ConnectionError;
+        // A write or a publish that was sent and not answered has an unknown outcome.
+        var (expectedCode, expectedExit) = (failure, operation) switch
+        {
+            ("auth", _) => (ErrorCodes.Auth.Expired, ExitCodes.AuthError),
+            (_, "UpdateAttribute") => (MetadataErrorCodes.WriteNotConfirmed, ExitCodes.Incomplete),
+            (_, "PublishXml") => (MetadataErrorCodes.PublishNotCompleted, ExitCodes.Incomplete),
+            _ => (ErrorCodes.Connection.Timeout, ExitCodes.ConnectionError)
+        };
         string[] expectedOperations = operation switch
         {
             "RetrieveAttribute" => ["RetrieveAttribute"],
@@ -64,7 +69,8 @@ public sealed class ColumnLabelFailureClassificationTests(ITestOutputHelper outp
             // testing classification, so fixture/setup errors cannot be a valid BEFORE.
             Assert.Equal(expectedOperations, h.Requests.Select(request => request.RequestName));
             Assert.Same(raw, error.InnerException);
-            Assert.Equal(operation == "PublishXml" ? 1 : 0, h.CacheInvalidations);
+            // An update that timed out may have been applied (#2047).
+            Assert.Equal(operation == "PublishXml" || (operation == "UpdateAttribute" && failure == "timeout") ? 1 : 0, h.CacheInvalidations);
             publicErrorJson = JsonSerializer.Serialize(ExceptionMapper.Map(error));
             Assert.DoesNotContain(SecretMarker, error.Message, StringComparison.Ordinal);
             Assert.DoesNotContain(SecretMarker, error.UserMessage, StringComparison.Ordinal);

@@ -38,4 +38,3 @@ Shift by whole days (round elapsed to nearest day).
 `DateMode RelativeExact`
 
 Shift by the exact elapsed time.
-

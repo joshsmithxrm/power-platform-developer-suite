@@ -1,3 +1,4 @@
+using PPDS.Cli.Tests.TestHelpers;
 using System.Text.Json;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -168,7 +169,7 @@ public sealed class StepImageNameResolutionTests
         var options = new GlobalOptionValues { OutputFormat = OutputFormat.Json };
         var token = CancellationToken.None;
         Func<CancellationToken, Task<ServiceProvider>> provider = _ =>
-            Task.FromResult(new ServiceCollection().AddSingleton(service).BuildServiceProvider());
+            Task.FromResult(new ServiceCollection().AddEnvironmentConfirmation().AddSingleton(service).BuildServiceProvider());
         var writer = new JsonOutputWriter(output);
 
         return command switch

@@ -234,7 +234,7 @@ public class ImportCommandTests : IDisposable
             {
                 Assert.Contains("Import reported errors", log.ToString());
                 Assert.Contains("Failed entity writes: 1", log.ToString());
-                Assert.Contains("Failed association operations: 2", log.ToString());
+                Assert.Contains("Association targets reported failed: 2", log.ToString());
             }
             else
             {
@@ -464,13 +464,15 @@ public class ImportCommandTests : IDisposable
     }
 
     [Fact]
-    public void ExitCode_FailedImportIsTwo()
+    public void ExitCode_SaysWhetherRecordsFailed()
     {
-        // #1709: a record that fails on an unresolved lookup makes the import unsuccessful, and
-        // data import and data copy both map that to exit code 2 (the changelog says so).
-        Assert.Equal(2, ImportCommand.ToExitCode(new PPDS.Migration.Import.ImportResult { Success = false, UnresolvedLookupFailures = 1 }));
+        // The same codes as the other data commands (#1708): 1 when records failed, also by an unresolved lookup, 12 when
+        // a write is unconfirmed, and 2 when something other than a record stopped the import.
+        Assert.Equal(2, ImportCommand.ToExitCode(new PPDS.Migration.Import.ImportResult { Success = false, RecordsNotAttempted = 2 }));
+        Assert.Equal(1, ImportCommand.ToExitCode(new PPDS.Migration.Import.ImportResult { Success = false, RelationshipsFailed = 1 }));
+        Assert.Equal(1, ImportCommand.ToExitCode(new PPDS.Migration.Import.ImportResult { Success = false, UnresolvedLookupFailures = 1 }));
         Assert.Equal(0, ImportCommand.ToExitCode(new PPDS.Migration.Import.ImportResult { Success = true, UnresolvedLookupsSkipped = 1 }));
-        Assert.Equal(2, ImportCommand.ToExitCode(new PPDS.Migration.Import.ImportResult
+        Assert.Equal(1, ImportCommand.ToExitCode(new PPDS.Migration.Import.ImportResult
         {
             Success = false, RecordsNotAttempted = 2,
             EntityResults = new[] { new PPDS.Migration.Import.EntityImportResult { FailureCount = 1, LaterPhasesSkipped = true } }
@@ -480,6 +482,16 @@ public class ImportCommandTests : IDisposable
             Success = false, EntityResults = new[] { new PPDS.Migration.Import.EntityImportResult { OutcomeUncertain = true } }
         }));
         Assert.Equal(0, ImportCommand.ToExitCode(new PPDS.Migration.Import.ImportResult { Success = true, RelationshipsSkipped = 1 }));
+
+        // A link left out because its record or role is not confirmed is a failure; one whose source was filtered is not.
+        int WithSkippedLink(string warning) => ImportCommand.ToExitCode(new PPDS.Migration.Import.ImportResult
+        {
+            Success = false, RecordsImported = 1, RelationshipsSkipped = 1,
+            Warnings = new[] { new PPDS.Migration.Progress.ImportWarning { Code = warning, Message = "Left out." } }
+        });
+        Assert.Equal(1, WithSkippedLink("REFERENCES_NOT_SENT"));
+        Assert.Equal(1, WithSkippedLink("ROLE_MAPPING_SKIPPED"));
+        Assert.Equal(2, WithSkippedLink("LINK_SOURCE_SKIPPED"));
     }
 
     [Fact]
@@ -488,34 +500,12 @@ public class ImportCommandTests : IDisposable
         // #1709: an unresolved lookup fails the record unless --skip-unresolved-lookups is passed.
         var option = Assert.IsType<Option<bool>>(
             _command.Options.FirstOrDefault(o => o.Name == "--skip-unresolved-lookups"));
-        Assert.DoesNotContain("requires --resolve-lookups", option.Description);
 
         var withoutFlag = _command.Parse($"-d \"{_tempDataFile}\"");
         Assert.Empty(withoutFlag.Errors);
         Assert.False(withoutFlag.GetValue(option));
 
         var withFlag = _command.Parse($"-d \"{_tempDataFile}\" --skip-unresolved-lookups");
-        Assert.Empty(withFlag.Errors);
-        Assert.True(withFlag.GetValue(option));
-    }
-
-    [Fact]
-    public void ResolveLookups_HelpSaysItHasNoEffect_AndNoLongerPromisesResolution()
-    {
-        // #2060: the importer never resolves a lookup through the target, so the help must not promise it.
-        var option = Assert.IsType<Option<bool>>(
-            _command.Options.FirstOrDefault(o => o.Name == "--resolve-lookups"));
-        Assert.Contains("Currently has no effect", option.Description);
-        Assert.Contains("not resolved by name", option.Description);
-        Assert.Contains("handled by the other import rules exactly as if this option were not set", option.Description);
-        Assert.Contains("reports a warning", option.Description);
-        // Filtering, mapping or deferral can change what is sent, so the help must not promise the source ID.
-        Assert.DoesNotContain("source ID", option.Description);
-        Assert.DoesNotContain("name-based query", option.Description);
-        Assert.DoesNotContain("Enable external lookup resolution", option.Description);
-
-        // Still accepted, so existing scripts keep parsing.
-        var withFlag = _command.Parse($"-d \"{_tempDataFile}\" --resolve-lookups");
         Assert.Empty(withFlag.Errors);
         Assert.True(withFlag.GetValue(option));
     }
@@ -620,7 +610,7 @@ public class ImportCommandTests : IDisposable
     [InlineData("")]
     public void Parse_ModeMustBeOneName(string value)
     {
-        var parsed = _command.Parse(["--data", _tempDataFile, "-m", value]);
+        var parsed = _command.Parse(["--data", _tempDataFile, "--mode", value]);
         Assert.NotEmpty(parsed.Errors);
     }
 

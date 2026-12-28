@@ -19,7 +19,7 @@ public sealed class PluginLegacyPreservationServiceTests
             case "description": stored.Description = "stored"; break;
             case "runAsUser": stored.ImpersonatingUserId = Guid.NewGuid(); break;
             case "asyncAutoDelete": stored.AsyncAutoDelete = true; break;
-            case "canBeBypassed": stored.CanBeBypassed = false; break;
+            case "canBeBypassed": stored.CanBeBypassed = true; break;
             case "canUseReadOnlyConnection": stored.CanUseReadOnlyConnection = true; break;
             default: throw new Xunit.Sdk.XunitException($"No non-default stored value modelled for resettable step field '{field}'.");
         }
@@ -39,7 +39,7 @@ public sealed class PluginLegacyPreservationServiceTests
     {
         Id = Guid.NewGuid(), Name = "handler", Message = "Update", PrimaryEntity = "account", Stage = "PostOperation",
         Mode = "Asynchronous", ExecutionOrder = 1, IsEnabled = true, InvocationSource = "Parent",
-        CanBeBypassed = true, CanUseReadOnlyConnection = false
+        CanBeBypassed = false, CanUseReadOnlyConnection = false
     };
 
     private static PluginStepConfig LegacyStep() => new()
@@ -50,7 +50,6 @@ public sealed class PluginLegacyPreservationServiceTests
     };
 
     [Fact]
-    [Trait("AC", "AC-135")]
     public void EveryVersion2ResettableField_HasASharedStoredValueMappingAndIsReported()
     {
         Assert.NotEmpty(PluginRegistrationNormalizer.ResettableStepFields);
@@ -76,7 +75,6 @@ public sealed class PluginLegacyPreservationServiceTests
     }
 
     [Fact]
-    [Trait("AC", "AC-135")]
     public void TryCollect_FailureOmitsTheAdvisoryInsteadOfThrowing()
     {
         var stored = DefaultStep();
@@ -90,7 +88,6 @@ public sealed class PluginLegacyPreservationServiceTests
     }
 
     [Fact]
-    [Trait("AC", "AC-135")]
     public void StepPaths_IncludeTheAssemblySoSameNamedStepsStayDistinct()
     {
         var first = new PreservedLegacyValue(PluginLegacyPreservationService.StepPath("A", "T", "S"), "description", "x", "(none)");

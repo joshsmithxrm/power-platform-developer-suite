@@ -20,8 +20,6 @@ public sealed class FormCombinationCommandTests
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
-    [Trait("AC", "AC-56")]
-    [Trait("AC", "AC-57")]
     public async Task CanonicalMutation_ThenRawGetSet_PreservesPayload(bool unpublished)
     {
         var binding = await MutateAsync();
@@ -92,7 +90,6 @@ public sealed class FormCombinationCommandTests
     [InlineData("type-guid")]
     [InlineData("timeline-bool")]
     [InlineData("timeline-json-structure")]
-    [Trait("AC", "AC-58")]
     public async Task MutatedForm_InvalidPayload_DoesNotWrite(string variant)
     {
         var document = (await MutateAsync()).WrittenDocument();
@@ -111,7 +108,6 @@ public sealed class FormCombinationCommandTests
     }
 
     [Fact]
-    [Trait("AC", "AC-58")]
     public async Task CanonicalMutation_DeniedConfirmation_DoesNotWrite()
     {
         var h = new FormFieldBindingHarness(originalXml: ControlTypeFixture.Xml());

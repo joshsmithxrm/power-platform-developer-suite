@@ -4,15 +4,15 @@
  * Builds and installs a local development version of the extension.
  *
  * This script:
- * 1. Reads the current version from package.json (e.g., "0.5.0")
+ * 1. Reads the version from package.json, which is always "0.0.0": a release takes its version from the tag
  * 2. Increments the dev counter from .dev-version file
- * 3. Temporarily modifies package.json to append -dev.X (e.g., "0.5.0-dev.5")
+ * 3. Temporarily modifies package.json to append -dev.X (e.g., "0.0.0-dev.5")
  * 4. Builds and packages the extension with the dev version
  * 5. Restores package.json to original state
  * 6. Installs the dev-versioned .vsix locally
  *
  * This ensures:
- * - package.json always shows the "real" production version
+ * - package.json stays unchanged
  * - Local installs are clearly marked as dev builds
  * - No risk of accidentally publishing a dev version
  */

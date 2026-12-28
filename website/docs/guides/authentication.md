@@ -8,8 +8,8 @@ description: Configure authentication for Power Platform environments
 
 Power Platform Developer Suite (PPDS) uses profile-based authentication. You
 create a profile once — interactively, with a service principal, with a
-certificate, or via federated/managed identity — and every subsequent CLI or
-library call reuses that profile. Profiles are stored per-machine and secrets
+certificate, or via federated/managed identity — and every subsequent CLI
+call reuses that profile. [Programs in C#](#sign-in-from-c) sign in on their own. Profiles are stored per-machine and secrets
 are kept in the OS secure credential store.
 
 ## Quick start (interactive)
@@ -65,8 +65,12 @@ flags are supplied.
 ppds auth create --environment https://yourorg.crm.dynamics.com
 ```
 
-`--environment` (short: `-env`) accepts a URL, environment ID, unique name, or
+`--environment` (short: `-e`) accepts a URL, environment ID, unique name, or
 a partial display name — PPDS resolves partial names via Global Discovery.
+
+The browser window can open behind other windows or on another screen. PPDS waits
+up to 5 minutes for the sign-in. To stop earlier, press Ctrl+C, or **Cancel** in
+the VS Code notification.
 
 ### Device code
 
@@ -271,79 +275,83 @@ the matching full URL. The CLI refuses conflicts before connecting.
     PPDS_CLIENT_SECRET: ${{ secrets.PPDS_CLIENT_SECRET }}
     PPDS_TENANT_ID: ${{ secrets.PPDS_TENANT_ID }}
     PPDS_ENVIRONMENT_URL: ${{ secrets.PPDS_ENVIRONMENT_URL }}
-  run: ppds solutions import ./out/MySolution.zip
+  run: ppds solutions import ./out/MySolution.zip --confirm-env "$PPDS_ENVIRONMENT_URL"
 ```
 
-## Library authentication (C#)
+Starting with CLI 2.0.0, `--confirm-env` confirms which environment a command
+may write to. Every command that changes Dataverse takes it. It is needed for
+Production. A sandbox, developer or trial environment does not need it, unless
+you saved its type as Production, but it does no harm there. Leave it out with
+an earlier version, where most commands do not know the option.
 
-The `PPDS.Auth` library exposes credential providers directly. Each provider is disposable
-and produces an authenticated `ServiceClient` via `CreateServiceClientAsync`.
-Choose the provider that matches your auth method.
+## Sign in from C# {#sign-in-from-c}
 
-### Client secret
-
-```csharp
-using PPDS.Auth.Cloud;
-using PPDS.Auth.Credentials;
-
-using ICredentialProvider provider = new ClientSecretCredentialProvider(
-    applicationId: "<app-id>",
-    clientSecret: "<secret>",
-    tenantId: "<tenant-id>",
-    cloud: CloudEnvironment.Public);
-
-using var client = await provider.CreateServiceClientAsync(
-    "https://yourorg.crm.dynamics.com",
-    cancellationToken);
-```
-
-### Certificate file
-
-```csharp
-using ICredentialProvider provider = new CertificateFileCredentialProvider(
-    applicationId: "<app-id>",
-    certificatePath: "/path/to/cert.pfx",
-    certificatePassword: "<pfx-password>",
-    tenantId: "<tenant-id>",
-    cloud: CloudEnvironment.Public);
-
-using var client = await provider.CreateServiceClientAsync(
-    "https://yourorg.crm.dynamics.com",
-    cancellationToken);
-```
-
-### Interactive browser (desktop tools)
-
-```csharp
-using ICredentialProvider provider = new InteractiveBrowserCredentialProvider(
-    cloud: CloudEnvironment.Public,
-    tenantId: "<tenant-id>");
-
-using var client = await provider.CreateServiceClientAsync(
-    "https://yourorg.crm.dynamics.com",
-    cancellationToken);
-```
-
-Other providers follow the same pattern:
-`DeviceCodeCredentialProvider`, `CertificateStoreCredentialProvider`,
-`ManagedIdentityCredentialProvider`, `GitHubFederatedCredentialProvider`,
-`AzureDevOpsFederatedCredentialProvider`, `UsernamePasswordCredentialProvider`.
-
-### Dependency injection
-
-To register the profile/credential stores for apps that manage profiles
-programmatically, call `AddAuthServices`:
+[`PPDS.Dataverse`](../reference/libraries/index.md#ppdsdataverse) signs in by itself. Set the
+sign-in on each `DataverseConnection` of the connection pool. It does not use the
+profiles of the CLI.
 
 ```csharp
 using Microsoft.Extensions.DependencyInjection;
-using PPDS.Auth.DependencyInjection;
+using PPDS.Dataverse.DependencyInjection;
+using PPDS.Dataverse.Pooling;
 
-services.AddAuthServices();
+var services = new ServiceCollection();
+services.AddLogging();
+services.AddDataverseConnectionPool(options =>
+{
+    options.Connections.Add(new DataverseConnection("Primary")
+    {
+        Url = "https://yourorg.crm.dynamics.com",
+        TenantId = "<tenant-id>",
+        ClientId = "<app-id>",
+        ClientSecret = Environment.GetEnvironmentVariable("DATAVERSE_SECRET")
+    });
+});
 ```
 
-This registers `ProfileStore`, `EnvironmentConfigStore`, and
-`ISecureCredentialStore` as singletons. For most library consumers, instantiating
-a provider directly (as shown above) is simpler.
+A client secret is the default. For another way to sign in, set `AuthType`:
+
+| `AuthType` | Also set |
+|---|---|
+| `ClientSecret` | `ClientId` and `ClientSecret`, or `ClientSecretKeyVaultUri` for a secret in Azure Key Vault |
+| `Certificate` | `ClientId` and `CertificateThumbprint` of a certificate in the Windows certificate store |
+| `OAuth` | `ClientId` and `RedirectUri`; the user signs in |
+
+For a managed identity, a federated identity, a certificate file or a device
+code, get the token yourself. Create the `ServiceClient` with it and build the
+pool from a `ServiceClientSource`, in place of `AddDataverseConnectionPool`. This
+example uses a managed identity and the `Azure.Identity` package:
+
+```csharp
+using Azure.Core;
+using Azure.Identity;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
+using Microsoft.PowerPlatform.Dataverse.Client;
+using PPDS.Dataverse.DependencyInjection;
+using PPDS.Dataverse.Pooling;
+using PPDS.Dataverse.Resilience;
+
+var url = "https://yourorg.crm.dynamics.com";
+var credential = new ManagedIdentityCredential(ManagedIdentityId.SystemAssigned);
+var client = new ServiceClient(new Uri(url), async _ =>
+{
+    var request = new TokenRequestContext([$"{url}/.default"]);
+    return (await credential.GetTokenAsync(request)).Token;
+});
+
+var services = new ServiceCollection();
+services.AddLogging();
+services.RegisterDataverseServices();
+services.AddSingleton<IDataverseConnectionPool>(provider => new DataverseConnectionPool(
+    [new ServiceClientSource(client, "Primary")],
+    provider.GetRequiredService<IThrottleTracker>(),
+    new ConnectionPoolOptions(),
+    provider.GetRequiredService<ILogger<DataverseConnectionPool>>()));
+```
+
+The `PPDS.Auth` package, which had a provider for each of these, is
+[not published any more](../reference/libraries/index.md#ppdsauth).
 
 ## Verify connection
 

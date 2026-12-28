@@ -5,13 +5,13 @@
 | Command | Description |
 | --- | --- |
 | `add-column` | Add one or more columns to a view |
-| `clear-filter` | Remove all filter conditions from a view |
+| `clear-filter` | Remove the filter from a view. Find columns of a Quick Find view and filters on related tables stay. |
 | `clear-sort` | Remove all sort configuration from a view |
-| `get` | Get detailed view configuration including columns, sort, and filter |
+| `get` | Get detailed view configuration including columns, sort, and every filter |
 | `list` | List all views for an entity |
 | `remove-column` | Remove a column from a view by attribute name |
-| `reorder-columns` | Set the authoritative column order for a view. Columns not listed are dropped. |
-| `set-fetchxml` | Apply a complete FetchXML document to a view, replacing the existing fetchxml.
+| `reorder-columns` | Reorder every existing column exactly once. Use remove-column to remove a column. |
+| `set-fetchxml` | Apply a complete FetchXML document to a view, replacing the existing fetchxml. Replacing the current document overwrites changes others saved since you exported your copy.
 
 Expected format (file must have &lt;fetch&gt; as root element):
   &lt;fetch version="1.0" output-format="xml-platform" mapping="logical" no-lock="false"&gt;
@@ -30,7 +30,9 @@ Use --filter-file to apply a &lt;filter&gt; XML fragment from a file:
     &lt;condition attribute="statecode" operator="eq" value="0" /&gt;
   &lt;/filter&gt;
 
-Use --condition for a quick single-condition filter: --condition "statecode:eq:0" |
+Use --condition for a quick single-condition filter: --condition "statecode:eq:0"
+
+Only the filter of the same kind is replaced: an ordinary filter keeps the find columns of a Quick Find view, and a filter with isquickfindfields="1" replaces the find columns and keeps the ordinary filter. |
 | `set-sort` | Set the sort order for a view. Multiple --sort flags applied in declaration order. |
 | `update-column` | Update the width of an existing column in a view |
 

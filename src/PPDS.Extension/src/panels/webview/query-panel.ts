@@ -5,7 +5,9 @@
 import { escapeHtml, escapeAttr, sanitizeValue } from './shared/dom-utils.js';
 import type { QueryPanelWebviewToHost, QueryPanelHostToWebview } from './shared/message-types.js';
 import type { QueryResultResponse, QueryColumnInfo } from '../../types.js';
+import { columnKey, columnLabel } from './shared/query-columns.js';
 import { applyQueryModifiers } from './shared/query-modifiers.js';
+import { hasNextPage, rowCountText, type PagingState, type SentTopN } from './shared/result-status.js';
 import { assertNever } from './shared/assert-never.js';
 import { escapeCancels, setCancelling as setCancelControl } from './shared/cancel-control.js';
 import { getVsCodeApi, onHostMessage } from './shared/vscode-api.js';
@@ -104,7 +106,6 @@ const filterBar = document.getElementById('filter-bar') as HTMLElement;
 const filterInput = document.getElementById('filter-input') as HTMLInputElement;
 const filterCount = document.getElementById('filter-count') as HTMLElement;
 const transpileWarningBanner = document.getElementById('transpile-warning-banner') as HTMLElement;
-const dmlFailureBanner = document.getElementById('dml-failure-banner') as HTMLElement;
 const resultsWrapper = document.getElementById('results-wrapper') as HTMLElement;
 const loadMoreBar = document.getElementById('load-more-bar') as HTMLElement;
 const loadMoreBtn = document.getElementById('load-more-btn') as HTMLElement;
@@ -116,11 +117,14 @@ let allRows: Record<string, unknown>[] = [];
 let columns: QueryColumnInfo[] = [];
 let pagingCookie: string | null = null;
 let currentPage = 1;
-let moreRecords = false;
+let paging: PagingState = {};
+let nextPage = false;
 let sortColumn = -1;
 let sortAsc = true;
 let isExecuting = false;
 let topN: number | null = null;
+/** The Top N that the result on screen was sent with. */
+let sentTopN: SentTopN | undefined;
 let useDistinct = false;
 
 // ── Record URL state ──
@@ -175,8 +179,7 @@ function getCellDisplayValue(row: Record<string, unknown>, colIdx: number): stri
 /** Returns { text, url?, entityType?, entityId? } for rendering and context menu */
 function getCellRichValue(row: Record<string, unknown>, colIdx: number): CellRichValue {
     const col = columns[colIdx];
-    const key = col.alias || col.logicalName;
-    const rawVal = row ? row[key] : undefined;
+    const rawVal = row ? row[columnKey(col)] : undefined;
     if (rawVal === null || rawVal === undefined) return { text: '' };
 
     // Structured lookup value — clickable link to target record
@@ -279,7 +282,7 @@ function runEditorText(): void {
         showError(query.problem);
         return;
     }
-    vscode.postMessage({ command: 'executeQuery', sql: query.sql, language: currentLanguage });
+    vscode.postMessage({ command: 'executeQuery', sql: query.sql, language: currentLanguage, topN });
 }
 
 // ── Language auto-detection ──
@@ -488,7 +491,8 @@ clearBtn.addEventListener('click', () => {
     displayedRows = [];
     pagingCookie = null;
     currentPage = 1;
-    moreRecords = false;
+    paging = {};
+    nextPage = false;
     sortColumn = -1;
     lastEntityName = null;
     lastIsAggregate = false;
@@ -498,10 +502,10 @@ clearBtn.addEventListener('click', () => {
     loadMoreBar.style.display = 'none';
     filterBar.classList.remove('visible');
     transpileWarningBanner.style.display = 'none';
-    showDmlFailure(undefined);
     statusText.textContent = 'Ready';
     rowCountEl.textContent = '';
     executionTimeEl.textContent = '';
+    vscode.postMessage({ command: 'clearResults' });
 });
 
 // ── Import button ──
@@ -602,20 +606,10 @@ document.addEventListener('click', (e) => {
         case 'toggleDistinct':
             useDistinct = !useDistinct;
             break;
-        case 'setTopN': {
-            const input = prompt(topN !== null ? 'Top N rows (leave blank to clear):' : 'Top N rows:', topN !== null ? String(topN) : '');
-            if (input === null) break; // cancelled
-            const trimmed = input.trim();
-            if (trimmed === '') {
-                topN = null;
-            } else {
-                const parsed = parseInt(trimmed, 10);
-                if (!isNaN(parsed) && parsed > 0) {
-                    topN = parsed;
-                }
-            }
+        case 'setTopN':
+            // VS Code blocks prompt() in a webview, so the extension asks.
+            vscode.postMessage({ command: 'requestTopN', current: topN });
             break;
-        }
     }
 });
 
@@ -633,7 +627,7 @@ function updateEnvironmentDisplay(profileName: string | undefined, name: string 
 }
 
 loadMoreBtn.addEventListener('click', () => {
-    if (pagingCookie) {
+    if (nextPage) {
         vscode.postMessage({ command: 'loadMore', pagingCookie, page: currentPage + 1 });
     }
 });
@@ -647,7 +641,8 @@ resultsWrapper.addEventListener('mousedown', (e) => {
         if (sortColumn === col) { sortAsc = !sortAsc; }
         else { sortColumn = col; sortAsc = true; }
         clearSelection();
-        sortAndRender();
+        // Through the filter, so that a sort keeps to it
+        resultsFilter.setItems(sortedRows());
         return;
     }
     // Skip selection when clicking a link or the hover copy button
@@ -790,8 +785,7 @@ const resultsFilter = new FilterBar<Record<string, unknown>>({
     input: filterInput,
     countEl: filterCount,
     getSearchableText: (row) => columns.map(col => {
-        const key = col.alias || col.logicalName;
-        const val = row[key];
+        const val = row[columnKey(col)];
         if (val === null || val === undefined) return '';
         if (typeof val === 'object' && val !== null && 'formatted' in val) {
             return String((val as Record<string, unknown>).formatted || (val as Record<string, unknown>).value || '');
@@ -811,8 +805,8 @@ onHostMessage<QueryPanelHostToWebview>(msg => {
     switch (msg.command) {
         case 'queryResult':
             if (editor) monaco.editor.setModelMarkers(editor.getModel()!, 'ppds', []);
+            sentTopN = msg.sentTopN;
             handleQueryResult(msg.data);
-            showDmlFailure(msg.dmlFailure);
             break;
         case 'appendResults':
             handleAppendResults(msg.data);
@@ -821,6 +815,7 @@ onHostMessage<QueryPanelHostToWebview>(msg => {
             handleResultsCleared(msg.message);
             break;
         case 'loadMoreCancelled':
+            if (msg.atLimit) nextPage = false;
             handleLoadMoreCancelled(msg.message);
             break;
         case 'queryError':
@@ -835,7 +830,6 @@ onHostMessage<QueryPanelHostToWebview>(msg => {
             resultsWrapper.innerHTML = '<div class="empty-state"><div class="spinner" style="width:24px;height:24px;margin:0 auto 12px;"></div><div>Executing query...</div></div>';
             statusText.innerHTML = '<span class="spinner"></span> Executing...';
             loadMoreBar.style.display = 'none';
-            dmlFailureBanner.style.display = 'none';
             rowCountEl.textContent = '';
             executionTimeEl.textContent = '';
             break;
@@ -867,13 +861,15 @@ onHostMessage<QueryPanelHostToWebview>(msg => {
                 editor.trigger('clipboard', 'type', { text: msg.text });
             }
             break;
+        case 'topNEntered':
+            topN = msg.topN;
+            break;
         case 'queryCancelled':
             isExecuting = false;
             setCancelling(false);
             cancelBtn.style.display = 'none';
             executeBtn.style.display = '';
-            showDmlFailure(undefined);
-            statusText.textContent = 'Query cancelled';
+            statusText.textContent = msg.message ? 'Ready' : 'Query cancelled';
             resultsWrapper.innerHTML = '<div class="empty-state">' + escapeHtml(msg.message ?? 'Query cancelled') + '</div>';
             break;
         case 'queryCancelling':
@@ -942,7 +938,7 @@ function resetExecuteBtn(): void {
 
 /** Offers Load More only where a next page can be asked for: SQL has no result pages. */
 function showLoadMore(): void {
-    loadMoreBar.style.display = moreRecords && pagingCookie ? '' : 'none';
+    loadMoreBar.style.display = nextPage ? '' : 'none';
 }
 
 function handleQueryResult(data: QueryResultResponse): void {
@@ -951,7 +947,8 @@ function handleQueryResult(data: QueryResultResponse): void {
     allRows = data.records || [];
     pagingCookie = data.pagingCookie || null;
     currentPage = 1;
-    moreRecords = data.moreRecords || false;
+    paging = data;
+    nextPage = hasNextPage(data);
     sortColumn = -1;
     lastEntityName = data.entityName || null;
     lastIsAggregate = data.isAggregate || false;
@@ -984,8 +981,9 @@ function handleAppendResults(data: QueryResultResponse): void {
     allRows = allRows.concat(newRecords);
     pagingCookie = data.pagingCookie || null;
     currentPage++;
-    moreRecords = data.moreRecords || false;
-    resultsFilter.setItems(allRows);
+    paging = data;
+    nextPage = hasNextPage(data);
+    resultsFilter.setItems(sortedRows());
     updateStatus(data);
     showLoadMore();
 }
@@ -1001,7 +999,8 @@ function handleResultsCleared(message: string): void {
     displayedRows = [];
     pagingCookie = null;
     currentPage = 1;
-    moreRecords = false;
+    paging = {};
+    nextPage = false;
     sortColumn = -1;
     lastEntityName = null;
     lastIsAggregate = false;
@@ -1017,20 +1016,19 @@ function handleResultsCleared(message: string): void {
         resultsWrapper.innerHTML = executingView;
         return;
     }
-    showDmlFailure(undefined);
     resultsWrapper.innerHTML = '<div class="empty-state">' + escapeHtml(message) + '</div>';
     statusText.textContent = 'Ready';
     rowCountEl.textContent = '';
     executionTimeEl.textContent = '';
 }
 
-/** Cancel stopped a Load More page request: show the rows already loaded again and offer Load More. */
+/** Load More ended without a page, by Cancel or at the row limit: show the rows already loaded again. */
 function handleLoadMoreCancelled(message: string): void {
     resetExecuteBtn();
-    resultsFilter.setItems(allRows);
-    loadMoreBar.style.display = moreRecords && pagingCookie ? '' : 'none';
+    resultsFilter.setItems(sortedRows());
+    loadMoreBar.style.display = nextPage ? '' : 'none';
     statusText.textContent = message;
-    rowCountEl.textContent = allRows.length + ' row' + (allRows.length !== 1 ? 's' : '') + (moreRecords ? ' (more available)' : '');
+    rowCountEl.textContent = rowCountText(allRows.length, paging, sentTopN);
 }
 
 function setDiagnosticMarkers(diagnostics: Array<{ start: number; length: number; severity: string; message: string }>): void {
@@ -1055,21 +1053,8 @@ function setDiagnosticMarkers(diagnostics: Array<{ start: number; length: number
     monaco.editor.setModelMarkers(model, 'ppds', markers);
 }
 
-/** Failed DML rows are an error, not a normal result: show counts and reason above the summary row. */
-function showDmlFailure(message: string | undefined): void {
-    if (!message) {
-        dmlFailureBanner.style.display = 'none';
-        dmlFailureBanner.textContent = '';
-        return;
-    }
-    dmlFailureBanner.textContent = message;
-    dmlFailureBanner.style.display = '';
-    statusText.textContent = 'DML failed';
-}
-
 function showError(error: string): void {
     resetExecuteBtn();
-    showDmlFailure(undefined);
     resultsWrapper.innerHTML = '<div class="error-state">' + escapeHtml(error) + '</div>';
     statusText.textContent = 'Error';
     loadMoreBar.style.display = 'none';
@@ -1077,7 +1062,7 @@ function showError(error: string): void {
 
 function updateStatus(data: QueryResultResponse): void {
     statusText.textContent = 'Ready';
-    rowCountEl.textContent = allRows.length + ' row' + (allRows.length !== 1 ? 's' : '') + (moreRecords ? ' (more available)' : '');
+    rowCountEl.textContent = rowCountText(allRows.length, paging, sentTopN);
     const timeText = data.executionTimeMs ? 'in ' + data.executionTimeMs + 'ms' : '';
     const modeText = data.queryMode === 'tds' ? ' via TDS' : data.queryMode === 'dataverse' ? ' via Dataverse' : '';
     executionTimeEl.textContent = timeText + modeText;
@@ -1099,7 +1084,7 @@ function renderTable(rows: Record<string, unknown>[]): void {
 
     let html = '<table class="results-table"><thead><tr>';
     columns.forEach((col, idx) => {
-        const label = col.alias || col.displayName || col.logicalName;
+        const label = columnLabel(col);
         const indicator = sortColumn === idx ? (sortAsc ? ' \u25B2' : ' \u25BC') : '';
         html += '<th data-col="' + idx + '">' + escapeHtml(label) + '<span class="sort-indicator">' + indicator + '</span></th>';
     });
@@ -1128,19 +1113,27 @@ function renderTable(rows: Record<string, unknown>[]): void {
     resultsWrapper.innerHTML = html;
 }
 
-function sortAndRender(): void {
-    if (sortColumn < 0) return;
-    const key = columns[sortColumn].alias || columns[sortColumn].logicalName;
-    const sorted = [...allRows].sort((a, b) => {
-        let va: unknown = a[key], vb: unknown = b[key];
-        if (va && typeof va === 'object' && 'formatted' in (va as Record<string, unknown>)) va = (va as Record<string, unknown>).formatted || (va as Record<string, unknown>).value;
-        if (vb && typeof vb === 'object' && 'formatted' in (vb as Record<string, unknown>)) vb = (vb as Record<string, unknown>).formatted || (vb as Record<string, unknown>).value;
+/** What a cell is ordered by: amounts and dates by their value, everything else by the text shown. */
+function sortKeyOf(cell: unknown): unknown {
+    if (!cell || typeof cell !== 'object' || !('formatted' in cell)) return cell;
+    const { value, formatted } = cell as { value?: unknown; formatted?: unknown };
+    if (typeof value === 'string' && /^\d{4}-\d{2}-\d{2}T/.test(value)) return value;
+    // A choice is a number too, but its text is a label and does not write that number out
+    if (typeof value === 'number' && String(formatted).replace(/\D/g, '').startsWith(String(Math.trunc(Math.abs(value))))) return value;
+    return formatted || value;
+}
+
+/** The loaded rows in the order that the heading's arrow shows. */
+function sortedRows(): Record<string, unknown>[] {
+    if (sortColumn < 0) return allRows;
+    const key = columnKey(columns[sortColumn]);
+    return [...allRows].sort((a, b) => {
+        const va = sortKeyOf(a[key]), vb = sortKeyOf(b[key]);
         if (va === null || va === undefined) return 1;
         if (vb === null || vb === undefined) return -1;
         if (typeof va === 'number' && typeof vb === 'number') return sortAsc ? va - vb : vb - va;
         return sortAsc ? String(va).localeCompare(String(vb)) : String(vb).localeCompare(String(va));
     });
-    renderTable(sorted);
 }
 
 function copySelection(invertHeaders: boolean): void {
@@ -1156,7 +1149,7 @@ function copySelection(invertHeaders: boolean): void {
     if (withHeaders) {
         const headers: string[] = [];
         for (let c = rect.minCol; c <= rect.maxCol; c++) {
-            headers.push(columns[c].alias || columns[c].logicalName);
+            headers.push(columnKey(columns[c]));
         }
         text += headers.join('\t') + '\n';
     }
@@ -1290,7 +1283,7 @@ document.addEventListener('contextmenu', (e) => {
                 setTimeout(() => { updateCopyHint(); }, 2000);
             }
         } else if (action === 'all') {
-            const headers = columns.map(c => c.alias || c.logicalName);
+            const headers = columns.map(columnKey);
             let text = headers.join('\t') + '\n';
             displayedRows.forEach(row => {
                 const vals: string[] = [];

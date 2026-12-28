@@ -87,4 +87,3 @@ Gets whether the user needs to re-authenticate to continue.
 `string UserMessage { get; }`
 
 Gets a message safe to display to end users.
-

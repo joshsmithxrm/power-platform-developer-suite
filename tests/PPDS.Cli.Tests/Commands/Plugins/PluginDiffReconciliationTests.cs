@@ -2,6 +2,7 @@ using System.CommandLine;
 using System.CommandLine.Parsing;
 using System.Text.Json;
 using Moq;
+using PPDS.Cli.Infrastructure.Output;
 using PPDS.Cli.Commands.Plugins;
 using PPDS.Cli.Plugins.Models;
 using PPDS.Cli.Plugins.Registration;
@@ -24,7 +25,7 @@ public sealed class PluginDiffReconciliationTests
         var env = new PluginStepInfo { Id = Guid.NewGuid(), Name = "handler", Message = "Update",
             PrimaryEntity = "account", Stage = "PostOperation", Mode = "Synchronous",
             ExecutionOrder = 1, IsEnabled = true, InvocationSource = "Parent",
-            CanBeBypassed = true, CanUseReadOnlyConnection = false };
+            CanBeBypassed = false, CanUseReadOnlyConnection = false };
         var envImage = new PluginImageInfo { Name = "before", ImageType = "PreImage",
             Attributes = "name", EntityAlias = "before", MessagePropertyName = "Target" };
         var config = new PluginAssemblyConfig { Name = "OfflineFixture",
@@ -80,7 +81,7 @@ public sealed class PluginDiffReconciliationTests
     [InlineData("description", "new description", "old description")]
     [InlineData("runAsUser", "11111111-1111-1111-1111-111111111111", "22222222-2222-2222-2222-222222222222")]
     [InlineData("asyncAutoDelete", "true", "false")]
-    [InlineData("canBeBypassed", "false", "true")]
+    [InlineData("canBeBypassed", "true", "false")]
     [InlineData("canUseReadOnlyConnection", "true", "false")]
     [InlineData("imageType", "PostImage", "PreImage")]
     [InlineData("attributes", "telephone1", "name")]
@@ -118,7 +119,7 @@ public sealed class PluginDiffReconciliationTests
                 f.Step.AsyncAutoDelete = true;
                 f.Env.AsyncAutoDelete = false;
                 break;
-            case "canBeBypassed": f.Step.CanBeBypassed = false; break;
+            case "canBeBypassed": f.Step.CanBeBypassed = true; break;
             case "canUseReadOnlyConnection": f.Step.CanUseReadOnlyConnection = true; break;
             case "imageType": f.Image.ImageType = "1"; break;
             case "attributes": f.Image.Attributes = " TELEPHONE1,telephone1 "; break;
@@ -152,7 +153,6 @@ public sealed class PluginDiffReconciliationTests
     }
 
     [Fact]
-    [Trait("AC", "AC-138")]
     public async Task OmittedOptionalFields_FilteringAttributesIsComparedAsIn142DescriptionIsNot()
     {
         var f = Fixture();
@@ -179,7 +179,6 @@ public sealed class PluginDiffReconciliationTests
     }
 
     [Fact]
-    [Trait("AC", "AC-138")]
     public async Task OmittedDescription_AloneIsPreservedNotComparedAndNotDrift()
     {
         var f = Fixture();
@@ -193,7 +192,6 @@ public sealed class PluginDiffReconciliationTests
     }
 
     [Theory]
-    [Trait("AC", "AC-138")]
     [InlineData(null, false, "absent")]
     [InlineData("1.0", false, "absent")]
     [InlineData("1.0", false, "null")]
@@ -265,7 +263,6 @@ public sealed class PluginDiffReconciliationTests
     }
 
     [Theory]
-    [Trait("AC", "AC-138")]
     [InlineData(null)]
     [InlineData("")]
     [InlineData(" , ")]
@@ -289,7 +286,6 @@ public sealed class PluginDiffReconciliationTests
     }
 
     [Fact]
-    [Trait("AC", "AC-138")]
     public async Task RealCommand_Version1SetAttributeSets_EqualAfterNormalisationMatch()
     {
         var f = Fixture();
@@ -308,15 +304,14 @@ public sealed class PluginDiffReconciliationTests
     }
 
     [Fact]
-    [Trait("AC", "AC-138")]
-    public async Task RealCommand_Version1NonUpdateStep_StoredFilteringAttributesIsDriftAndGuidanceOffersOnlyAcceptedOptions()
+    public async Task RealCommand_Version1StepOnAMessageWithoutFilter_StoredFilteringAttributesIsDriftAndGuidanceOffersOnlyAcceptedOptions()
     {
         var f = Fixture();
-        f.Env.Message = "Create";
+        f.Env.Message = "Delete";
         f.Env.FilteringAttributes = "name";
         f.Service.Setup(s => s.ListImagesForStepAsync(f.Env.Id, It.IsAny<CancellationToken>())).ReturnsAsync([]);
 
-        var input = FileJson("1.0", AssemblyJson(message: "Create", images: false));
+        var input = FileJson("1.0", AssemblyJson(message: "Delete", images: false));
         var (exit, output, _) = await Invoke(f.Service.Object, input, json: true);
         Assert.Equal(1, exit);
         using (var document = JsonDocument.Parse(output))
@@ -336,10 +331,10 @@ public sealed class PluginDiffReconciliationTests
         Assert.DoesNotContain("set filteringAttributes in the file", error);
 
         // The option it does not offer is the one the validator rejects for this message.
-        var setToMatch = FileJson("1.0", AssemblyJson(message: "Create", step: ",\"filteringAttributes\":\"name\"", images: false));
+        var setToMatch = FileJson("1.0", AssemblyJson(message: "Delete", step: ",\"filteringAttributes\":\"name\"", images: false));
         Assert.Equal(3, (await Invoke(f.Service.Object, setToMatch, json: true)).Exit);
         // The option it offers is accepted: the reset is managed (still drift until deploy clears it), no guidance.
-        var reset = FileJson("1.0", AssemblyJson(message: "Create", step: ",\"resetFields\":[\"filteringAttributes\"]", images: false));
+        var reset = FileJson("1.0", AssemblyJson(message: "Delete", step: ",\"resetFields\":[\"filteringAttributes\"]", images: false));
         (exit, output, _) = await Invoke(f.Service.Object, reset, json: true);
         Assert.Equal(1, exit);
         using var resetDocument = JsonDocument.Parse(output);
@@ -347,7 +342,29 @@ public sealed class PluginDiffReconciliationTests
     }
 
     [Theory]
-    [Trait("AC", "AC-138")]
+    [InlineData("Create")]
+    [InlineData("CreateMultiple")]
+    [InlineData("OnExternalUpdated")]
+    public async Task RealCommand_Version1CreateStep_StoredFilterCanBeSetInTheFile(string message)
+    {
+        var f = Fixture();
+        f.Env.Message = message;
+        f.Env.FilteringAttributes = "name";
+        f.Service.Setup(s => s.ListImagesForStepAsync(f.Env.Id, It.IsAny<CancellationToken>())).ReturnsAsync([]);
+
+        // Omitted in the file: still drift, and the guidance offers to set it.
+        var omitted = FileJson("1.0", AssemblyJson(message: message, images: false));
+        var (exit, _, error) = await Invoke(f.Service.Object, omitted, json: false);
+        Assert.Equal(1, exit);
+        Assert.Contains(PluginLegacyPreservationService.FilterableStepOption, error);
+        Assert.DoesNotContain(PluginLegacyPreservationService.OtherStepOption, error);
+
+        // What it offers is accepted, and matches.
+        var set = FileJson("1.0", AssemblyJson(message: message, step: ",\"filteringAttributes\":\"name\"", images: false));
+        Assert.Equal(0, (await Invoke(f.Service.Object, set, json: true)).Exit);
+    }
+
+    [Theory]
     [InlineData(false)]
     [InlineData(true)]
     public async Task RealCommand_Version1ResetFieldsWithStoredValue_IsOneManagedChangeWithoutComparedOmissionGuidance(bool onImage)
@@ -376,7 +393,6 @@ public sealed class PluginDiffReconciliationTests
     }
 
     [Theory]
-    [Trait("AC", "AC-138")]
     [InlineData(false, "null")]
     [InlineData(false, "empty")]
     [InlineData(true, "null")]
@@ -397,7 +413,6 @@ public sealed class PluginDiffReconciliationTests
     }
 
     [Fact]
-    [Trait("AC", "AC-138")]
     public async Task RealCommand_TwoDriftingAssemblies_PrintGuidanceOnceWithTheUnionOfOptions()
     {
         var f = Fixture();
@@ -429,7 +444,6 @@ public sealed class PluginDiffReconciliationTests
     }
 
     [Fact]
-    [Trait("AC", "AC-138")]
     public async Task RealCommand_Version2SameData_IsUnchangedDriftWithoutLegacyGuidance()
     {
         var f = Fixture();
@@ -459,7 +473,6 @@ public sealed class PluginDiffReconciliationTests
     }
 
     [Fact]
-    [Trait("AC", "AC-138")]
     public async Task RealCommand_Version1UnknownPropertyWithComparedOmissionDrift_RemainsIncomplete()
     {
         var f = Fixture();
@@ -556,7 +569,7 @@ public sealed class PluginDiffReconciliationTests
             case "unsecureConfiguration": f.Step.UnsecureConfiguration = f.Env.Configuration = " meaningful whitespace "; break;
             case "description": f.Step.Description = f.Env.Description = "description"; break;
             case "asyncAutoDelete": f.Step.Mode = f.Env.Mode = "Asynchronous"; f.Step.AsyncAutoDelete = f.Env.AsyncAutoDelete = true; break;
-            case "canBeBypassed": f.Step.CanBeBypassed = f.Env.CanBeBypassed = false; break;
+            case "canBeBypassed": f.Step.CanBeBypassed = f.Env.CanBeBypassed = true; break;
             case "canUseReadOnlyConnection": f.Step.CanUseReadOnlyConnection = f.Env.CanUseReadOnlyConnection = true; break;
             case "imageType": f.Image.ImageType = "0"; break;
             case "attributes": f.Image.Attributes = " NAME, name "; break;
@@ -658,7 +671,7 @@ public sealed class PluginDiffReconciliationTests
             case "description": f.Step.Description = null; f.Env.Description = "old"; break;
             case "runAsUser": f.Step.RunAsUser = "CallingUser"; f.Env.ImpersonatingUserId = Guid.NewGuid(); break;
             case "asyncAutoDelete": f.Step.Mode = f.Env.Mode = "Asynchronous"; f.Step.AsyncAutoDelete = false; f.Env.AsyncAutoDelete = true; break;
-            case "canBeBypassed": f.Step.CanBeBypassed = null; f.Env.CanBeBypassed = false; break;
+            case "canBeBypassed": f.Step.CanBeBypassed = null; f.Env.CanBeBypassed = true; break;
             case "canUseReadOnlyConnection": f.Step.CanUseReadOnlyConnection = null; f.Env.CanUseReadOnlyConnection = true; break;
             case "invocationSource": f.Step.InvocationSource = "Parent"; f.Env.InvocationSource = "Child"; break;
             case "attributes": f.Image.Attributes = null; break;
@@ -696,7 +709,7 @@ public sealed class PluginDiffReconciliationTests
     public async Task UnavailableManagedField_IsIncompleteRatherThanEqualDefault()
     {
         var f = Fixture();
-        f.Step.CanBeBypassed = true;
+        f.Step.CanBeBypassed = false;
         f.Env.UnavailableProperties.Add("canBeBypassed");
         var result = await DiffCommand.ComputeDriftAsync(f.Service.Object, f.Config);
         Assert.False(result.IsComplete);
@@ -708,7 +721,6 @@ public sealed class PluginDiffReconciliationTests
     [InlineData(null)]
     [InlineData("")]
     [InlineData("TOP-SECRET-DO-NOT-PRINT")]
-    [Trait("AC", "AC-81")]
     public async Task SecureConfiguration_SuppliedOrOmitted_IsExcludedWithoutMakingComparisonIncomplete(string? secret)
     {
         var f = Fixture();
@@ -728,7 +740,6 @@ public sealed class PluginDiffReconciliationTests
     [InlineData("1.0", true, 1)]
     [InlineData("2.0", false, 0)]
     [InlineData("2.0", true, 1)]
-    [Trait("AC", "AC-134")]
     public async Task RealCommand_SuppliedSecureConfiguration_DoesNotChangeStatusOrExit(string version, bool drift, int expectedExit)
     {
         var f = Fixture();
@@ -758,7 +769,6 @@ public sealed class PluginDiffReconciliationTests
     }
 
     [Fact]
-    [Trait("AC", "AC-135")]
     public async Task LegacyOmittedValues_AreReportedAsPreservedNoticeWithoutChangingExit()
     {
         var f = Fixture();
@@ -767,7 +777,7 @@ public sealed class PluginDiffReconciliationTests
         f.Env.Configuration = "PRIVATE-STORED-CONFIG";
         f.Env.Description = "stored description";
         f.Env.ImpersonatingUserId = Guid.Parse("33333333-3333-3333-3333-333333333333");
-        f.Env.CanBeBypassed = false;
+        f.Env.CanBeBypassed = true;
         f.Env.CanUseReadOnlyConnection = true;
         f.EnvImage.Description = "stored image description";
         var input = JsonSerializer.Serialize(new PluginRegistrationConfig { Assemblies = [f.Config] });
@@ -785,7 +795,7 @@ public sealed class PluginDiffReconciliationTests
             Assert.Contains((step, "unsecureConfiguration", "(redacted)", "(redacted)"), preserved);
             Assert.Contains((step, "description", "stored description", "(none)"), preserved);
             Assert.Contains((step, "runAsUser", "33333333-3333-3333-3333-333333333333", "CallingUser"), preserved);
-            Assert.Contains((step, "canBeBypassed", "false", "true"), preserved);
+            Assert.Contains((step, "canBeBypassed", "true", "false"), preserved);
             Assert.Contains((step, "canUseReadOnlyConnection", "true", "false"), preserved);
             Assert.Contains((step + "/image:before", "description", "stored image description", "(none)"), preserved);
             Assert.Equal(6, preserved.Count);
@@ -805,7 +815,6 @@ public sealed class PluginDiffReconciliationTests
     }
 
     [Fact]
-    [Trait("AC", "AC-135")]
     public async Task LegacyNotice_IsAbsentWhenStoredValuesEqualVersion2DefaultsAndForVersion2Files()
     {
         var f = Fixture();
@@ -900,7 +909,6 @@ public sealed class PluginDiffReconciliationTests
     [InlineData("unknown", 12, false)]
     [InlineData("both", 12, true)]
     [InlineData("secret", 0, false)]
-    [Trait("AC", "AC-93")]
     public async Task RealCommand_JsonAndExitCode_ReportTruthfulStatus(string scenario, int expectedExit, bool expectedDrift)
     {
         var f = Fixture();
@@ -918,7 +926,7 @@ public sealed class PluginDiffReconciliationTests
         Assert.DoesNotContain("SECRET-SUPPLIED", output);
         using var document = JsonDocument.Parse(output);
         var data = document.RootElement.GetProperty("data");
-        Assert.Equal("1.0", document.RootElement.GetProperty("version").GetString());
+        Assert.Equal(JsonOutputWriter.SchemaVersion, document.RootElement.GetProperty("version").GetString());
         Assert.Equal(JsonValueKind.Array, data.ValueKind);
         Assert.Equal("OfflineFixture", data[0].GetProperty("assemblyName").GetString());
         var metadata = document.RootElement.GetProperty("metadata");
@@ -960,7 +968,6 @@ public sealed class PluginDiffReconciliationTests
     }
 
     [Theory]
-    [Trait("AC", "AC-93")]
     [InlineData(false, 12)]
     [InlineData(true, 0)]
     public async Task RealCommand_IncludeHidden_ReversesReadExclusion(bool includeHidden, int expectedExit)
@@ -1043,7 +1050,6 @@ public sealed class PluginDiffReconciliationTests
 public sealed class PluginDiffConsoleStdoutTests
 {
     [Fact]
-    [Trait("AC", "AC-138")]
     public async Task RealCommand_TextMode_ComparedOmissionGuidanceIsOnStderrAndNothingReachesStdout()
     {
         var f = PluginDiffReconciliationTests.Fixture();

@@ -7,7 +7,7 @@ Update an existing Custom API
 ## Usage
 
 ```
-ppds custom-apis update [options]
+ppds custom-apis update <unique-name-or-id> [options]
 ```
 
 ## Arguments
@@ -20,12 +20,13 @@ ppds custom-apis update [options]
 
 | Long | Short | Type | Default | Description |
 | --- | --- | --- | --- | --- |
+| `--confirm-env` |  | `string` |  | Confirm writing to this environment, by its full URL. Not needed for a sandbox, developer or trial environment, unless it is saved as Production |
 | `--correlation-id` |  | `string` |  | Correlation ID for distributed tracing |
 | `--debug` |  | `bool` |  | Show trace-level diagnostic output |
 | `--description` |  | `string` |  | New description |
 | `--display-name` |  | `string` |  | New display name |
-| `--environment` | `-env` | `string` |  | Override the environment URL. Takes precedence over profile's bound environment. |
-| `--is-function` |  | `bool?` |  | Mark as function (returns a value) |
+| `--environment` | `-e` | `string` |  | Override the environment URL. Takes precedence over profile's bound environment. |
+| `--is-function` |  | `bool?` |  | Accepted only with the value the Custom API already has: Dataverse sets this at registration. To change it, unregister and register again |
 | `--is-private` |  | `bool?` |  | Mark as private |
 | `--output-format` | `-f` | `OutputFormat` |  | Output format |
 | `--profile` | `-p` | `string` |  | Authentication profile name |

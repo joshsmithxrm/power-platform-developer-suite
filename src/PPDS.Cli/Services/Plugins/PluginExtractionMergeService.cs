@@ -63,6 +63,20 @@ internal static class PluginExtractionMergeService
     private static PpdsException InvalidStructure() => new(ErrorCodes.Validation.InvalidValue,
         "Extraction merge requires non-null registration collections and entries with valid identity names.");
 
+    /// <summary>
+    /// The assemblies of the merged file: every one of <paramref name="existing"/>, in its order, with
+    /// <paramref name="fresh"/> in the place of the one it replaces, or last when the file did not have it.
+    /// Extraction reads one assembly, so it says nothing about the others.
+    /// </summary>
+    internal static List<PluginAssemblyConfig> WithOtherAssemblies(PluginAssemblyConfig fresh, PluginRegistrationConfig existing)
+    {
+        var assemblies = existing.Assemblies.ToList();
+        var index = assemblies.FindIndex(a => SameComponent(a.Name, fresh.Name));
+        if (index < 0) assemblies.Add(fresh);
+        else assemblies[index] = fresh;
+        return assemblies;
+    }
+
     private static void MergeCore(PluginAssemblyConfig fresh, PluginRegistrationConfig existing, bool reconcile)
     {
         var oldAssembly = Unique(existing.Assemblies.Where(a => SameComponent(a.Name, fresh.Name)),
@@ -135,13 +149,15 @@ internal static class PluginExtractionMergeService
                 if (Inherit(fresh, existing, "runAsUser")) fresh.RunAsUser = existing.RunAsUser;
                 if (Inherit(fresh, existing, "description")) fresh.Description = existing.Description;
                 if (Inherit(fresh, existing, "asyncAutoDelete")) fresh.AsyncAutoDelete = existing.AsyncAutoDelete;
+                // No attribute can say it, so a step that is switched off is switched off only in the file.
+                if (Inherit(fresh, existing, "enabled")) fresh.Enabled = existing.Enabled;
             }
             fresh.ExtensionData = MergeMetadata(fresh.ExtensionData, existing.ExtensionData);
         });
 
         foreach (var image in fresh.Images)
         {
-            // Image identity follows PluginImageNames (case-insensitive), as deploy and diff do, so a
+            // Image identity follows PluginImageNames, which ignores more than case, as deploy and diff do, so a
             // case-only rename keeps its inherited settings. An exact-case counterpart still wins over a
             // differently cased sibling; otherwise exactly one counterpart is required, never the first
             // of several.
@@ -150,7 +166,7 @@ internal static class PluginExtractionMergeService
             if (exact.Count != 1 && candidates.Count > 1)
                 throw Ambiguous($"image name: extracted image '{image.Name}' on step '{fresh.Name ?? fresh.Message}' matches " +
                     $"{string.Join(", ", candidates.Select(i => $"'{i.Name}'"))} in the existing registration file, " +
-                    "which are equal ignoring case");
+                    $"which are equal {PluginImageNames.Ignoring}");
             var oldImage = exact.Count == 1 ? exact[0] : candidates.SingleOrDefault();
             if (oldImage is null) continue;
             // Fresh-side collisions were rejected up front (EnsureUniqueConfigured); this stays as a backstop.

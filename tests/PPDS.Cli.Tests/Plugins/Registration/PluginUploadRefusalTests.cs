@@ -62,7 +62,7 @@ public sealed class PluginUploadRefusalTests
         var error = await Assert.ThrowsAsync<PpdsException>(() => _service.UpsertAssemblyAsync(Name, Build));
 
         Assert.Equal(ErrorCodes.Plugin.UploadRefused, error.ErrorCode);
-        Assert.Equal("Dataverse refused the assembly: Plug-in type Handler (<id>) is missing.", error.UserMessage);
+        Assert.Equal("Dataverse refused the assembly: Plug-in type Handler ((id)) is missing.", error.UserMessage);
         Assert.IsType<FaultException<OrganizationServiceFault>>(error.InnerException);
     }
 

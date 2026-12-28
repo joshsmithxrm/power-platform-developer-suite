@@ -55,6 +55,7 @@ public static class UpdateCommand
             authTypeOption,
             authValueOption,
             ServiceEndpointsCommandGroup.ProfileOption,
+            EnvironmentConfirmation.Option,
             ServiceEndpointsCommandGroup.EnvironmentOption
         };
 
@@ -115,6 +116,7 @@ public static class UpdateCommand
                 globalOptions.Debug,
                 ProfileServiceFactory.DefaultDeviceCodeCallback,
                 cancellationToken);
+            await EnvironmentConfirmation.EnsureAsync(serviceProvider, "service-endpoints.update", globalOptions, cancellationToken);
 
             var endpointService = serviceProvider.GetRequiredService<IServiceEndpointService>();
 

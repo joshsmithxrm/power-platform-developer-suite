@@ -20,7 +20,7 @@ namespace PPDS.Dataverse.BulkOperations;
 /// workflows, or complex calculated fields) will see sizes decrease toward <c>minSize</c>.
 /// </para>
 /// </remarks>
-public sealed class AdaptiveBatchSizer
+internal sealed class AdaptiveBatchSizer
 {
     private readonly double _targetSeconds;
     private readonly int _minSize;

@@ -18,8 +18,11 @@ namespace PPDS.Migration.Schema
     /// <summary>
     /// Generates migration schemas from Dataverse metadata.
     /// </summary>
-    public class DataverseSchemaGenerator : ISchemaGenerator
+    internal class DataverseSchemaGenerator : ISchemaGenerator
     {
+        private const int ObjectDoesNotExist = unchecked((int)0x80040217);
+        private const int PrivilegeDenied = unchecked((int)0x80040220);
+
         private readonly IDataverseConnectionPool _connectionPool;
         private readonly ILogger<DataverseSchemaGenerator>? _logger;
 
@@ -102,7 +105,9 @@ namespace PPDS.Migration.Schema
                 .ConfigureAwait(false);
 
             var entitySchemas = new List<EntitySchema>();
+            var notRead = new List<EntityNotRead>();
             var entitySet = new HashSet<string>(entityNames, StringComparer.OrdinalIgnoreCase);
+            var columns = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
             foreach (var entityName in entityNames)
             {
@@ -116,7 +121,7 @@ namespace PPDS.Migration.Schema
                 });
 
                 var entitySchema = await GenerateEntitySchemaAsync(
-                    client, entityName, entitySet, options, cancellationToken).ConfigureAwait(false);
+                    client, entityName, entitySet, options, progress, notRead, columns, cancellationToken).ConfigureAwait(false);
 
                 if (entitySchema != null)
                 {
@@ -129,14 +134,37 @@ namespace PPDS.Migration.Schema
                 }
             }
 
+            // A table that was not read may be the one that has the column, so nothing can be said then.
+            if (notRead.Count == 0)
+            {
+                ReportUnknownColumns(options.IncludeAttributes, "include", columns, progress);
+                ReportUnknownColumns(options.ExcludeAttributes, "exclude", columns, progress);
+            }
+
             _logger?.LogInformation("Generated schema with {Count} entities", entitySchemas.Count);
 
             return new MigrationSchema
             {
                 Version = "1.0",
                 GeneratedAt = DateTime.UtcNow,
-                Entities = entitySchemas
+                Entities = entitySchemas,
+                EntitiesNotRead = notRead
             };
+        }
+
+        /// <summary>Warns about names in a column list that no table has: most likely a typing error.</summary>
+        private static void ReportUnknownColumns(
+            IReadOnlyList<string>? names, string list, HashSet<string> columns, IProgressReporter progress)
+        {
+            var unknown = names?.Where(n => n.Length > 0 && !columns.Contains(n)).ToList();
+            if (unknown is { Count: > 0 })
+            {
+                progress.Report(new ProgressEventArgs
+                {
+                    Phase = MigrationPhase.Analyzing,
+                    Message = $"Warning: ignored in the columns to {list}, because no given table has a column of this name: {string.Join(", ", unknown)}"
+                });
+            }
         }
 
         private async Task<EntitySchema?> GenerateEntitySchemaAsync(
@@ -144,6 +172,9 @@ namespace PPDS.Migration.Schema
             string entityName,
             HashSet<string> includedEntities,
             SchemaGeneratorOptions options,
+            IProgressReporter progress,
+            List<EntityNotRead> notRead,
+            HashSet<string> columns,
             CancellationToken cancellationToken)
         {
             _logger?.LogDebug("Retrieving metadata for entity {Entity}", entityName);
@@ -161,28 +192,47 @@ namespace PPDS.Migration.Schema
                 response = (RetrieveEntityResponse)await client.ExecuteAsync(request, cancellationToken)
                     .ConfigureAwait(false);
             }
-            catch (FaultException ex)
+            // Any other failure, such as a lost connection, says nothing about the table. It ends the generation, because a
+            // schema without the table would look complete (#2507).
+            catch (FaultException<OrganizationServiceFault> ex) when (ex.Detail?.ErrorCode is ObjectDoesNotExist or PrivilegeDenied)
             {
                 _logger?.LogWarning(ex, "Dataverse fault retrieving metadata for entity {Entity}: {Message}",
                     entityName, ex.Message);
-                return null;
-            }
-            catch (TimeoutException ex)
-            {
-                _logger?.LogWarning(ex, "Timeout retrieving metadata for entity {Entity}", entityName);
-                return null;
-            }
-            catch (Exception ex) when (ex is System.Net.Http.HttpRequestException or OperationCanceledException)
-            {
-                _logger?.LogWarning(ex, "Network error retrieving metadata for entity {Entity}: {Message}",
-                    entityName, ex.Message);
+                notRead.Add(new EntityNotRead
+                {
+                    LogicalName = entityName,
+                    DoesNotExist = ex.Detail.ErrorCode == ObjectDoesNotExist,
+                    Error = ex
+                });
                 return null;
             }
 
             var metadata = response.EntityMetadata;
+            columns.UnionWith((metadata.Attributes ?? Array.Empty<AttributeMetadata>()).Select(a => a.LogicalName));
 
             // Generate fields
-            var fields = GenerateFields(metadata, options);
+            var leftOut = new List<string>();
+            var filesLeftOut = new List<string>();
+            var fields = GenerateFields(metadata, options, leftOut, filesLeftOut).ToList();
+            if (leftOut.Count > 0)
+            {
+                progress.Report(new ProgressEventArgs
+                {
+                    Phase = MigrationPhase.Analyzing,
+                    Entity = entityName,
+                    Message = $"Warning: left out of the schema, because an export cannot hold their values: {string.Join(", ", leftOut)}"
+                });
+            }
+
+            if (filesLeftOut.Count > 0)
+            {
+                progress.Report(new ProgressEventArgs
+                {
+                    Phase = MigrationPhase.Analyzing,
+                    Entity = entityName,
+                    Message = $"Warning: {filesLeftOut.Count} file column(s) left out of the schema, because a schema does not carry their files: {string.Join(", ", filesLeftOut)}"
+                });
+            }
 
             // Generate relationships (always included for dependency analysis and M2M support)
             var relationships = GenerateRelationships(metadata, includedEntities);
@@ -195,12 +245,12 @@ namespace PPDS.Migration.Schema
                 PrimaryIdField = metadata.PrimaryIdAttribute ?? $"{metadata.LogicalName}id",
                 PrimaryNameField = metadata.PrimaryNameAttribute ?? "name",
                 DisablePlugins = options.DisablePluginsByDefault,
-                Fields = fields.ToList(),
+                Fields = fields,
                 Relationships = relationships.ToList()
             };
         }
 
-        private IEnumerable<FieldSchema> GenerateFields(EntityMetadata metadata, SchemaGeneratorOptions options)
+        private IEnumerable<FieldSchema> GenerateFields(EntityMetadata metadata, SchemaGeneratorOptions options, List<string> leftOut, List<string> filesLeftOut)
         {
             if (metadata.Attributes == null)
             {
@@ -220,7 +270,9 @@ namespace PPDS.Migration.Schema
 
                 // Always skip fields that are never writable (not valid for create AND not valid for update)
                 // These fields (like versionnumber) can never be imported, so no point exporting them
-                if (!isValidForCreate && !isValidForUpdate)
+                // A file column is read-only in metadata, but it holds data the user would miss: it is named below.
+                var isFile = attr is FileAttributeMetadata;
+                if (!isValidForCreate && !isValidForUpdate && !isFile)
                 {
                     _logger?.LogDebug("Skipping never-writable field {Field} on entity {Entity}",
                         attr.LogicalName, metadata.LogicalName);
@@ -241,11 +293,30 @@ namespace PPDS.Migration.Schema
                     continue;
                 }
 
+                if (isFile)
+                {
+                    filesLeftOut.Add($"{metadata.LogicalName}.{attr.LogicalName}");
+                    continue;
+                }
+
                 // Determine if field should be included based on metadata-driven filtering
                 if (!ShouldIncludeField(attr, isPrimaryKey, options.IncludeAuditFields))
                 {
                     _logger?.LogDebug("Skipping non-customizable field {Field} on entity {Entity}",
                         attr.LogicalName, metadata.LogicalName);
+                    continue;
+                }
+
+                if (DescribeUnsupported(attr) is { } kind)
+                {
+                    var column = $"{metadata.LogicalName}.{attr.LogicalName} ({kind})";
+                    if (options.IncludeAttributes?.Contains(attr.LogicalName, StringComparer.OrdinalIgnoreCase) == true)
+                    {
+                        throw new NotSupportedException(
+                            $"The column {column} was asked for, but an export cannot hold its values. Remove it from the columns to include.");
+                    }
+
+                    leftOut.Add(column);
                     continue;
                 }
 
@@ -268,13 +339,27 @@ namespace PPDS.Migration.Schema
             }
         }
 
+        /// <summary>What a column holds that an export file has no format for, or null for a column that can be exported.</summary>
+        private static string? DescribeUnsupported(AttributeMetadata attr) => attr switch
+        {
+            ImageAttributeMetadata => "image",
+            { AttributeType: AttributeTypeCode.PartyList } => "activity parties",
+            { AttributeType: AttributeTypeCode.CalendarRules } => "calendar rules",
+            { AttributeType: AttributeTypeCode.ManagedProperty } => "managed property",
+            _ => null
+        };
+
         private static string GetFieldType(AttributeMetadata attr)
         {
+            // Dataverse reports a choices column as virtual. The type has the name others give for
+            // the files of the Configuration Migration Tool.
+            if (attr is MultiSelectPicklistAttributeMetadata)
+                return "optionsetvaluecollection";
+
             return attr.AttributeType switch
             {
                 AttributeTypeCode.BigInt => "bigint",
                 AttributeTypeCode.Boolean => "boolean",
-                AttributeTypeCode.CalendarRules => "calendarrules",
                 AttributeTypeCode.Customer => "entityreference",
                 AttributeTypeCode.DateTime => "datetime",
                 AttributeTypeCode.Decimal => "decimal",
@@ -284,14 +369,12 @@ namespace PPDS.Migration.Schema
                 AttributeTypeCode.Memo => "memo",
                 AttributeTypeCode.Money => "money",
                 AttributeTypeCode.Owner => "owner",
-                AttributeTypeCode.PartyList => "partylist",
                 AttributeTypeCode.Picklist => "picklist",
                 AttributeTypeCode.State => "state",
                 AttributeTypeCode.Status => "status",
                 AttributeTypeCode.String => "string",
                 AttributeTypeCode.Uniqueidentifier => "guid",
                 AttributeTypeCode.Virtual => "virtual",
-                AttributeTypeCode.ManagedProperty => "managedproperty",
                 AttributeTypeCode.EntityName => "entityname",
                 _ => "string"
             };

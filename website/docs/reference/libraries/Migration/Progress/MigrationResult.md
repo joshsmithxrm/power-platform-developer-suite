@@ -12,6 +12,15 @@ Result of a migration operation.
 
 ## Members
 
+### Constructors
+
+#### MigrationResult()
+
+`MigrationResult()`
+
+Documentation summary unavailable. This public member is included from assembly metadata.
+
+
 ### Properties
 
 #### CreatedCount
@@ -21,11 +30,35 @@ Result of a migration operation.
 Gets or sets the number of records created during upsert operations.
 Only populated for upsert mode; null for create/update modes.
 
+#### DeferredUpdatesNotAttempted
+
+`Nullable<int> DeferredUpdatesNotAttempted { get; set; }`
+
+Number of deferred updates known not to have run.
+
+#### DeferredUpdatesUnconfirmed
+
+`Nullable<int> DeferredUpdatesUnconfirmed { get; set; }`
+
+Number of deferred writes awaiting confirmation in the target.
+
 #### Duration
 
 `TimeSpan Duration { get; set; }`
 
 Gets or sets the operation duration.
+
+#### EmptyTables
+
+`IReadOnlyList<string> EmptyTables { get; set; }`
+
+Tables that were read from the data file with no records. Only populated for import operations.
+
+#### EntityFailureCount
+
+`Nullable<int> EntityFailureCount { get; set; }`
+
+Rejected entity rows excluding later phases.
 
 #### Errors
 
@@ -37,7 +70,14 @@ Gets or sets the errors encountered.
 
 `int FailureCount { get; set; }`
 
-Gets or sets the count of failed operations.
+Gets or sets the count of failed operations. One record can have more than one. See
+`PPDS.Migration.Progress.MigrationResult.EntityFailureCount` and `PPDS.Migration.Progress.MigrationResult.RecordsIncomplete` for the number of records.
+
+#### FilteredRecordCount
+
+`Nullable<int> FilteredRecordCount { get; set; }`
+
+Rows excluded by a record filter rather than by per-table skip.
 
 #### M2MCount
 
@@ -46,11 +86,25 @@ Gets or sets the count of failed operations.
 Gets or sets the number of M2M (many-to-many) relationship records processed.
 Only populated for import operations; null otherwise.
 
+#### NotAttemptedCount
+
+`Nullable<int> NotAttemptedCount { get; set; }`
+
+Gets or sets the number of record writes known not to have run.
+
 #### PoolStatistics
 
 `PoolStatistics PoolStatistics { get; set; }`
 
 Gets or sets the connection pool statistics at the end of the operation.
+
+#### RecordsIncomplete
+
+`Nullable<int> RecordsIncomplete { get; set; }`
+
+Records that were written and then missed a deferred lookup, file upload, state or status change or duplicate
+rule publication. Each is counted once, and also in the imported records.
+Only populated for import operations; null otherwise.
 
 #### RecordsPerSecond
 
@@ -64,12 +118,38 @@ Gets the average records per second.
 
 Gets or sets the total records processed.
 
+#### RecordsUnconfirmed
+
+`Nullable<int> RecordsUnconfirmed { get; set; }`
+
+Number of primary writes awaiting confirmation in the target.
+
 #### RelationshipsFailed
 
 `Nullable<int> RelationshipsFailed { get; set; }`
 
-Gets or sets the number of M2M relationship failures.
+Gets or sets the number of M2M links that were refused. One refused request can carry several.
 Only populated for import operations; null otherwise.
+
+#### RelationshipsSkipped
+
+`Nullable<int> RelationshipsSkipped { get; set; }`
+
+All withheld links, including expected skips for filtered sources and skipped source tables.
+
+#### SkippedRecordCount
+
+`Nullable<int> SkippedRecordCount { get; set; }`
+
+Gets or sets the number of source records in tables marked `importMode="skip"`:
+read from the data file and counted in `PPDS.Migration.Progress.MigrationResult.SourceRecordCount`, but never written.
+Only populated for import operations when such a table has records; null otherwise.
+
+#### SkippedTables
+
+`IReadOnlyList<string> SkippedTables { get; set; }`
+
+Tables marked `importMode="skip"`, with or without records. Only populated for import operations.
 
 #### SourceRecordCount
 
@@ -89,10 +169,24 @@ Gets or sets whether the operation was successful.
 
 Gets or sets the count of successful operations.
 
+#### UnresolvedLookupFailures
+
+`Nullable<int> UnresolvedLookupFailures { get; set; }`
+
+Gets or sets the number of records that failed because a deferred lookup could not be resolved.
+They are included in `PPDS.Migration.Progress.MigrationResult.FailureCount`; their entity-phase write is not undone.
+Only populated for import operations; null otherwise.
+
+#### UnresolvedLookupsSkipped
+
+`Nullable<int> UnresolvedLookupsSkipped { get; set; }`
+
+Gets or sets the number of unresolved lookups left unset instead of failing the record.
+Only populated for import operations; null otherwise.
+
 #### UpdatedCount
 
 `Nullable<int> UpdatedCount { get; set; }`
 
 Gets or sets the number of records updated during upsert operations.
 Only populated for upsert mode; null for create/update modes.
-

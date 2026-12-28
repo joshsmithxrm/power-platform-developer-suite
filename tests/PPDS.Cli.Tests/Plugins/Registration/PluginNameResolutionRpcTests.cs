@@ -213,8 +213,7 @@ public partial class PluginReconciliationWriteTests
             (() => handler.ServiceEndpointsRegisterAsync("n", "Webhook", url: "https://example.com", authType: "Key"), ErrorCodes.ServiceEndpoint.ValidationFailed, "'Key'"),
             (() => handler.ServiceEndpointsUpdateAsync(id, authType: "Key"), ErrorCodes.ServiceEndpoint.ValidationFailed, "'Key'"),
             (() => handler.DataProvidersGetAsync("shared"), ErrorCodes.Validation.InvalidValue, "ambiguous"),
-            (() => handler.DataSourcesGetAsync("shared"), ErrorCodes.Validation.InvalidValue, "ambiguous"),
-            (() => handler.DataSourcesUnregisterAsync(id, force: true), ErrorCodes.DataSource.HasDependents, "Nothing was deleted")
+            (() => handler.DataSourcesGetAsync("shared"), ErrorCodes.Validation.InvalidValue, "ambiguous")
         };
         foreach (var (call, code, text) in calls)
         {
@@ -224,31 +223,5 @@ public partial class PluginReconciliationWriteTests
         }
         Assert.All(client.Invocations.Select(i => i.Method.Name),
             method => Assert.Contains(method, new[] { "RetrieveMultipleAsync", "DisposeAsync", "Dispose" }));
-    }
-
-    // GH #2018: customApis/setPlugin passes the service's ambiguity refusal on with its code and
-    // candidate ids rather than the daemon's redacted internal error.
-    [Fact]
-    public async Task Rpc_SetPlugin_AmbiguousPluginTypeName_IsReportedWithItsCodeAndCandidates()
-    {
-        var apiId = Guid.Parse("cccccccc-0000-0000-0000-000000000001");
-        var first = Guid.Parse("bbbbbbbb-0000-0000-0000-000000000001");
-        var second = Guid.Parse("bbbbbbbb-0000-0000-0000-000000000002");
-        var refusal = PluginNameAmbiguity.Create("Plugin type", "Contoso.Plugins.Handler",
-            [(first, first.ToString()), (second, second.ToString())], moreRecords: false);
-        var customApis = new Mock<PPDS.Cli.Services.ICustomApiService>(MockBehavior.Strict);
-        customApis.Setup(s => s.GetAsync("contoso_Run", It.IsAny<CancellationToken>()))
-            .ReturnsAsync(new PPDS.Cli.Services.CustomApiInfo { Id = apiId, UniqueName = "contoso_Run" });
-        customApis.Setup(s => s.SetPluginTypeAsync(apiId, "Contoso.Plugins.Handler", null, It.IsAny<CancellationToken>()))
-            .ThrowsAsync(refusal);
-        var registration = new Mock<IPluginRegistrationService>(MockBehavior.Strict);
-        using var fixture = await RpcFixture.CreateAsync(registration.Object, customApis: customApis.Object);
-
-        var ex = await Assert.ThrowsAsync<RpcException>(() =>
-            fixture.Handler.CustomApisSetPluginAsync("contoso_Run", "Contoso.Plugins.Handler"));
-
-        Assert.Equal(ErrorCodes.Validation.InvalidValue, ex.StructuredErrorCode);
-        Assert.Contains(first.ToString(), ex.Message);
-        Assert.Contains(second.ToString(), ex.Message);
     }
 }

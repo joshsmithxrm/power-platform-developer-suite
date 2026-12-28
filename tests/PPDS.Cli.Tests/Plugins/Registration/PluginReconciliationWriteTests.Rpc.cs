@@ -10,6 +10,7 @@ using PPDS.Cli.Infrastructure.Errors;
 using PPDS.Cli.Plugins.Registration;
 using PPDS.Cli.Services.Plugins;
 using PPDS.Tests.Shared;
+using PPDS.Cli.Tests.TestHelpers;
 using Xunit;
 using System.Text;
 using System.Text.Json;
@@ -257,7 +258,7 @@ public partial class PluginReconciliationWriteTests
             PPDS.Cli.Services.ICustomApiService? customApis, Action<IServiceCollection>? configure)
         {
             _path = path;
-            _auth = new ServiceCollection().AddSingleton(store).BuildServiceProvider();
+            _auth = new ServiceCollection().AddSingleton(store).AddUnprotectedEnvironments().BuildServiceProvider();
             var services = new ServiceCollection().AddSingleton(registration);
             if (customApis != null)
                 services.AddSingleton(customApis);

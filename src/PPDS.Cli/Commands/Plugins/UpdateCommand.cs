@@ -45,6 +45,7 @@ public static class UpdateCommand
             nameArgument,
             pathArgument,
             PluginsCommandGroup.ProfileOption,
+            EnvironmentConfirmation.Option,
             PluginsCommandGroup.EnvironmentOption,
             PluginsCommandGroup.SolutionOption
         };
@@ -90,6 +91,7 @@ public static class UpdateCommand
                 globalOptions.Debug,
                 ProfileServiceFactory.DefaultDeviceCodeCallback,
                 cancellationToken);
+            await EnvironmentConfirmation.EnsureAsync(serviceProvider, "plugins.update.assembly", globalOptions, cancellationToken);
 
             var registrationService = serviceProvider.GetRequiredService<IPluginRegistrationService>();
 
@@ -163,6 +165,7 @@ public static class UpdateCommand
             nameArgument,
             pathArgument,
             PluginsCommandGroup.ProfileOption,
+            EnvironmentConfirmation.Option,
             PluginsCommandGroup.EnvironmentOption,
             PluginsCommandGroup.SolutionOption
         };
@@ -204,6 +207,7 @@ public static class UpdateCommand
                 globalOptions.Debug,
                 ProfileServiceFactory.DefaultDeviceCodeCallback,
                 cancellationToken);
+            await EnvironmentConfirmation.EnsureAsync(serviceProvider, "plugins.update.package", globalOptions, cancellationToken);
 
             var registrationService = serviceProvider.GetRequiredService<IPluginRegistrationService>();
 
@@ -331,6 +335,7 @@ public static class UpdateCommand
             invocationSourceOption,
             resetFieldsOption,
             PluginsCommandGroup.ProfileOption,
+            EnvironmentConfirmation.Option,
             PluginsCommandGroup.EnvironmentOption
         };
 
@@ -391,6 +396,7 @@ public static class UpdateCommand
                 globalOptions.Debug,
                 ProfileServiceFactory.DefaultDeviceCodeCallback,
                 cancellationToken);
+            await EnvironmentConfirmation.EnsureAsync(serviceProvider, "plugins.update.step", globalOptions, cancellationToken);
 
             var registrationService = serviceProvider.GetRequiredService<IPluginRegistrationService>();
 
@@ -479,14 +485,6 @@ public static class UpdateCommand
 
             return ExitCodes.Success;
         }
-        catch (InvalidOperationException ex) when (ex.Message.Contains("is managed"))
-        {
-            writer.WriteError(new StructuredError(
-                ErrorCodes.Operation.NotSupported,
-                ex.Message,
-                Target: nameOrId));
-            return ExitCodes.Failure;
-        }
         catch (Exception ex)
         {
             var error = ExceptionMapper.Map(ex, context: "updating step", debug: globalOptions.Debug);
@@ -536,6 +534,7 @@ public static class UpdateCommand
             typeOption,
             resetFieldsOption,
             PluginsCommandGroup.ProfileOption,
+            EnvironmentConfirmation.Option,
             PluginsCommandGroup.EnvironmentOption
         };
 
@@ -584,6 +583,7 @@ public static class UpdateCommand
                 globalOptions.Debug,
                 ProfileServiceFactory.DefaultDeviceCodeCallback,
                 cancellationToken);
+            await EnvironmentConfirmation.EnsureAsync(serviceProvider, "plugins.update.image", globalOptions, cancellationToken);
 
             var registrationService = serviceProvider.GetRequiredService<IPluginRegistrationService>();
 
@@ -653,14 +653,6 @@ public static class UpdateCommand
             }
 
             return ExitCodes.Success;
-        }
-        catch (InvalidOperationException ex) when (ex.Message.Contains("is managed"))
-        {
-            writer.WriteError(new StructuredError(
-                ErrorCodes.Operation.NotSupported,
-                ex.Message,
-                Target: nameOrId));
-            return ExitCodes.Failure;
         }
         catch (Exception ex)
         {

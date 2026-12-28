@@ -7,15 +7,18 @@ import type { DaemonClient } from '../daemonClient.js';
  * Structured error codes from the daemon RPC layer.
  * These mirror ErrorCodes in PPDS.Cli.Infrastructure.Errors.ErrorCodes (C#).
  * The daemon sends errors as RpcErrorData in the ResponseError.data property.
+ * Auth.InsufficientPermissions is left out: signing in again does not give a missing permission.
  */
 const AUTH_ERROR_CODES = new Set([
     'Auth.NoActiveProfile',
     'Auth.ProfileNotFound',
     'Auth.Expired',
     'Auth.InvalidCredentials',
-    'Auth.InsufficientPermissions',
     'Auth.CertificateError',
 ]);
+
+/** What the daemon answers to a request that the client cancelled. */
+const REQUEST_CANCELLED = -32800;
 
 /**
  * Type guard for RPC error data payload sent by the daemon.
@@ -38,6 +41,18 @@ function isRpcErrorData(value: unknown): value is RpcErrorData {
     );
 }
 
+/** The structured code of a failure that the daemon reported. */
+export function daemonErrorCode(error: unknown): string | undefined {
+    const data: unknown = error instanceof ResponseError ? error.data : undefined;
+    return isRpcErrorData(data) ? data.code : undefined;
+}
+
+/** Whether the user stopped the request, by its own Cancel or by that of the sign-in it waited for. */
+export function isCancelled(error: unknown): boolean {
+    return daemonErrorCode(error) === 'Operation.Cancelled'
+        || (error instanceof ResponseError && error.code === REQUEST_CANCELLED);
+}
+
 /**
  * Detect authentication errors from daemon RPC responses.
  *
@@ -47,12 +62,8 @@ function isRpcErrorData(value: unknown): value is RpcErrorData {
  */
 export function isAuthError(error: unknown): boolean {
     // Prefer structured error codes from daemon RPC
-    if (error instanceof ResponseError) {
-        const data: unknown = error.data;
-        if (isRpcErrorData(data)) {
-            return AUTH_ERROR_CODES.has(data.code);
-        }
-    }
+    const code = daemonErrorCode(error);
+    if (code !== undefined) return AUTH_ERROR_CODES.has(code);
 
     // Fallback for non-RPC errors (network errors, SDK exceptions, etc.)
     const msg = error instanceof Error ? error.message : String(error);

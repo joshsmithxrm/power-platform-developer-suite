@@ -28,32 +28,6 @@ public class MetadataAuthoringRpcTests
     private static IServiceProvider CreateAuthServices() =>
         new ServiceCollection().AddAuthServices().BuildServiceProvider();
 
-    #region Label notices (AC-147)
-
-    [Fact]
-    [Trait("AC", "AC-147")]
-    public void MapLabelNotices_CarriesFieldRuleAndMessage_AndIsOmittedWithoutNotices()
-    {
-        var notice = new ValidationMessage
-        {
-            Field = "PluralDisplayName", Rule = PPDS.Cli.Services.Metadata.Authoring.MetadataLabelWriteResult.BaseLanguageLabelOnlyRule,
-            Message = "Only the base-language (LCID 1033) plural name is written."
-        };
-        var mapped = RpcMethodHandler.MapLabelNotices(new PPDS.Cli.Services.Metadata.Authoring.MetadataLabelWriteResult { ValidationMessages = [notice] });
-        var dto = mapped.Should().ContainSingle().Subject;
-        dto.Field.Should().Be("PluralDisplayName");
-        dto.Rule.Should().Be("BASE_LANGUAGE_LABEL_ONLY");
-        dto.Message.Should().Be(notice.Message);
-
-        RpcMethodHandler.MapLabelNotices(PPDS.Cli.Services.Metadata.Authoring.MetadataLabelWriteResult.None).Should().BeNull("an empty list is omitted from the response");
-        RpcMethodHandler.MapLabelNotices(null).Should().BeNull("a null result (e.g. a loose mock) does not throw");
-
-        var json = JsonSerializer.Serialize(new MetadataAuthoringResponse { Success = true, ValidationMessages = RpcMethodHandler.MapLabelNotices(null) }, JsonOptions);
-        json.Should().NotContain("validationMessages");
-    }
-
-    #endregion
-
     #region Parameter Validation Tests
 
     [Theory]
@@ -174,6 +148,48 @@ public class MetadataAuthoringRpcTests
             .Which.StructuredErrorCode.Should().Be(ErrorCodes.Validation.RequiredField);
     }
 
+    /// <summary>A choice is read by name: a number or a list of names is not one (#1947).</summary>
+    [Theory]
+    [InlineData("1")]
+    [InlineData("+1")]
+    [InlineData("Exception,All")]
+    public async Task ChoiceGivenAsNumberOrList_IsRefusedBeforeConnecting(string value)
+    {
+        var mockPoolManager = new Mock<IDaemonConnectionPoolManager>(MockBehavior.Strict);
+        var handler = new RpcMethodHandler(mockPoolManager.Object, CreateAuthServices());
+
+        var column = () => handler.MetadataCreateColumnAsync("MySolution", "account", "new_col", "New Column", "Description", value);
+        var level = () => handler.PluginTracesSetTraceLevelAsync(value);
+        var config = new Mock<PPDS.Cli.Services.Environment.IEnvironmentConfigService>(MockBehavior.Strict);
+        var configHandler = new RpcMethodHandler(mockPoolManager.Object,
+            new ServiceCollection().AddSingleton(config.Object).BuildServiceProvider());
+        var color = () => configHandler.EnvConfigSetAsync("https://a.invalid", color: value);
+        var method = () => handler.ProfilesCreateAsync(value);
+
+        (await column.Should().ThrowAsync<RpcException>()).Which.Message.Should().StartWith("Invalid column type");
+        (await level.Should().ThrowAsync<RpcException>()).Which.Message.Should().StartWith("Invalid trace level");
+        (await color.Should().ThrowAsync<RpcException>()).Which.Message.Should().StartWith("Invalid environment color");
+        (await method.Should().ThrowAsync<RpcException>()).Which.Message.Should().StartWith("Invalid auth method");
+    }
+
+    /// <summary>Such text used to create the column with UserLocal (#1947).</summary>
+    [Theory]
+    [InlineData("Date Only")]
+    [InlineData("1")]
+    [InlineData("")]
+    public async Task MetadataCreateColumn_TextThatNamesNoDateBehavior_IsRefusedBeforeConnecting(string value)
+    {
+        var mockPoolManager = new Mock<IDaemonConnectionPoolManager>(MockBehavior.Strict);
+        var handler = new RpcMethodHandler(mockPoolManager.Object, CreateAuthServices());
+
+        var act = () => handler.MetadataCreateColumnAsync(
+            "MySolution", "account", "new_Day", "Day", "Description", "DateTime", dateTimeBehavior: value);
+
+        var refusal = (await act.Should().ThrowAsync<RpcException>()).Which;
+        refusal.StructuredErrorCode.Should().Be(ErrorCodes.Validation.InvalidValue);
+        refusal.Message.Should().Contain("UserLocal, DateOnly or TimeZoneIndependent");
+    }
+
     [Fact]
     public async Task MetadataCreateColumn_InvalidColumnType_ThrowsRpcException()
     {
@@ -205,100 +221,6 @@ public class MetadataAuthoringRpcTests
             "MySolution",
             "account",
             columnLogicalName!);
-
-        (await act.Should().ThrowAsync<RpcException>())
-            .Which.StructuredErrorCode.Should().Be(ErrorCodes.Validation.RequiredField);
-    }
-
-    [Theory]
-    [InlineData(null)]
-    [InlineData("")]
-    [InlineData("   ")]
-    public async Task MetadataCreateOneToMany_EmptySchemaName_ThrowsRpcException(string? schemaName)
-    {
-        var mockPoolManager = new Mock<IDaemonConnectionPoolManager>();
-        var handler = new RpcMethodHandler(mockPoolManager.Object, CreateAuthServices());
-
-        var act = () => handler.MetadataCreateOneToManyAsync(
-            "MySolution",
-            "account",
-            "contact",
-            schemaName!,
-            "new_lookup",
-            "Lookup Name");
-
-        (await act.Should().ThrowAsync<RpcException>())
-            .Which.StructuredErrorCode.Should().Be(ErrorCodes.Validation.RequiredField);
-    }
-
-    [Theory]
-    [InlineData(null)]
-    [InlineData("")]
-    [InlineData("   ")]
-    public async Task MetadataCreateKey_EmptyDisplayName_ThrowsRpcException(string? displayName)
-    {
-        var mockPoolManager = new Mock<IDaemonConnectionPoolManager>();
-        var handler = new RpcMethodHandler(mockPoolManager.Object, CreateAuthServices());
-
-        var act = () => handler.MetadataCreateKeyAsync(
-            "MySolution",
-            "account",
-            "new_key",
-            displayName!,
-            new[] { "name" });
-
-        (await act.Should().ThrowAsync<RpcException>())
-            .Which.StructuredErrorCode.Should().Be(ErrorCodes.Validation.RequiredField);
-    }
-
-    [Fact]
-    public async Task MetadataCreateKey_EmptyKeyAttributes_ThrowsRpcException()
-    {
-        var mockPoolManager = new Mock<IDaemonConnectionPoolManager>();
-        var handler = new RpcMethodHandler(mockPoolManager.Object, CreateAuthServices());
-
-        var act = () => handler.MetadataCreateKeyAsync(
-            "MySolution",
-            "account",
-            "new_key",
-            "My Key",
-            Array.Empty<string>());
-
-        (await act.Should().ThrowAsync<RpcException>())
-            .Which.StructuredErrorCode.Should().Be(ErrorCodes.Validation.RequiredField);
-    }
-
-    [Theory]
-    [InlineData(null)]
-    [InlineData("")]
-    [InlineData("   ")]
-    public async Task MetadataCreateGlobalChoice_EmptySchemaName_ThrowsRpcException(string? schemaName)
-    {
-        var mockPoolManager = new Mock<IDaemonConnectionPoolManager>();
-        var handler = new RpcMethodHandler(mockPoolManager.Object, CreateAuthServices());
-
-        var act = () => handler.MetadataCreateGlobalChoiceAsync(
-            "MySolution",
-            schemaName!,
-            "Choice Name",
-            "Description");
-
-        (await act.Should().ThrowAsync<RpcException>())
-            .Which.StructuredErrorCode.Should().Be(ErrorCodes.Validation.RequiredField);
-    }
-
-    [Theory]
-    [InlineData(null)]
-    [InlineData("")]
-    [InlineData("   ")]
-    public async Task MetadataDeleteGlobalChoice_EmptyName_ThrowsRpcException(string? name)
-    {
-        var mockPoolManager = new Mock<IDaemonConnectionPoolManager>();
-        var handler = new RpcMethodHandler(mockPoolManager.Object, CreateAuthServices());
-
-        var act = () => handler.MetadataDeleteGlobalChoiceAsync(
-            "MySolution",
-            name!);
 
         (await act.Should().ThrowAsync<RpcException>())
             .Which.StructuredErrorCode.Should().Be(ErrorCodes.Validation.RequiredField);
@@ -337,13 +259,13 @@ public class MetadataAuthoringRpcTests
         {
             Success = false,
             Error = "Validation failed",
-            ErrorCode = "INVALID_SCHEMA_NAME",
+            ErrorCode = "MetadataAuthoring.InvalidSchemaName",
             ValidationMessages =
             [
                 new ValidationMessageDto
                 {
                     Field = "SchemaName",
-                    Rule = "INVALID_SCHEMA_NAME",
+                    Rule = "MetadataAuthoring.InvalidSchemaName",
                     Message = "Schema name must start with publisher prefix"
                 }
             ],
@@ -355,7 +277,7 @@ public class MetadataAuthoringRpcTests
         deserialized.Should().NotBeNull();
         deserialized!.Success.Should().BeFalse();
         deserialized.Error.Should().Be("Validation failed");
-        deserialized.ErrorCode.Should().Be("INVALID_SCHEMA_NAME");
+        deserialized.ErrorCode.Should().Be("MetadataAuthoring.InvalidSchemaName");
         deserialized.ValidationMessages.Should().HaveCount(1);
         deserialized.ValidationMessages![0].Field.Should().Be("SchemaName");
     }
@@ -403,7 +325,7 @@ public class MetadataAuthoringRpcTests
         {
             Success = false,
             Error = "Cannot delete due to dependencies",
-            ErrorCode = "DEPENDENCY_CONFLICT",
+            ErrorCode = "MetadataAuthoring.DependencyConflict",
             DependencyCount = 2,
             Dependencies =
             [
@@ -438,14 +360,14 @@ public class MetadataAuthoringRpcTests
         var dto = new ValidationMessageDto
         {
             Field = "SchemaName",
-            Rule = "INVALID_PREFIX",
+            Rule = "MetadataAuthoring.InvalidPrefix",
             Message = "Schema name must start with 'new_'"
         };
 
         var json = JsonSerializer.Serialize(dto, JsonOptions);
 
         json.Should().Contain("\"field\":\"SchemaName\"");
-        json.Should().Contain("\"rule\":\"INVALID_PREFIX\"");
+        json.Should().Contain("\"rule\":\"MetadataAuthoring.InvalidPrefix\"");
         json.Should().Contain("\"message\":");
     }
 

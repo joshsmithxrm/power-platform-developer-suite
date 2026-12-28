@@ -10,7 +10,7 @@
 
 ## Summary
 
-Exception thrown during query plan execution with a structured error code.
+Exception thrown when a query fails, with a structured error code.
 
 ## Members
 
@@ -36,5 +36,4 @@ Creates a new query execution exception.
 `string ErrorCode { get; }`
 
 Structured error code for programmatic handling.
-Uses the `Query.*` prefix (e.g., `"Query.TypeMismatch"`).
-
+Uses the `Query.*` prefix (e.g., `"Query.ExecutionFailed"`).

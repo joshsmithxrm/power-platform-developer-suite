@@ -41,4 +41,3 @@ Reads migration data from a ZIP file.
 - Param `cancellationToken`: Cancellation token.
 
 - Returns: The parsed migration data.
-

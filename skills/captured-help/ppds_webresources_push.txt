@@ -8,15 +8,17 @@ Arguments:
   <folder>  Folder previously populated by 'ppds webresources pull'
 
 Options:
-  -p, --profile <profile>            Authentication profile name
-  -e, --environment <environment>    Override the environment URL. Takes precedence over profile's bound environment.
-  --force                            Skip safety checks: server-conflict detection (someone edited since last pull) and environment URL validation (pulled from a different env than the current connection)
-  --dry-run                          Preview what would be pushed without uploading. Still authenticates and queries the server for conflict detection.
-  --publish                          After upload, run the Dataverse Publish step on the uploaded resources (required before changes take effect in apps)
-  -q, --quiet                        Show only warnings and errors
-  -v, --verbose                      Show detailed output including debug messages
-  --debug                            Show trace-level diagnostic output
-  --correlation-id <correlation-id>  Correlation ID for distributed tracing
-  -f, --output-format <Text|Json>    Output format [default: Text]
-  -?, -h, --help                     Show help and usage information
+  -p, --profile <profile>                Authentication profile name
+  -e, -env, --environment <environment>  Override the environment URL. Takes precedence over profile's bound environment.
+  --confirm-env <confirm-env>            Confirm writing to this environment, by its full URL. Not needed for a sandbox, developer or trial environment, unless it is saved as Production
+  --overwrite-conflicts                  Push even when resources have changed on the server since the last pull, overwriting those changes. Does not allow a push to a different environment. Does not overwrite a resource whose server state is unknown (not found, or an unconfirmed earlier upload that cannot be verified).
+  --allow-other-environment              Allow a push to the connected environment when the folder was pulled from a different one. Does not skip conflict detection: the connected environment's modification times are compared with those recorded at the pull, which usually differ, so add --overwrite-conflicts if you mean to overwrite there too.
+  --dry-run                              Preview what would be pushed without uploading. Still authenticates and, unless --overwrite-conflicts is given, queries the server for conflict detection. An unconfirmed earlier upload is still checked by reading its server draft even with --overwrite-conflicts, and can still block the preview.
+  --publish                              After upload, run the Dataverse Publish step on the uploaded resources (required before changes take effect in apps)
+  -q, --quiet                            Show only warnings and errors
+  -v, --verbose                          Show detailed output including debug messages
+  --debug                                Show trace-level diagnostic output
+  --correlation-id <correlation-id>      Correlation ID for distributed tracing
+  -f, --output-format <Text|Json>        Output format [default: Text]
+  -?, -h, --help                         Show help and usage information
 

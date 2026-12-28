@@ -30,7 +30,6 @@ public sealed class DaemonPoolLifecycleIntegrationTests
     }
 
     [Fact]
-    [Trait("AC", "AC-DAEMON-IDENTITY-01")]
     public async Task RecordingAccount_KeepsWaitingRequestsOnOneBuild()
     {
         var user = User("principal");
@@ -64,7 +63,6 @@ public sealed class DaemonPoolLifecycleIntegrationTests
     }
 
     [Fact]
-    [Trait("AC", "AC-DAEMON-IDENTITY-01")]
     public async Task RecordingAccount_KeepsInFlightPoolAndReusesIt()
     {
         var user = User("principal");
@@ -102,7 +100,6 @@ public sealed class DaemonPoolLifecycleIntegrationTests
     [InlineData("certificate thumbprint")]
     [InlineData("certificate store")]
     [InlineData("certificate location")]
-    [Trait("AC", "AC-DAEMON-IDENTITY-01")]
     public async Task RecordingAccount_AcceptsEarlierSnapshot_UntilIdentityChanges(string change)
     {
         var user = User("principal");
@@ -149,7 +146,6 @@ public sealed class DaemonPoolLifecycleIntegrationTests
     [InlineData(null, "principal.tenant")]
     [InlineData("second", "secondish.tenant")]
     [InlineData("second", "guest.tenant")]
-    [Trait("AC", "AC-DAEMON-IDENTITY-01")]
     public async Task MultiProfilePool_RequiresEvidenceForEachRecordedAccount(string? objectId, string account)
     {
         var first = User("first");

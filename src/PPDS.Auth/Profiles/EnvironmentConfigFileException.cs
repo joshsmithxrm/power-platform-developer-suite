@@ -41,7 +41,7 @@ public sealed class EnvironmentConfigFileException : JsonException
     /// <summary>The entry that holds the value: its URL, else its label, else its position. Null when the failure is outside an entry.</summary>
     public string? Entry { get; }
 
-    /// <summary>The field, as written in the file (for example <c>type</c> or <c>safety_settings.cross_env_dml_policy</c>). Null when not known.</summary>
+    /// <summary>The field, as written in the file (for example <c>type</c>). Null when not known.</summary>
     public string? Field { get; }
 
     /// <summary>The values the field accepts, when the failure is a value that names no member.</summary>

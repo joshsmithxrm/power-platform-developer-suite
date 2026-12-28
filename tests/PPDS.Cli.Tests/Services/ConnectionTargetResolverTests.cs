@@ -84,4 +84,20 @@ public sealed class ConnectionTargetResolverTests
         await Assert.ThrowsAnyAsync<OperationCanceledException>(
             () => resolver.ResolveEnvironmentIdAsync(Profile(), TargetUrl, CancellationToken.None));
     }
+
+    // #2634: the reason is the sign-in, and another attempt with it would not help.
+    [Fact]
+    public async Task AnApplicationSignIn_IsNamedAsTheReason()
+    {
+        var profile = Profile();
+        profile.AuthMethod = AuthMethod.CertificateFile;
+        var resolver = Resolver(() => throw new NotSupportedException("discovery"));
+
+        var ex = await Assert.ThrowsAsync<PpdsException>(
+            () => resolver.ResolveEnvironmentIdAsync(profile, TargetUrl, CancellationToken.None));
+
+        Assert.Equal(ErrorCodes.Connection.DiscoveryFailed, ex.ErrorCode);
+        Assert.Contains("signs in as an application", ex.UserMessage);
+        Assert.Contains("browser or a device code", ex.UserMessage);
+    }
 }

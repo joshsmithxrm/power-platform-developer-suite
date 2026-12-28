@@ -1,6 +1,7 @@
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Logging;
+using PPDS.Cli.Infrastructure.Errors;
 using PPDS.Auth.Credentials;
 using PPDS.Auth.DependencyInjection;
 using PPDS.Auth.Profiles;
@@ -57,10 +58,8 @@ public static class ServiceRegistration
         // Auth services (ProfileStore, EnvironmentConfigStore, NativeCredentialStore)
         services.AddAuthServices();
 
-        // One acknowledgement store per caller session. MCP injects its own store/context
-        // into child providers so acknowledgements survive per-tool DI scopes.
+        // One acknowledgement store per caller session. The MCP server registers its own context, which is read-only.
         services.TryAddSingleton<EnvironmentAcknowledgementStore>();
-        services.TryAddSingleton<FormMutationCoordinator>();
         services.TryAddSingleton<IEnvironmentConfirmationContext>(sp =>
         {
             var connection = sp.GetService<ResolvedConnectionInfo>();
@@ -68,6 +67,10 @@ public static class ServiceRegistration
                 ? new EnvironmentConfirmationContext("", "", "")
                 : connection.CreateConfirmationContext();
         });
+        // Without a connection, as in a provider for local commands, no type is reported and Production is assumed.
+        services.TryAddSingleton<IEnvironmentTypeReader>(sp => new DataverseEnvironmentTypeReader(
+            _ => Task.FromResult(sp.GetService<IDataverseConnectionPool>()),
+            sp.GetService<ILogger<DataverseEnvironmentTypeReader>>()));
         services.TryAddSingleton<IEnvironmentConfirmationService, EnvironmentConfirmationService>();
 
         // Profile management services
@@ -88,6 +91,9 @@ public static class ServiceRegistration
         });
 
         services.AddSingleton<IQueryHistoryService, QueryHistoryService>();
+
+        // Per-session cache of tables and columns.
+        services.AddSingleton<ICachedMetadataProvider, CachedMetadataProvider>();
 
         // Schema comparison — pure, stateless service (no Dataverse dependencies).
         services.AddSingleton<ISchemaComparisonService, SchemaComparisonService>();
@@ -129,13 +135,6 @@ public static class ServiceRegistration
             return new DataProviderService(pool, guard, logger);
         });
 
-        // SQL language service - uses ICachedMetadataProvider when available
-        services.AddTransient<ISqlLanguageService>(sp =>
-        {
-            var metadataProvider = sp.GetService<ICachedMetadataProvider>();
-            return new SqlLanguageService(metadataProvider);
-        });
-
         // Environment configuration
         // A host that must never lower protection (the MCP server) registers ProtectionLoweringPolicy.Refuse.
         services.AddSingleton<IEnvironmentConfigService>(sp =>
@@ -154,10 +153,11 @@ public static class ServiceRegistration
             // Environment ID is required for Power Apps Admin API
             if (string.IsNullOrEmpty(connectionInfo.EnvironmentId))
             {
-                throw new InvalidOperationException(
-                    "Environment ID is not available. Power Apps Admin API operations require an environment " +
-                    "that was resolved through Global Discovery Service. Direct URL connections do not provide " +
-                    "the environment ID needed for connection operations.");
+                throw new PpdsException(ErrorCodes.Validation.RequiredField,
+                    ConnectionSignIn.LimitOf(connectionInfo.Profile) is { } limit
+                        ? $"{limit} {ConnectionSignIn.NextStep}"
+                        : "The Power Platform ID of this environment is not known, because an environment's address does not " +
+                          "give it. Name the environment instead: '--environment <environment name>'. 'ppds env list' shows the names.");
             }
 
             // Create token provider from profile
@@ -190,11 +190,12 @@ public static class ServiceRegistration
                 PowerPlatformTokenProvider.FromProfileAsync(profile, credentialStore, connectionInfo.ClientSecret).GetAwaiter().GetResult();
 #pragma warning restore PPDS012
 
-            return new RawWebApiService(sp.GetRequiredService<IShakedownGuard>(), tokenProvider, new HttpClient(), logger);
+            return new RawWebApiService(sp.GetRequiredService<IEnvironmentConfirmationService>(), tokenProvider, new HttpClient(), logger);
         });
 
         // Update check service — singleton, manages its own cache file
         services.AddSingleton<IUpdateCheckService, UpdateCheckService>();
+        services.AddSingleton<IVersionWarningService>(_ => new VersionWarningService());
 
         // Browser launcher — swappable so tests can replace with a no-op (issue #809).
         // Transient so each resolution re-reads BrowserHelper.Launcher; a singleton
@@ -241,12 +242,14 @@ public static class ServiceRegistration
             sp.GetRequiredService<ILogger<SolutionService>>(),
             sp.GetRequiredService<IMetadataQueryService>(),
             sp.GetRequiredService<IComponentNameResolver>(),
-            sp.GetRequiredService<ICachedMetadataProvider>()));
+            sp.GetRequiredService<ICachedMetadataProvider>(),
+            sp.GetRequiredService<IEnvironmentConfirmationService>()));
 
         // One base-language provider per service provider, i.e. per environment's connection pool: the language is read
         // once (organization.languagecode) and shared by every authoring service resolved for that environment.
         services.AddSingleton<IOrganizationBaseLanguageProvider>(sp =>
             new OrganizationBaseLanguageProvider(sp.GetRequiredService<IDataverseConnectionPool>()));
+        services.AddTransient<SchemaValidator>();
         services.AddTransient<IMetadataAuthoringService>(sp => new DataverseMetadataAuthoringService(
             sp.GetRequiredService<IDataverseConnectionPool>(),
             sp.GetRequiredService<SchemaValidator>(),
@@ -275,13 +278,11 @@ public static class ServiceRegistration
         services.AddSingleton<SitemapXmlValidator>(sp =>
             new SitemapXmlValidator(sp.GetRequiredService<SitemapSchemaResources>()));
         services.AddTransient<IModelDrivenAppService>(sp => new ModelDrivenAppService(
-            sp.GetRequiredService<IShakedownGuard>(),
             sp.GetRequiredService<IDataverseConnectionPool>(),
             sp.GetRequiredService<ICachedMetadataProvider>(),
             sp.GetRequiredService<SitemapXmlValidator>(),
             sp.GetRequiredService<Microsoft.Extensions.Logging.ILogger<ModelDrivenAppService>>(),
-            sp.GetRequiredService<PPDS.Cli.Services.Environment.IEnvironmentConfigService>(),
-            sp.GetRequiredService<PPDS.Cli.Infrastructure.ResolvedConnectionInfo>()));
+            sp.GetRequiredService<IEnvironmentConfirmationService>()));
         services.AddTransient<IViewService>(sp => new ViewService(
             sp.GetRequiredService<IDataverseConnectionPool>(),
             sp.GetRequiredService<ICachedMetadataProvider>(),
@@ -294,7 +295,6 @@ public static class ServiceRegistration
             sp.GetRequiredService<IMetadataQueryService>(),
             sp.GetRequiredService<ILogger<FormService>>(),
             sp.GetRequiredService<IEnvironmentConfirmationService>(),
-            sp.GetRequiredService<FormMutationCoordinator>(),
             sp.GetRequiredService<IOrganizationBaseLanguageProvider>()));
 
         // Record selection for data delete --file (#1915) and the data truncate loop (#1922).

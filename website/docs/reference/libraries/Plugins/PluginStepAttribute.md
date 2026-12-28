@@ -51,7 +51,7 @@ Set to true to clean up async job records after successful execution.
 `bool CanBeBypassed { get; set; }`
 
 Gets or sets whether this step can be bypassed via BypassBusinessLogicExecution.
-Default: true (matches Dataverse default).
+Default: false (matches Dataverse default).
 
 #### CanUseReadOnlyConnection
 
@@ -161,4 +161,3 @@ Used to associate PluginImageAttribute with a specific step.
 Gets or sets the unsecure configuration string passed to the plugin constructor.
 This configuration is stored in plain text and is visible to users with appropriate read access
 to the plugin step entity, as determined by their security roles and privileges in Dataverse.
-

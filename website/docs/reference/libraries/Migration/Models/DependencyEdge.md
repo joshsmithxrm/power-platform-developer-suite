@@ -12,6 +12,24 @@ Represents a dependency edge between entities.
 
 ## Members
 
+### Constructors
+
+#### DependencyEdge()
+
+`DependencyEdge()`
+
+Documentation summary unavailable. This public member is included from assembly metadata.
+
+
+### Methods
+
+#### ToString
+
+`string ToString()`
+
+Documentation summary unavailable. This public member is included from assembly metadata.
+
+
 ### Properties
 
 #### FieldName
@@ -37,4 +55,3 @@ Gets or sets the target entity (the entity being referenced).
 `DependencyType Type { get; set; }`
 
 Gets or sets the type of dependency.
-

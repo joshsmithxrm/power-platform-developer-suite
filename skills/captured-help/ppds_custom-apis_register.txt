@@ -9,9 +9,9 @@ Arguments:
 
 Options:
   --plugin <plugin>                        [Required] Plugin type name (e.g. MyAssembly.MyPlugin)
-  --assembly <assembly>                    [Required] Plugin assembly name
+  --assembly <assembly>                    [Required] Plugin assembly name or GUID
   --display-name <display-name>            Display name for the Custom API (defaults to unique name)
-  --description <description>              Optional description
+  --description <description>              Description (defaults to the display name)
   --binding-type <binding-type>            Binding type: Global, Entity, or EntityCollection (default: Global)
   --bound-entity <bound-entity>            Bound entity logical name (required when binding-type is Entity or EntityCollection)
   --is-function                            Mark this API as a function (returns a value)
@@ -19,7 +19,8 @@ Options:
   --execute-privilege <execute-privilege>  Privilege name required to execute the API
   --allowed-step-type <allowed-step-type>  Allowed processing step type: None, AsyncOnly, or SyncAndAsync (default: None)
   -p, --profile <profile>                  Authentication profile name
-  -env, --environment <environment>        Override the environment URL. Takes precedence over profile's bound environment.
+  --confirm-env <confirm-env>              Confirm writing to this environment, by its full URL. Not needed for a sandbox, developer or trial environment, unless it is saved as Production
+  -e, -env, --environment <environment>    Override the environment URL. Takes precedence over profile's bound environment.
   -q, --quiet                              Show only warnings and errors
   -v, --verbose                            Show detailed output including debug messages
   --debug                                  Show trace-level diagnostic output

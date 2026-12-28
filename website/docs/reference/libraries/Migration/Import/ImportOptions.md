@@ -12,6 +12,15 @@ Options for import operations.
 
 ## Members
 
+### Constructors
+
+#### ImportOptions()
+
+`ImportOptions()`
+
+Documentation summary unavailable. This public member is included from assembly metadata.
+
+
 ### Properties
 
 #### BypassCustomPlugins
@@ -31,14 +40,17 @@ Default: false
 
 `bool ContinueOnError { get; set; }`
 
-Gets or sets whether to continue on individual record failures.
+Gets or sets whether to continue on individual record failures. When false, no further rows are sent to
+any table after a row was rejected or left unconfirmed. Requests already sent finish. Tables that were written
+completely still get their later steps (deferred lookups, files, state changes and links), unless a warning in
+`PPDS.Migration.Import.ImportResult.Warnings` says that these were skipped.
 Default: true
 
 #### CurrentUserId
 
 `Nullable<Guid> CurrentUserId { get; set; }`
 
-Gets or sets the current user's ID for fallback when user mappings can't resolve a reference.
+Gets or sets the ID of the importing user. Set it so that an import leaves out users who are not in the mapping.
 
 #### ErrorCallback
 
@@ -51,7 +63,9 @@ Gets or sets the callback for streaming errors as they occur.
 `bool ImpersonateOwners { get; set; }`
 
 Gets or sets whether to impersonate record owners during import.
-When true, records are created/updated as the original owner using caller-object-id impersonation.
+When true, each record is written as its mapped owner in the target, by setting `CallerId`
+(the owner's `systemuserid`) on the pooled client. Records without a mapped owner are written
+as the signed-in user.
 Default: false
 
 #### MaxParallelEntities
@@ -75,20 +89,12 @@ Default: Upsert
 
 Gets or sets the output manager for checkpoint logging during import.
 
-#### ResolveExternalLookups
-
-`bool ResolveExternalLookups { get; set; }`
-
-Gets or sets whether to resolve lookups to entities not in the migration schema
-by querying the target environment.
-Default: false
-
 #### RespectDisablePluginsSetting
 
 `bool RespectDisablePluginsSetting { get; set; }`
 
-Gets or sets whether to disable plugins on entities marked with disableplugins=true in schema.
-Default: true (respects schema setting)
+When true (default), refuse an active table requesting shared plug-in changes.
+Set false to ignore that legacy setting and run normal logic.
 
 #### SkipMissingColumns
 
@@ -100,9 +106,8 @@ Gets or sets whether to skip columns that exist in exported data but not in the 
 
 `bool SkipUnresolvedLookups { get; set; }`
 
-Gets or sets whether to skip (null out) lookup references that cannot be resolved.
-When false, unresolved lookups cause an error.
-Default: true
+Gets or sets whether an optional lookup the importer cannot resolve is left unset and reported
+instead of failing the record.
 
 #### StripOwnerFields
 
@@ -134,5 +139,4 @@ Default: true
 `UserMappingCollection UserMappings { get; set; }`
 
 Gets or sets the user mappings for remapping user references.
-If null, user references are not remapped.
-
+Mappings and the default user apply to owners and other user references.

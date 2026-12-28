@@ -7,7 +7,7 @@ Get the Maker portal URL for a solution
 ## Usage
 
 ```
-ppds solutions url [options]
+ppds solutions url <unique-name> [options]
 ```
 
 ## Arguments

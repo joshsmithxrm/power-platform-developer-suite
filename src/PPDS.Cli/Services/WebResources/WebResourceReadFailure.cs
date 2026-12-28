@@ -21,36 +21,11 @@ namespace PPDS.Cli.Services.WebResources;
 internal static class WebResourceReadFailure
 {
     /// <summary>
-    /// Dataverse's language-independent "object does not exist" fault code (ObjectDoesNotExist, 0x80040217), which a
-    /// retrieve of a record id that does not exist returns.
-    /// </summary>
-    internal const int ObjectDoesNotExistErrorCode = unchecked((int)0x80040217);
-
-    /// <summary>
     /// Dataverse's "missing privilege" fault code (PrivilegeDenied, 0x80040220), for example "Principal user is
     /// missing prvReadWebResource privilege". The shared <see cref="AuthenticationErrorDetector"/> does not list it,
     /// so the pooled client passes it on as a plain fault.
     /// </summary>
     internal const int PrivilegeDeniedErrorCode = unchecked((int)0x80040220);
-
-    /// <summary>Only the resource request itself can establish absence.</summary>
-    internal static bool IsDoesNotExist(Exception ex)
-        => ReadCause(ex) is FaultException<OrganizationServiceFault> { Detail.ErrorCode: ObjectDoesNotExistErrorCode };
-
-    // A neutral SDK wrapper may hide the actual response. A timeout, cancellation,
-    // connection failure or already classified error is itself an outcome, even if
-    // its exception history includes an older "does not exist" fault.
-    private static Exception ReadCause(Exception ex)
-    {
-        while (ex.InnerException is { } inner &&
-               (ex.GetType() == typeof(Exception) || ex.GetType() == typeof(InvalidOperationException) ||
-                ex is System.Reflection.TargetInvocationException or AggregateException { InnerExceptions.Count: 1 }))
-        {
-            ex = inner;
-        }
-
-        return ex;
-    }
 
     private static bool IsTooManyRequests(Exception ex)
         => ex is HttpRequestException { StatusCode: System.Net.HttpStatusCode.TooManyRequests }
@@ -64,7 +39,7 @@ internal static class WebResourceReadFailure
     /// <param name="cancellationToken">The caller's token: a cancellation it requested stays a cancellation.</param>
     internal static Exception? Translate(Exception ex, string what, CancellationToken cancellationToken)
     {
-        var cause = ReadCause(ex);
+        var cause = MissingRecord.Cause(ex);
         switch (cause)
         {
             case PpdsException:
@@ -100,6 +75,11 @@ internal static class WebResourceReadFailure
             case DataverseAuthenticationException:
                 return Denied(what, ex);
 
+            // No token, and nothing shows that the sign-in was refused: there is no connection.
+            case var _ when AuthenticationErrorDetector.IsTokenFailure(cause)
+                            && ExceptionMapper.Map(cause).Code == ErrorCodes.Connection.Failed:
+                return Unreachable(what, ex);
+
             case var _ when AuthenticationErrorDetector.IsAuthenticationFailure(cause):
                 return AuthenticationErrorDetector.RequiresReauthentication(cause) ? Expired(what, ex) : Denied(what, ex);
 
@@ -113,13 +93,26 @@ internal static class WebResourceReadFailure
             case SocketException:
             case CommunicationException:
             case var _ when cause.InnerException is HttpRequestException or SocketException:
-                return new PpdsException(ErrorCodes.Connection.Failed,
-                    $"Could not reach Dataverse, so {what} could not be read. Check the connection and try again.", ex);
+                return Unreachable(what, ex);
 
             default:
                 return null;
         }
     }
+
+    /// <summary>
+    /// Like <see cref="Translate"/>, but only for a failure that already has the code
+    /// <see cref="ErrorCodes.Connection.Failed"/>: it changes the message and never the code. Null for any other failure.
+    /// </summary>
+    internal static Exception? TranslateUnreachable(Exception ex, string what, CancellationToken cancellationToken)
+        => ExceptionMapper.Map(ex).Code == ErrorCodes.Connection.Failed
+           && Translate(ex, what, cancellationToken) is PpdsException { ErrorCode: ErrorCodes.Connection.Failed } failure
+            ? failure
+            : null;
+
+    private static PpdsException Unreachable(string what, Exception ex)
+        => new(ErrorCodes.Connection.Failed,
+            $"Could not reach Dataverse, so {what} could not be read. Check the connection and try again.", ex);
 
     private static PpdsAuthException Expired(string what, Exception ex)
         => new(ErrorCodes.Auth.Expired,

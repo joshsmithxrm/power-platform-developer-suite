@@ -154,4 +154,45 @@ public sealed class ColumnBoundsTests
         Assert.Contains(text, ex.Message);
         Assert.EndsWith("Nothing was changed.", ex.Message);
     }
+
+    /// <summary>A multi-select choice was created "with" a default that Dataverse drops; other types never sent it.</summary>
+    [Theory]
+    [InlineData(SchemaColumnType.Choices, "Dataverse drops it for a multi-select choice")]
+    [InlineData(SchemaColumnType.String, "Only Choice and Boolean columns keep a default")]
+    public async Task DefaultValueTheTypeDoesNotKeep_IsRefusedAndNothingIsSent(SchemaColumnType type, string text)
+    {
+        foreach (var dryRun in new[] { false, true })
+        {
+            var refusal = await Assert.ThrowsAsync<MetadataValidationException>(() => _service.CreateColumnAsync(new CreateColumnRequest
+            {
+                SolutionUniqueName = "Sol", EntityLogicalName = "new_table", SchemaName = "new_Kind", DisplayName = "Kind",
+                ColumnType = type, DefaultValue = 1, DryRun = dryRun,
+                Options = [new OptionDefinition { Label = "One", Value = 1 }]
+            }));
+
+            Assert.Equal(MetadataErrorCodes.InvalidConstraint, refusal.ErrorCode);
+            Assert.Contains($"DefaultValue does not apply to a column of type {type}", refusal.Message);
+            Assert.Contains(text, refusal.Message);
+            Assert.Contains("Nothing was changed.", refusal.Message);
+        }
+
+        Assert.Empty(_client.Invocations); // refused before anything is read
+    }
+
+    [Theory]
+    [InlineData(SchemaColumnType.Choice)]
+    [InlineData(SchemaColumnType.Boolean)]
+    public async Task DefaultValueOnAChoiceOrBoolean_IsStillSent(SchemaColumnType type)
+    {
+        await _service.CreateColumnAsync(new CreateColumnRequest
+        {
+            SolutionUniqueName = "Sol", EntityLogicalName = "new_table", SchemaName = "new_Kind", DisplayName = "Kind",
+            ColumnType = type, DefaultValue = 1,
+            Options = type == SchemaColumnType.Choice ? [new OptionDefinition { Label = "One", Value = 1 }] : null
+        });
+
+        var sent = Assert.Single(Sent<CreateAttributeRequest>()).Attribute;
+        if (sent is PicklistAttributeMetadata choice) Assert.Equal(1, choice.DefaultFormValue);
+        else Assert.True(Assert.IsType<BooleanAttributeMetadata>(sent).DefaultValue);
+    }
 }

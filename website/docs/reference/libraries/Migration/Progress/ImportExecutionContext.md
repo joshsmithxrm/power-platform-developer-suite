@@ -13,6 +13,15 @@ Helps correlate import issues to specific CLI/SDK versions.
 
 ## Members
 
+### Constructors
+
+#### ImportExecutionContext()
+
+`ImportExecutionContext()`
+
+Documentation summary unavailable. This public member is included from assembly metadata.
+
+
 ### Properties
 
 #### BypassPlugins
@@ -62,4 +71,3 @@ Gets or sets whether owner fields were stripped during import.
 `bool UserMappingProvided { get; set; }`
 
 Gets or sets whether a user mapping file was provided.
-

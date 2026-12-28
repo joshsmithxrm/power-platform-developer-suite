@@ -67,7 +67,8 @@ public interface IWebResourceService
     /// <exception cref="PPDS.Cli.Infrastructure.Errors.PpdsException">
     /// Thrown when the read fails with a Dataverse or connection failure, with <c>Connection.Throttled</c>,
     /// <c>Connection.Timeout</c>, <c>Connection.Failed</c>, <c>Auth.Expired</c>, <c>Auth.InsufficientPermissions</c>
-    /// or <c>External.ServiceUnavailable</c> (#2010). A cancellation the caller requested is not wrapped, and an
+    /// or <c>External.ServiceUnavailable</c> (#2010), and with <c>WebResource.NotEditable</c> when the content of a
+    /// non-binary type is not valid UTF-8 (#2534). A cancellation the caller requested is not wrapped, and an
     /// exception that is neither a Dataverse nor a connection failure (for example malformed base64 content)
     /// propagates unchanged.
     /// </exception>
@@ -98,8 +99,9 @@ public interface IWebResourceService
     /// <param name="expectedRowVersion">When supplied, update only if this version still matches.</param>
     /// <param name="cancellationToken">Cancellation token.</param>
     /// <exception cref="PPDS.Cli.Infrastructure.Errors.PpdsException">
-    /// Thrown with <c>WebResource.NotFound</c> when the resource does not exist and <c>WebResource.NotEditable</c>
-    /// when it is a binary type.
+    /// Thrown with <c>WebResource.NotFound</c> when the resource does not exist, <c>WebResource.NotEditable</c>
+    /// when it is a binary type, and <c>WebResource.Conflict</c>, with nothing written, when the resource no longer has
+    /// <paramref name="expectedRowVersion"/> or that version is blank.
     /// </exception>
     Task UpdateContentAsync(Guid id, string content, CancellationToken cancellationToken = default, string? expectedRowVersion = null);
 
@@ -111,7 +113,12 @@ public interface IWebResourceService
     /// <param name="id">The web resource ID.</param>
     /// <param name="content">The raw content bytes (will be base64 encoded before sending).</param>
     /// <param name="cancellationToken">Cancellation token.</param>
-    Task UpdateContentAsync(Guid id, byte[] content, CancellationToken cancellationToken = default);
+    /// <param name="expectedRowVersion">When supplied, update only if this version still matches.</param>
+    /// <exception cref="PPDS.Cli.Infrastructure.Errors.PpdsException">
+    /// Thrown with <c>WebResource.Conflict</c>, and nothing written, when the resource no longer has
+    /// <paramref name="expectedRowVersion"/> or that version is blank.
+    /// </exception>
+    Task UpdateContentAsync(Guid id, byte[] content, CancellationToken cancellationToken = default, string? expectedRowVersion = null);
 
     /// <summary>
     /// Publishes specific web resources via PublishXml.
@@ -129,7 +136,8 @@ public interface IWebResourceService
 }
 
 /// <summary>
-/// Web resource metadata (no content).
+/// Web resource metadata (no content). <c>RowVersion</c> is the concurrency token of the same read; only the reads of one
+/// resource fill it, a list does not.
 /// </summary>
 public record WebResourceInfo(
     Guid Id,
@@ -140,7 +148,8 @@ public record WebResourceInfo(
     string? CreatedByName,
     DateTime? CreatedOn,
     string? ModifiedByName,
-    DateTime? ModifiedOn)
+    DateTime? ModifiedOn,
+    string? RowVersion = null)
 {
     /// <summary>
     /// Human-readable type name derived from type code.

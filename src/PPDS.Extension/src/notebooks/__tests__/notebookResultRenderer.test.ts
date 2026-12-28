@@ -21,6 +21,20 @@ function makeResult(overrides: Partial<QueryResultResponse> = {}): QueryResultRe
     };
 }
 
+describe('renderResultsHtml joined columns', () => {
+    it('gives a joined column its own heading and value', () => {
+        const column = (logicalName: string, linkedEntityAlias: string | null) =>
+            ({ logicalName, alias: null, displayName: 'Name', dataType: 'string', linkedEntityAlias });
+        const html = renderResultsHtml(makeResult({
+            columns: [column('name', null), column('name', 'c'), column('jobtitle', 'c')],
+            records: [{ 'name': 'Contoso', 'c.name': 'Anna', 'c.jobtitle': 'Buyer' }],
+        }), undefined, 'test-id');
+
+        expect([...html.matchAll(/<th\b[^>]*>([^<]*)/g)].map(match => match[1])).toEqual(['Name', 'c.name', 'c.jobtitle']);
+        expect(html).toContain('[[{"text":"Contoso"},{"text":"Anna"},{"text":"Buyer"}]]');
+    });
+});
+
 describe('renderResultsHtml queryMode display', () => {
     it('shows "via TDS" when queryMode is tds', () => {
         const html = renderResultsHtml(makeResult({ queryMode: 'tds' }), undefined, 'test-id');

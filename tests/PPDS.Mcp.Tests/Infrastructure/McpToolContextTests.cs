@@ -1,3 +1,4 @@
+using PPDS.Cli.Infrastructure.Errors;
 using FluentAssertions;
 using Moq;
 using PPDS.Auth.Credentials;
@@ -63,7 +64,7 @@ public sealed class McpToolContextTests
     #region GetActiveProfileAsync Tests
 
     [Fact(Skip = "Requires no profiles.json to exist - tested via integration tests")]
-    public async Task GetActiveProfileAsync_NoProfilesFile_ThrowsInvalidOperationException()
+    public async Task GetActiveProfileAsync_NoProfilesFile_Throws()
     {
         // This test requires no ~/.ppds/profiles.json to exist.
         // In development environments with profiles, this test is skipped.
@@ -77,7 +78,7 @@ public sealed class McpToolContextTests
         Func<Task> act = () => context.GetActiveProfileAsync();
 
         // Assert - should throw because no active profile
-        await act.Should().ThrowAsync<InvalidOperationException>()
+        await act.Should().ThrowAsync<PpdsException>()
             .WithMessage("*No active profile*");
     }
 
@@ -86,51 +87,7 @@ public sealed class McpToolContextTests
     #region Session Options Tests
 
     [Fact]
-    public void IsReadOnly_DefaultOptions_ReturnsTrue()
-    {
-        // Arrange: writes are allowed only by --allow-writes (#1786).
-        var context = new McpToolContext(
-            new ProfileStore(),
-            new Mock<ISecureCredentialStore>().Object,
-            new McpSessionOptions());
-
-        // Act & Assert
-        context.IsReadOnly.Should().BeTrue();
-    }
-
-    [Fact]
-    public void IsReadOnly_IsFixedWhenTheContextIsCreated_ChangingTheOptionsObjectLaterHasNoEffect()
-    {
-        // The options object is a DI singleton; the context copies it, so nothing reachable later changes the mode.
-        var readOnlyOptions = new McpSessionOptions();
-        var readOnly = new McpToolContext(new ProfileStore(),
-            new Mock<ISecureCredentialStore>().Object, readOnlyOptions);
-        readOnlyOptions.ReadOnly = false;
-        readOnly.IsReadOnly.Should().BeTrue();
-
-        var writableOptions = new McpSessionOptions { ReadOnly = false };
-        var writable = new McpToolContext(new ProfileStore(),
-            new Mock<ISecureCredentialStore>().Object, writableOptions);
-        writableOptions.ReadOnly = true;
-        writable.IsReadOnly.Should().BeFalse();
-    }
-
-    [Fact]
-    public void IsReadOnly_ReadOnlyOptionTrue_ReturnsTrue()
-    {
-        // Arrange
-        var options = new McpSessionOptions { ReadOnly = true };
-        var context = new McpToolContext(
-            new ProfileStore(),
-            new Mock<ISecureCredentialStore>().Object,
-            options);
-
-        // Act & Assert
-        context.IsReadOnly.Should().BeTrue();
-    }
-
-    [Fact]
-    public void ValidateEnvironmentSwitch_NoAllowlistConfigured_ThrowsInvalidOperationException()
+    public void ValidateEnvironmentSwitch_NoAllowlistConfigured_Throws()
     {
         // Arrange - empty allowlist means switching is disabled
         var context = new McpToolContext(
@@ -142,12 +99,12 @@ public sealed class McpToolContextTests
         var act = () => context.ValidateEnvironmentSwitch("https://org.crm.dynamics.com");
 
         // Assert
-        act.Should().Throw<InvalidOperationException>()
-            .WithMessage("*Environment switching is disabled*");
+        act.Should().Throw<PpdsException>()
+            .WithMessage("*may not switch*without --allowed-env*");
     }
 
     [Fact]
-    public void ValidateEnvironmentSwitch_UrlNotInAllowlist_ThrowsInvalidOperationException()
+    public void ValidateEnvironmentSwitch_UrlNotInAllowlist_Throws()
     {
         // Arrange
         var options = new McpSessionOptions
@@ -167,8 +124,8 @@ public sealed class McpToolContextTests
         var act = () => context.ValidateEnvironmentSwitch("https://prod.crm.dynamics.com");
 
         // Assert
-        act.Should().Throw<InvalidOperationException>()
-            .WithMessage("*not in the allowed list*");
+        act.Should().Throw<PpdsException>()
+            .WithMessage("*may not switch*It may switch to: https://dev.crm.dynamics.com, https://test.crm.dynamics.com.*");
     }
 
     [Fact]
@@ -230,7 +187,7 @@ public sealed class McpToolContextTests
     #region CreateServiceProviderAsync Tests
 
     [Fact(Skip = "Requires no profiles.json to exist - tested via integration tests")]
-    public async Task CreateServiceProviderAsync_NoActiveProfile_ThrowsInvalidOperationException()
+    public async Task CreateServiceProviderAsync_NoActiveProfile_Throws()
     {
         // This test requires no ~/.ppds/profiles.json to exist.
         // In development environments with profiles, this test is skipped.
@@ -243,7 +200,7 @@ public sealed class McpToolContextTests
         Func<Task> act = () => context.CreateServiceProviderAsync();
 
         // Assert
-        await act.Should().ThrowAsync<InvalidOperationException>()
+        await act.Should().ThrowAsync<PpdsException>()
             .WithMessage("*No active profile*");
     }
 

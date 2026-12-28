@@ -26,7 +26,7 @@ public static class SyncCommand
 
     public static Command Create()
     {
-        var fileOption = new Option<string>("--file", "-f")
+        var fileOption = new Option<string>("--file")
         {
             Description = "Deployment settings file path",
             Required = true
@@ -107,7 +107,7 @@ public static class SyncCommand
 
             if (File.Exists(fullPath))
             {
-                var existingJson = await File.ReadAllTextAsync(fullPath, cancellationToken);
+                var existingJson = await TextFile.ReadAsync(fullPath, cancellationToken);
                 existingSettings = JsonSerializer.Deserialize<DeploymentSettingsFile>(existingJson, JsonReadOptions);
             }
 

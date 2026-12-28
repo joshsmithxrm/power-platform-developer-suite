@@ -62,7 +62,7 @@ public class FormServiceTests
     }
 
     [Fact]
-    public async Task SetXml_VersionReadFaultKeepsFormCommandError()
+    public async Task SetXml_VersionReadFault_IsNotCalledInvalidFormXml()
     {
         var (pool, client) = CreateMocks();
         SetupFormFetch(client, BuildFormEntity(TimelineFormFixture.Xml));
@@ -74,7 +74,7 @@ public class FormServiceTests
         var error = await Assert.ThrowsAsync<PpdsException>(() => CreateService(pool.Object).SetFormXmlAsync(
             new("account", "Test Form", TimelineFormFixture.Xml)));
 
-        Assert.Equal(FormErrorCodes.InvalidFormXml, error.ErrorCode);
+        Assert.Equal(ErrorCodes.External.DataverseRefused, error.ErrorCode);
         Assert.Same(fault, error.InnerException);
         client.Verify(c => c.ExecuteAsync(It.IsAny<UpdateRequest>(), It.IsAny<CancellationToken>()), Times.Never);
     }
@@ -173,7 +173,6 @@ public class FormServiceTests
 
     [Fact]
     [Trait("Category", "Unit")]
-    [Trait("AC", "AC-36")]
     public async Task SetFormXml_TimelineConfiguration_PreservesXml()
     {
         var (poolMock, clientMock) = CreateMocks();
@@ -191,7 +190,6 @@ public class FormServiceTests
 
     [Fact]
     [Trait("Category", "Unit")]
-    [Trait("AC", "AC-36")]
     public async Task UpdateTab_TimelineConfiguration_PreservesControl()
     {
         var (poolMock, clientMock) = CreateMocks();
@@ -215,7 +213,6 @@ public class FormServiceTests
 
     [Fact]
     [Trait("Category", "Unit")]
-    [Trait("AC", "AC-38")]
     public async Task SetFormXml_MalformedXml_DoesNotWrite()
     {
         var (poolMock, clientMock) = CreateMocks();
@@ -232,7 +229,6 @@ public class FormServiceTests
 
     [Fact]
     [Trait("Category", "Unit")]
-    [Trait("AC", "AC-38")]
     public async Task SetFormXml_EntityExpansionLimit_DoesNotWrite()
     {
         var (poolMock, clientMock) = CreateMocks();
@@ -451,6 +447,30 @@ public class FormServiceTests
         service.Should().NotBeNull();
     }
 
+    [Fact]
+    [Trait("Category", "Unit")]
+    public async Task ListAsync_ReadsEveryPageInTheOrderOfTheFormId()
+    {
+        var (poolMock, clientMock) = CreateMocks();
+        var queries = new List<(int Page, string? Cookie, string[] Orders)>();
+        var forms = new[] { new Entity("systemform", Guid.NewGuid()) { ["name"] = "One" }, new Entity("systemform", Guid.NewGuid()) { ["name"] = "Two" } };
+        clientMock.Setup(c => c.RetrieveMultipleAsync(It.Is<QueryExpression>(q => q.EntityName == "systemform" && q.PageInfo != null), It.IsAny<CancellationToken>()))
+            .ReturnsAsync((QueryBase q, CancellationToken _) =>
+            {
+                var query = (QueryExpression)q;
+                queries.Add((query.PageInfo.PageNumber, query.PageInfo.PagingCookie, query.Orders.Select(o => o.AttributeName).ToArray()));
+                var page = query.PageInfo.PageNumber;
+                return new EntityCollection([forms[page - 1]]) { MoreRecords = page < forms.Length, PagingCookie = $"cookie{page}" };
+            });
+
+        var result = await CreateService(poolMock.Object).ListAsync("account");
+
+        result.Items.Select(f => f.Name).Should().Equal("One", "Two");
+        queries.Select(q => (q.Page, q.Cookie)).Should().Equal((1, null), (2, "cookie1"));
+        queries.Should().OnlyContain(q => q.Orders.SequenceEqual(new[] { "formid" }),
+            "pages of a query without an order can overlap and miss a form");
+    }
+
     // ── AC-31: Exception wrapping ─────────────────────────────────────────
 
     [Fact]
@@ -661,7 +681,28 @@ public class FormServiceTests
         updatedEntity.Should().NotBeNull();
         var xml = (string)updatedEntity!["formxml"];
         xml.Should().Contain("New Section");
-        xml.Should().Contain("columns=\"2\"");
+        xml.Should().Contain("columns=\"11\"");
+    }
+
+    [Theory]
+    [Trait("Category", "Unit")]
+    [InlineData("</section></sections></column></columns></tab><tab name='details' id='{66666666-6666-6666-6666-666666666666}' IsUserDefined='0'><labels><label description='Details' languagecode='1033'/></labels><columns><column width='100%'><sections>")]
+    [InlineData("</section></sections></column><column width='50%'><sections>")]
+    public async Task AddSection_BeforeOtherSections_ReturnsTheIdOfTheNewSection(string between)
+    {
+        var (poolMock, clientMock) = CreateMocks();
+        SetupFormFetch(clientMock, BuildFormEntity("<form><tabs><tab name='general' id='{22222222-2222-2222-2222-222222222222}' IsUserDefined='0'><labels><label description='My Tab' languagecode='1033'/></labels>"
+            + "<columns><column width='50%'><sections><section name='first' id='{44444444-4444-4444-4444-444444444444}' IsUserDefined='0'><rows/>" + between
+            + "<section name='last' id='{77777777-7777-7777-7777-777777777777}' IsUserDefined='0'><rows/></section></sections></column></columns></tab></tabs></form>"));
+        Entity? updated = null;
+        clientMock.Setup(c => c.ExecuteAsync(It.IsAny<UpdateRequest>(), It.IsAny<CancellationToken>()))
+            .Callback<OrganizationRequest, CancellationToken>((request, _) => updated = ((UpdateRequest)request).Target)
+            .ReturnsAsync(new UpdateResponse());
+
+        var result = await CreateService(poolMock.Object).AddSectionAsync(new("account", "Test Form", "My Tab", "Extra"));
+
+        var added = Assert.Single(XDocument.Parse((string)updated!["formxml"]).Descendants("section"), s => (string?)s.Attribute("name") == "section_extra");
+        Assert.Equal(Guid.Parse((string)added.Attribute("id")!), result.SectionId);
     }
 
     // ── AC-13: UpdateSection partial ──────────────────────────────────────
@@ -697,6 +738,48 @@ public class FormServiceTests
         var xml = (string)updatedEntity!["formxml"];
         xml.Should().Contain("visible=\"0\"");
         xml.Should().Contain("showlabel=\"1\"");
+    }
+
+    [Theory]
+    [Trait("Category", "Unit")]
+    [InlineData(1, "1")]
+    [InlineData(2, "11")]
+    [InlineData(4, "1111")]
+    public async Task UpdateSection_Columns_WritesOneDigitPerColumn(int columns, string expected)
+    {
+        var (poolMock, clientMock) = CreateMocks();
+        SetupFormFetch(clientMock, BuildFormEntity(SimpleTabFormXml));
+        Entity? updated = null;
+        clientMock.Setup(c => c.ExecuteAsync(It.IsAny<UpdateRequest>(), It.IsAny<CancellationToken>()))
+            .Callback<OrganizationRequest, CancellationToken>((request, _) => updated = ((UpdateRequest)request).Target)
+            .ReturnsAsync(new UpdateResponse());
+
+        await CreateService(poolMock.Object).UpdateSectionAsync(new("account", "Test Form", "General", Columns: columns));
+
+        var section = Assert.Single(XDocument.Parse((string)updated!["formxml"]).Descendants("section"));
+        Assert.Equal(expected, (string?)section.Attribute("columns"));
+    }
+
+    [Theory]
+    [Trait("Category", "Unit")]
+    [InlineData(0)]
+    [InlineData(5)]
+    public async Task SectionColumns_OutsideOneToFour_AreRefusedBeforeWriting(int columns)
+    {
+        var (poolMock, clientMock) = CreateMocks();
+        SetupFormFetch(clientMock, BuildFormEntity(SimpleTabFormXml));
+        var service = CreateService(poolMock.Object);
+
+        foreach (var action in new Func<Task>[]
+        {
+            () => service.AddSectionAsync(new("account", "Test Form", "My Tab", "Extra", Columns: columns)),
+            () => service.UpdateSectionAsync(new("account", "Test Form", "General", Columns: columns))
+        })
+        {
+            var error = await Assert.ThrowsAsync<PpdsException>(action);
+            Assert.Equal(ErrorCodes.Validation.InvalidValue, error.ErrorCode);
+        }
+        clientMock.Verify(c => c.ExecuteAsync(It.IsAny<UpdateRequest>(), It.IsAny<CancellationToken>()), Times.Never);
     }
 
     // ── AC-15: FindSection ────────────────────────────────────────────────
@@ -958,5 +1041,57 @@ public class FormServiceTests
         var act = async () => await service.SetFormXmlAsync(request);
 
         await act.Should().NotThrowAsync();
+    }
+
+    [Theory]
+    [Trait("Category", "Unit")]
+    [InlineData("1", 1)]
+    [InlineData("2", 2)]
+    [InlineData("11", 2)]
+    [InlineData("111", 3)]
+    [InlineData("1111", 4)]
+    public async Task GetAsync_CountsSectionColumns(string stored, int expected)
+    {
+        var (poolMock, clientMock) = CreateMocks();
+        var doc = XDocument.Parse(SimpleTabFormXml);
+        var section = doc.Root!.Element("tabs")!.Element("tab")!.Element("columns")!.Element("column")!.Element("sections")!.Element("section")!;
+        section.SetAttributeValue("columns", stored);
+        for (var i = 0; i <= expected; i++)
+            section.Element("rows")!.Add(XElement.Parse($"<row><cell><control datafieldname='field{i}'/></cell></row>"));
+        SetupFormFetch(clientMock, BuildFormEntity(doc.ToString()));
+
+        var detail = await CreateService(poolMock.Object).GetAsync("account", "Test Form", unpublished: true);
+
+        var parsed = Assert.Single(Assert.Single(detail!.Tabs).Sections);
+        Assert.Equal(expected, parsed.Columns);
+        var last = parsed.Fields[^1];
+        Assert.Equal((0, 1), (last.ColumnNumber, last.RowNumber));
+    }
+
+    [Theory]
+    [InlineData("get")]
+    [InlineData("find-tab")]
+    [InlineData("find-section")]
+    [InlineData("add-subgrid")]
+    [InlineData("remove-subgrid")]
+    public async Task LostConnection_IsAConnectionFailure(string command)
+    {
+        var pool = new Mock<IDataverseConnectionPool>();
+        pool.Setup(p => p.GetClientAsync(null, null, It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new System.Net.Http.HttpRequestException("Connection reset by peer"));
+        var service = CreateService(pool.Object);
+
+        var error = await Assert.ThrowsAsync<PpdsException>(() => command switch
+        {
+            "get" => service.GetAsync("account", "Main"),
+            "find-tab" => service.FindTabAsync(new("account", "Main", "General")),
+            "find-section" => service.FindSectionAsync(new("account", "Main", "Details")),
+            "add-subgrid" => service.AddSubgridAsync(new("account", "Main", "Details", "Contacts", "contact", Guid.NewGuid())),
+            _ => service.RemoveSubgridAsync(new("account", "Main", "Contacts"))
+        });
+
+        Assert.Equal(ErrorCodes.Connection.Failed, error.ErrorCode);
+        Assert.Equal(ExitCodes.ConnectionError, ExceptionMapper.ToExitCode(error));
+        Assert.Contains("Connection reset by peer", error.Message);
     }
 }

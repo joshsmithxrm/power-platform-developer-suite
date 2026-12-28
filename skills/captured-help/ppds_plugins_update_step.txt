@@ -16,8 +16,10 @@ Options:
   --can-be-bypassed                              Whether this step can be bypassed via BypassBusinessLogicExecution
   --can-use-readonly                             Whether this step can use a read-only database connection
   --invocation-source <invocation-source>        Pipeline invocation source: Parent or Child
+  --reset-fields <reset-fields>                  Fields to clear or return to their default, by configuration name, for example filteringAttributes
   -p, --profile <profile>                        Authentication profile name
-  -env, --environment <environment>              Override the environment URL. Takes precedence over profile's bound environment.
+  --confirm-env <confirm-env>                    Confirm writing to this environment, by its full URL. Not needed for a sandbox, developer or trial environment, unless it is saved as Production
+  -e, -env, --environment <environment>          Override the environment URL. Takes precedence over profile's bound environment.
   -q, --quiet                                    Show only warnings and errors
   -v, --verbose                                  Show detailed output including debug messages
   --debug                                        Show trace-level diagnostic output

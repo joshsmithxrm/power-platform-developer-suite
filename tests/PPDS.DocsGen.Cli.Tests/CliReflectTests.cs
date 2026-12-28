@@ -188,4 +188,40 @@ public class CliReflectTests
             "This command should never appear",
             because: "the hidden command's description must not leak into any index");
     }
+
+    /// <summary>
+    /// A page shows a command at the path under which the CLI accepts it. A <c>CommandGroup</c> class that is registered
+    /// below another group is not a top-level command (#2562).
+    /// </summary>
+    [Fact]
+    public async Task NestedCommands_HaveAPageWithTheirFullPath()
+    {
+        var files = (await GenerateAsync()).Files.ToDictionary(f => f.RelativePath, f => f.Contents);
+
+        files.Keys.Should().NotContain(p => p.StartsWith("history", StringComparison.Ordinal));
+        files["query/history/clear.md"].Should().Contain("\nppds query history clear [options]\n");
+        files["query/history/history.md"].Should().Contain("\nppds query history <number> [command] [options]\n")
+            .And.Contain("| `clear` | Clear all past queries. |");
+    }
+
+    /// <summary>A top-level command without subcommands gets a page of its own, not an empty index (#2562).</summary>
+    [Fact]
+    public async Task TopLevelCommandThatRunsByItself_HasItsArgumentsAndOptions()
+    {
+        var files = (await GenerateAsync()).Files.ToDictionary(f => f.RelativePath, f => f.Contents);
+
+        files.Keys.Should().NotContain("publish/_index.md");
+        files["publish.md"].Should().Contain("\nppds publish [<names>...] [options]\n")
+            .And.Contain("| `names` | no |").And.Contain("| `--all` |");
+    }
+
+    /// <summary>The internal commands and a command that only repeats its neighbour have no pages.</summary>
+    [Fact]
+    public async Task InternalCommandsAndAliases_HaveNoPages()
+    {
+        var files = (await GenerateAsync()).Files;
+
+        files.Should().NotContain(f => f.RelativePath.StartsWith("org", StringComparison.Ordinal)
+            || f.RelativePath.StartsWith("internal", StringComparison.Ordinal));
+    }
 }

@@ -7,7 +7,7 @@ Get detailed information about a plugin trace
 ## Usage
 
 ```
-ppds plugin-traces get [options]
+ppds plugin-traces get <trace-id> [options]
 ```
 
 ## Arguments

@@ -1,6 +1,7 @@
 using System;
 using System.Globalization;
 using System.Text.RegularExpressions;
+using Microsoft.Xrm.Sdk;
 
 namespace PPDS.Migration.Formats
 {
@@ -31,6 +32,9 @@ namespace PPDS.Migration.Formats
 
         private static readonly Regex GuidPattern =
             new(@"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}\z", RegexOptions.CultureInvariant);
+
+        private static readonly Regex ChoicesPattern =
+            new(@"^\[-1,([+-]?[0-9]+,)*-1\]\z", RegexOptions.CultureInvariant);
 
         private static readonly string[] DateTimeFormats =
         {
@@ -179,6 +183,33 @@ namespace PPDS.Migration.Formats
         }
 
         /// <summary>
+        /// Writes the values of a choices (multi-select) column: in brackets,
+        /// with a -1 before the first and after the last, for example <c>[-1,100000000,100000001,-1]</c>. This is how others
+        /// describe the files of the Configuration Migration Tool. Microsoft's documentation does not cover it. No choice at
+        /// all is <c>[-1,-1]</c>, which clears the column on import. A column that is left out is not changed.
+        /// </summary>
+        public static string FormatChoices(OptionSetValueCollection choices)
+        {
+            var text = new System.Text.StringBuilder("[-1,");
+            foreach (var choice in choices)
+                text.Append(choice.Value.ToString(CultureInfo.InvariantCulture)).Append(',');
+            return text.Append("-1]").ToString();
+        }
+
+        /// <summary>Reads what <see cref="FormatChoices"/> writes.</summary>
+        public static OptionSetValueCollection ParseChoices(string value)
+        {
+            if (!ChoicesPattern.IsMatch(value))
+                throw new FormatException();
+
+            var parts = value.Substring(1, value.Length - 2).Split(',');
+            var choices = new OptionSetValueCollection();
+            for (var i = 1; i < parts.Length - 1; i++)
+                choices.Add(new OptionSetValue(ParseInt32(parts[i])));
+            return choices;
+        }
+
+        /// <summary>
         /// True for a column type whose values have one format in the archive. Text has none, and neither do files,
         /// party lists and types PPDS does not know.
         /// </summary>
@@ -186,6 +217,7 @@ namespace PPDS.Migration.Formats
             "int" or "integer" or "number" or "bigint" or "decimal" or "money" or "float" or "double" or
             "bool" or "boolean" or "datetime" or "guid" or "uniqueidentifier" or
             "optionset" or "optionsetvalue" or "picklist" or "state" or "status" or
+            "optionsetvaluecollection" or "virtual" or
             "lookup" or "customer" or "owner" or "entityreference";
 
         /// <summary>The end of the refusal sentence for a column type: what the value should have been.</summary>
@@ -195,6 +227,15 @@ namespace PPDS.Migration.Formats
                 "a whole number in the archive format: an optional sign and digits, for example -42, with no spaces or separators, within the column type's range.",
             "optionset" or "optionsetvalue" or "picklist" or "state" or "status" =>
                 "a choice value in the archive format: a whole number, an optional sign and digits, for example 100000000.",
+            "optionsetvaluecollection" =>
+                "a list of choices in the archive format: whole numbers in brackets, with -1 before the first and after the last, for example [-1,100000000,100000001,-1].",
+            // PPDS 1.x gave choices and image columns this type, and wrote the name of a .NET class as the value.
+            "virtual" =>
+                "a list of choices in the archive format, for example [-1,100000000,100000001,-1]. PPDS 1.x did not export the values of choices and image columns. If it wrote this archive, generate the schema and export the data again, or delete the values of this column.",
+            "partylist" =>
+                "something an import can write: activity parties, such as the recipients of an email, are not supported. Generate the schema and export the data again, which leaves the column out, or delete the values of this column.",
+            "managedproperty" or "calendarrules" =>
+                "something an import can write: PPDS 1.x did not export the values of this kind of column. Generate the schema and export the data again, which leaves the column out, or delete the values of this column.",
             "decimal" or "money" =>
                 "a decimal number in the archive format: an optional sign, digits, and at most one '.' as the decimal point followed by digits, for example -1234.5, with no spaces, group separators or exponent. The value must fit a decimal without rounding.",
             "float" or "double" =>

@@ -42,11 +42,12 @@ public static class PluginTraceDeleteFilter
     /// </summary>
     /// <param name="filter">The filter of the delete.</param>
     /// <param name="utcNow">The current time in UTC; an end date at or near it restricts nothing.</param>
+    /// <param name="namePrefix">What the caller's input puts before <c>typeName</c>, <c>messageName</c> and <c>primaryEntity</c>.</param>
     /// <exception cref="PpdsValidationException">
     /// <see cref="ErrorCodes.Validation.InvalidValue"/> naming <see cref="FilterField"/> when the filter
-    /// restricts nothing, or naming the date field that is not UTC.
+    /// restricts nothing, or naming the date field that is not UTC or the name without a letter from A to Z or a digit.
     /// </exception>
-    public static void EnsureRestricts(PluginTraceFilter? filter, DateTime utcNow)
+    public static void EnsureRestricts(PluginTraceFilter? filter, DateTime utcNow, string namePrefix = "")
     {
         if (filter?.CreatedAfter is { Kind: not DateTimeKind.Utc })
         {
@@ -60,6 +61,14 @@ public static class PluginTraceDeleteFilter
                 "The end date of a plug-in trace delete must be a UTC time.");
         }
 
+        // Before the filter as a whole, so that the refusal is about the name.
+        EnsureComparable(namePrefix + "typeName", filter?.TypeName,
+            "Give the whole type text that the trace list shows.");
+        EnsureComparable(namePrefix + "typeNameContains", filter?.TypeNameContains,
+            "Give the whole type text that the trace list shows.");
+        EnsureComparable(namePrefix + "messageName", filter?.MessageName, "Delete these traces by their IDs.");
+        EnsureComparable(namePrefix + "primaryEntity", filter?.PrimaryEntity, "Delete these traces by their IDs.");
+
         if (filter == null || !HasEffectiveCondition(filter, utcNow))
         {
             throw new PpdsValidationException(FilterField,
@@ -67,6 +76,23 @@ public static class PluginTraceDeleteFilter
                 "Give at least one filter value that is not empty. Deleting every trace is a separate, explicit operation.");
         }
     }
+
+    private static void EnsureComparable(string field, string? value, string instead)
+    {
+        if (!string.IsNullOrWhiteSpace(value) && !TextRestricts(value))
+        {
+            throw new PpdsValidationException(field,
+                $"'{field}' needs at least one letter from A to Z or a digit. Dataverse ignores some other characters, " +
+                "and PPDS cannot tell whether it ignores these, so the delete could take traces without a name. " +
+                $"Nothing was deleted. {instead}");
+        }
+    }
+
+    /// <summary>What a refusal says happened when the filter was a delete's.</summary>
+    public const string NothingDeleted = "nothing was deleted";
+
+    /// <summary>What a refusal says happened when the filter was a list's.</summary>
+    public const string NothingListed = "nothing was listed";
 
     /// <summary>How the one accepted form of a filter date is described in errors.</summary>
     public const string InstantFormDescription =
@@ -92,11 +118,12 @@ public static class PluginTraceDeleteFilter
     /// </summary>
     /// <param name="text">The date as given; it is not trimmed.</param>
     /// <param name="field">The field named when the date is refused.</param>
+    /// <param name="outcome">What the refusal says happened: <see cref="NothingDeleted"/> or <see cref="NothingListed"/>.</param>
     /// <returns>The instant, with <see cref="DateTimeKind.Utc"/>.</returns>
     /// <exception cref="PpdsValidationException">
     /// <see cref="ErrorCodes.Validation.InvalidValue"/> naming <paramref name="field"/> for anything else.
     /// </exception>
-    public static DateTime ParseInstant(string text, string field)
+    public static DateTime ParseInstant(string text, string field, string outcome = NothingDeleted)
     {
         if (InstantForm.IsMatch(text)
             && DateTimeOffset.TryParseExact(text, InstantFormats, CultureInfo.InvariantCulture,
@@ -106,7 +133,7 @@ public static class PluginTraceDeleteFilter
         }
 
         throw new PpdsValidationException(field,
-            $"The filter's {field} must be {InstantFormDescription}; nothing was deleted.");
+            $"The filter's {field} must be {InstantFormDescription}; {outcome}.");
     }
 
     /// <summary>
@@ -115,25 +142,24 @@ public static class PluginTraceDeleteFilter
     /// </summary>
     /// <param name="text">The mode as given; it is not trimmed.</param>
     /// <param name="field">The field named when the mode is refused.</param>
+    /// <param name="outcome">What the refusal says happened: <see cref="NothingDeleted"/> or <see cref="NothingListed"/>.</param>
     /// <returns>The mode.</returns>
     /// <exception cref="PpdsValidationException">
     /// <see cref="ErrorCodes.Validation.InvalidValue"/> naming <paramref name="field"/> for anything else.
     /// </exception>
-    public static PluginTraceMode ParseMode(string text, string field)
+    public static PluginTraceMode ParseMode(string text, string field, string outcome = NothingDeleted)
+        => ReadMode(text) ?? throw new PpdsValidationException(field,
+            $"The filter's {field} must be Synchronous or Asynchronous (or Sync or Async); {outcome}.");
+
+    /// <summary>The mode that <paramref name="text"/> names as <see cref="ParseMode"/> reads it, or null when it names none.</summary>
+    /// <param name="text">The mode as given; it is not trimmed.</param>
+    /// <returns>The mode, or null.</returns>
+    public static PluginTraceMode? ReadMode(string text) => text.ToLowerInvariant() switch
     {
-        switch (text.ToLowerInvariant())
-        {
-            case "synchronous":
-            case "sync":
-                return PluginTraceMode.Synchronous;
-            case "asynchronous":
-            case "async":
-                return PluginTraceMode.Asynchronous;
-            default:
-                throw new PpdsValidationException(field,
-                    $"The filter's {field} must be Synchronous or Asynchronous (or Sync or Async); nothing was deleted.");
-        }
-    }
+        "synchronous" or "sync" => PluginTraceMode.Synchronous,
+        "asynchronous" or "async" => PluginTraceMode.Asynchronous,
+        _ => null,
+    };
 
     /// <summary>
     /// Reads a filter correlation id in the one spelling the record-id rule accepts (<see cref="RecordIdText.Rule"/>).
@@ -156,16 +182,19 @@ public static class PluginTraceDeleteFilter
     }
 
     /// <summary>
-    /// Whether a text filter value adds a condition. Empty and whitespace values are absent, and a
-    /// value made only of LIKE wildcards (<c>%</c>, <c>_</c>) and whitespace matches every name.
+    /// Whether a text filter value adds a condition: it has an ASCII letter or digit. When Dataverse compares
+    /// text it ignores some characters, among them U+FEFF, U+FFFD and letters of some alphabets, such as
+    /// Ethiopic and Khmer, so a value of only those equals an empty name. It compares others, such as Cyrillic,
+    /// but no list says which, so a value needs a character that is known to count.
     /// </summary>
     /// <param name="value">The text value.</param>
     /// <returns><c>true</c> when the value can restrict which traces match.</returns>
     public static bool TextRestricts(string? value)
-        => !string.IsNullOrWhiteSpace(value) && value.Any(c => c != '%' && c != '_' && !char.IsWhiteSpace(c));
+        => value is not null && value.Any(char.IsAsciiLetterOrDigit);
 
     private static bool HasEffectiveCondition(PluginTraceFilter filter, DateTime utcNow)
         => TextRestricts(filter.TypeName)
+            || TextRestricts(filter.TypeNameContains)
             || TextRestricts(filter.MessageName)
             || TextRestricts(filter.PrimaryEntity)
             || filter.Mode.HasValue

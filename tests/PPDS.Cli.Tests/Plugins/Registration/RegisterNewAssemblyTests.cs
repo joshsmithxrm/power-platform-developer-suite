@@ -188,6 +188,19 @@ public class RegisterNewAssemblyTests
 
         Assert.Equal(ErrorCodes.Plugin.UploadRefused, ex.ErrorCode);
         Assert.Contains("must have public key token", ex.Message);
+        Assert.Contains("The assembly is not signed. Only a plug-in package", ex.Message);
+    }
+
+    [Fact]
+    public async Task SaysNothingAboutSigning_WhenASignedFileIsRefused()
+    {
+        _client.Setup(c => c.ExecuteAsync(It.IsAny<OrganizationRequest>(), It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new FaultException<OrganizationServiceFault>(new OrganizationServiceFault { ErrorCode = 1, Message = "No." }));
+
+        var ex = await Assert.ThrowsAsync<PpdsException>(() => Service().RegisterNewAssemblyAsync(
+            PluginPackageTestFixture.CreateAssembly("Contoso.New", TwoPluginsAndOthers, signed: true)));
+
+        Assert.Equal("Dataverse refused the assembly: No.", ex.UserMessage);
     }
 
     private async Task<PpdsException> Refused(byte[] content)
@@ -220,6 +233,30 @@ public partial class PluginReconciliationWriteTests
 
         Assert.Equal(ErrorCodes.Operation.NotFound, ex.StructuredErrorCode);
         Assert.Contains("no table named 'acount'", ex.Message);
+    }
+
+    [Fact]
+    public async Task Rpc_NewPackage_ResolvesThenRegisters_AndPassesARefusalOnWithItsCode()
+    {
+        var id = Guid.NewGuid();
+        var registration = new Mock<IPluginRegistrationService>(MockBehavior.Strict);
+        registration.SetupSequence(s => s.ResolveNewPackageAsync(It.Is<byte[]>(b => b.SequenceEqual(UploadBytes)), "Core", It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new NewPackagePlan("dev_C", ["other_C"]))
+            .ThrowsAsync(new PpdsException(ErrorCodes.Operation.Duplicate, "Package 'C' is already registered as 'dev_C'."));
+        registration.Setup(s => s.RegisterNewPackageAsync(It.Is<byte[]>(b => b.SequenceEqual(UploadBytes)), "Core", "dev_C", It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new NewPackageRegistration(id, 2, null));
+        using var fixture = await RpcFixture.CreateAsync(registration.Object);
+        var content = Convert.ToBase64String(UploadBytes);
+
+        var plan = await fixture.Handler.PluginsResolveNewPackageAsync(content, "Core");
+        Assert.Equal("dev_C", plan.RegisteredName);
+        Assert.Equal(["other_C"], plan.UnderOtherPublishers);
+        var registered = await fixture.Handler.PluginsRegisterNewPackageAsync(content, "Core", "dev_C");
+        Assert.Equal((id.ToString(), 2, null), (registered.Id, registered.PluginTypeCount, registered.ReadBackProblem));
+        var ex = await Assert.ThrowsAsync<RpcException>(() => fixture.Handler.PluginsResolveNewPackageAsync(content, "Core"));
+
+        Assert.Equal(ErrorCodes.Operation.Duplicate, ex.StructuredErrorCode);
+        Assert.Contains("already registered", ex.Message);
     }
 
     [Fact]

@@ -17,21 +17,23 @@ ppds data delete [options]
 | `--batch-size` |  | `int` |  | Records per batch (default: 100) |
 | `--bypass-flows` |  | `bool` |  | Bypass Power Automate flow triggers |
 | `--bypass-plugins` |  | `string` |  | Bypass custom plugin execution: sync, async, or all (requires prvBypassCustomBusinessLogic privilege) |
-| `--continue-on-error` |  | `bool` |  | Continue deleting on individual record failures |
+| `--confirm-env` |  | `string` |  | Confirm writing to this environment, by its full URL. Not needed for a sandbox, developer or trial environment, unless it is saved as Production |
+| `--continue-on-error` |  | `bool` |  | Go on with the other records when a record fails. By default the command stops at the first error |
 | `--correlation-id` |  | `string` |  | Correlation ID for distributed tracing |
 | `--debug` |  | `bool` |  | Show trace-level diagnostic output |
-| `--dry-run` |  | `bool` |  | Preview records that would be deleted without actually deleting |
-| `--entity` | `-e` | `string` |  | Target entity logical name |
-| `--environment` | `-env` | `string` |  | Override the environment URL. Takes precedence over profile's bound environment. |
-| `--file` |  | `FileInfo` |  | Path to file containing record IDs (JSON array or CSV with ID column) |
-| `--filter` |  | `string` |  | SQL-like filter expression to match records for deletion (e.g., "name like '%test%'") |
-| `--force` |  | `bool` |  | Skip confirmation prompt (required for non-interactive execution) |
-| `--id` |  | `Guid?` |  | Record ID (GUID) to delete |
-| `--id-column` |  | `string` |  | Column name containing record IDs in CSV file (default: entity primary key) |
+| `--dry-run` |  | `bool` |  | Show the number of records, their names (of up to 10 records; of every record with -f json) and a review code for --reviewed, without deleting |
+| `--entity` |  | `string` |  | [Required] Target entity logical name |
+| `--environment` | `-e` | `string` |  | Override the environment URL. Takes precedence over profile's bound environment. |
+| `--file` |  | `FileInfo` |  | Path to file containing record IDs (JSON array or CSV with a header row); each id must be exact: an id is 36 characters, hexadecimal digits with hyphens as 8-4-4-4-12 (either letter case), optionally in one pair of braces; not all zeros, no spaces |
+| `--filter` |  | `string` |  | SQL condition selecting the records to delete (e.g., "name like '%test%' AND statecode = 1"): a column compared with a literal, IN, LIKE, IS NULL or BETWEEN, joined by AND and OR; a choice or status column by its number, a yes/no column by 0 or 1; anything else is refused before any record is read |
+| `--force` |  | `bool` |  | Skip confirmation prompt (required for non-interactive execution). With --filter, the records are selected again when this runs. Nothing is compared with an earlier --dry-run: for that, use --reviewed instead. |
+| `--id` |  | `string` |  | Record ID to delete: an id is 36 characters, hexadecimal digits with hyphens as 8-4-4-4-12 (either letter case), optionally in one pair of braces; not all zeros, no spaces |
+| `--id-column` |  | `string` |  | Column (CSV header or JSON property) holding the record IDs in the file (default: the table's primary id column) |
 | `--key` | `-k` | `string` |  | Alternate key field(s) for lookup. Format: field=value or field1=value1,field2=value2 for composite keys. |
-| `--limit` |  | `int?` |  | Maximum number of records to delete (fails if query returns more) |
+| `--max-affected` |  | `int?` |  | Maximum number of records to delete: if more match, nothing is deleted |
 | `--output-format` | `-f` | `OutputFormat` |  | Output format |
 | `--profile` | `-p` | `string` |  | Profile name(s). For high-throughput pooling, specify multiple Application User profiles comma-separated (e.g., app1,app2,app3) - each profile multiplies API quota. |
 | `--quiet` | `-q` | `bool` |  | Show only warnings and errors |
+| `--reviewed` |  | `string` |  | The review code that --dry-run gave: deletes without a prompt, but only if it is the change of that preview and none of its records was written or deleted since; otherwise nothing is deleted, and the changed records are named when it can be told which they are. A change in a related table is not noticed: if the records were selected by one, run that query again first. This includes values that Dataverse keeps in another table, such as the address of an account. Nor is a record written in the moment between this check and the delete. --bypass-plugins and --bypass-flows are not part of the code. The code confirms the environment too, so --confirm-env is not needed |
 | `--verbose` | `-v` | `bool` |  | Show detailed output including debug messages |
 

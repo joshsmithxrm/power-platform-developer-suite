@@ -48,7 +48,7 @@ public class PluginVersionedOutputTests
             using var result = JsonDocument.Parse(output.ToString());
             var error = result.RootElement.GetProperty("error");
             Assert.Equal(ErrorCodes.Validation.InvalidValue, error.GetProperty("code").GetString());
-            Assert.Contains("--force", error.GetProperty("message").GetString());
+            Assert.Contains("--overwrite", error.GetProperty("message").GetString());
         }
         finally { File.Delete(path); }
     }
@@ -101,7 +101,6 @@ public class PluginVersionedOutputTests
     // is excluded and never makes a comparison incomplete (AC-81); an unknown property does (1.0 only,
     // because 2.0 rejects unknown fields before connecting).
     [Theory]
-    [Trait("AC", "AC-93")]
     [InlineData("1.0", "plain", 1)]
     [InlineData("2.0", "plain", 1)]
     [InlineData("1.0", "secret", 1)]
@@ -139,7 +138,7 @@ public class PluginVersionedOutputTests
             Assert.Empty(parse.Errors);
             Assert.Equal(expectedExit, await parse.InvokeAsync());
             using var document = JsonDocument.Parse(output.ToString());
-            Assert.Equal("1.0", document.RootElement.GetProperty("version").GetString());
+            Assert.Equal(JsonOutputWriter.SchemaVersion, document.RootElement.GetProperty("version").GetString());
             Assert.Equal(JsonValueKind.Array, document.RootElement.GetProperty("data").ValueKind);
             Assert.Equal(!incomplete, document.RootElement.GetProperty("success").GetBoolean());
             var metadata = document.RootElement.GetProperty("metadata");

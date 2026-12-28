@@ -9,6 +9,7 @@ using PPDS.Cli.Infrastructure;
 using PPDS.Cli.Infrastructure.Errors;
 using PPDS.Cli.Services.PluginTraces;
 using PPDS.Cli.Tests.Services.PluginTraces;
+using PPDS.Cli.Tests.TestHelpers;
 using Xunit;
 
 namespace PPDS.Cli.Tests.Commands.Serve.Handlers;
@@ -110,8 +111,6 @@ public sealed partial class PluginTracesDeleteFilterRpcTests
         "{}",
         "minimum duration 0",
         "minimum duration -1",
-        "type name %",
-        "message name _",
         "end date in the future",
     };
 
@@ -120,8 +119,6 @@ public sealed partial class PluginTracesDeleteFilterRpcTests
         "{}" => new TraceDeleteFilterDto(),
         "minimum duration 0" => new TraceDeleteFilterDto { MinDurationMs = 0 },
         "minimum duration -1" => new TraceDeleteFilterDto { MinDurationMs = -1 },
-        "type name %" => new TraceDeleteFilterDto { TypeName = "%" },
-        "message name _" => new TraceDeleteFilterDto { MessageName = "_" },
         "end date in the future" => new TraceDeleteFilterDto { EndDate = "2099-01-01T00:00:00Z" },
         _ => throw new ArgumentOutOfRangeException(nameof(name)),
     };
@@ -138,6 +135,24 @@ public sealed partial class PluginTracesDeleteFilterRpcTests
         ex.StructuredErrorCode.Should().Be(ErrorCodes.Validation.InvalidValue);
         ex.ErrorData.Should().BeOfType<RpcErrorData>()
             .Which.ValidationErrors.Should().ContainSingle().Which.Field.Should().Be("filter");
+        rpc.AssertNothingReadOrDeleted();
+    }
+
+    [Theory]
+    [InlineData("%", null, "filter.typeName")]
+    [InlineData(null, "_", "filter.messageName")]
+    [InlineData("\u0421\u0447\u0435\u0442", null, "filter.typeName")]
+    public async Task Delete_ANameWithoutALetterFromAToZOrADigit_IsRefusedNamingItAsTyped(string? typeName, string? messageName, string field)
+    {
+        using var rpc = await RpcFixture.CreateAsync();
+
+        var act = () => rpc.Handler.PluginTracesDeleteAsync(
+            filter: new TraceDeleteFilterDto { TypeName = typeName, MessageName = messageName });
+
+        var ex = (await act.Should().ThrowAsync<RpcException>()).Which;
+        ex.StructuredErrorCode.Should().Be(ErrorCodes.Validation.InvalidValue);
+        ex.ErrorData.Should().BeOfType<RpcErrorData>()
+            .Which.ValidationErrors.Should().ContainSingle().Which.Field.Should().Be(field);
         rpc.AssertNothingReadOrDeleted();
     }
 
@@ -398,12 +413,12 @@ public sealed partial class PluginTracesDeleteFilterRpcTests
         internal RpcMethodHandler Handler { get; }
         internal PluginTraceTableFake Table { get; }
 
-        private RpcFixture(string path, ProfileStore store)
+        private RpcFixture(string path, ProfileStore store, IEnumerable<FakeTraceRow> rows)
         {
             _path = path;
-            Table = new PluginTraceTableFake(PluginTraceDeleteFilterGuardTests.FourTraces());
+            Table = new PluginTraceTableFake(rows);
             _initial = Table.Rows;
-            _auth = new ServiceCollection().AddSingleton(store).BuildServiceProvider();
+            _auth = new ServiceCollection().AddSingleton(store).AddUnprotectedEnvironments().BuildServiceProvider();
             _services = new ServiceCollection()
                 .AddSingleton<IPluginTraceService>(Table.CreateService(new TestClock(PluginTraceDeleteFilterGuardTests.Now)))
                 .BuildServiceProvider();
@@ -418,13 +433,13 @@ public sealed partial class PluginTracesDeleteFilterRpcTests
             Handler = new RpcMethodHandler(daemon.Object, _auth);
         }
 
-        public static async Task<RpcFixture> CreateAsync()
+        public static async Task<RpcFixture> CreateAsync(params FakeTraceRow[] rows)
         {
             var path = Path.Combine(Path.GetTempPath(), "ppds-rpc-traces-" + Guid.NewGuid().ToString("N") + ".json");
             var store = new ProfileStore(path);
             var profiles = await store.LoadAsync(); // The file is absent; this initializes only the cached collection.
             profiles.Add(new AuthProfile { Name = "offline", Environment = new PPDS.Auth.Profiles.EnvironmentInfo { Url = Url } }, setAsActive: true);
-            return new RpcFixture(path, store);
+            return new RpcFixture(path, store, rows.Length > 0 ? rows : PluginTraceDeleteFilterGuardTests.FourTraces());
         }
 
         public IEnumerable<string> DeletedTypeNames()

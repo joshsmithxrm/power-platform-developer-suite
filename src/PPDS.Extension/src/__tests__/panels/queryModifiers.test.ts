@@ -62,4 +62,11 @@ describe('Data Explorer Top N and DISTINCT', () => {
         expect(applyQueryModifiers(sql, { topN: null, distinct: true }))
             .toEqual({ problem: expect.stringMatching(/^DISTINCT in the menu cannot be applied to this query, because /) });
     });
+
+    it('refuses Top N, but not DISTINCT, for a query with OFFSET', () => {
+        const sql = 'SELECT name FROM account ORDER BY name OFFSET 5 ROWS FETCH NEXT 5 ROWS ONLY';
+
+        expect(applyQueryModifiers(sql, { topN: 10, distinct: false })).toEqual({ problem: expect.stringContaining('it contains OFFSET') });
+        expect(applyQueryModifiers(sql, { topN: null, distinct: true })).toEqual({ sql: sql.replace('SELECT', 'SELECT DISTINCT') });
+    });
 });

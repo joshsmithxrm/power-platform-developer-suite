@@ -249,8 +249,8 @@
             "boolean",
             "null"
           ],
-          "description": "Version 1 omission/null preserves. Version 2 omission/null uses explicit PPDS default true; supplied booleans write.",
-          "default": true
+          "description": "Version 1 omission/null preserves. Version 2 omission/null uses explicit PPDS default false; supplied booleans write.",
+          "default": false
         },
         "canUseReadOnlyConnection": {
           "type": [
@@ -555,8 +555,8 @@
             "boolean",
             "null"
           ],
-          "description": "Version 1 omission/null preserves. Version 2 omission/null uses explicit PPDS default true; supplied booleans write.",
-          "default": true
+          "description": "Version 1 omission/null preserves. Version 2 omission/null uses explicit PPDS default false; supplied booleans write.",
+          "default": false
         },
         "canUseReadOnlyConnection": {
           "type": [

@@ -2,7 +2,7 @@
 
 Inspect every workflow, including future jobs, rather than pinning a job count.
 The intentional write/OIDC grants below are also documented in
-docs/CI-PERMISSIONS.md; changing them requires an explicit policy decision.
+docs/maintainers/CI-PERMISSIONS.md; changing them requires an explicit policy decision.
 """
 from __future__ import annotations
 
@@ -35,17 +35,22 @@ WRITE_PERMISSION_REASONS = {
     ("dependabot-label.yml", "label-major-updates", "pull-requests"):
         "Apply labels to Dependabot pull requests.",
     ("publish-nuget.yml", "publish", "id-token"):
-        "Exchange the reviewed component-tag publisher identity for a temporary NuGet key.",
+        "Exchange the release tag's identity for a temporary NuGet key.",
+    ("extension-publish.yml", "publish", "id-token"):
+        "Exchange the release tag's identity for a short-lived Marketplace credential.",
     ("milestone-release-check.yml", "check-milestone-completion", "issues"):
         "Create or update milestone release tracking issues.",
-    ("post-merge-release-check.yml", "extension-corelease-detection", "issues"):
-        "Create or update extension co-release tracking issues.",
     ("full-verification.yml", "report", "issues"): "Report a failed night.",
     ("full-verification.yml", "csharp", "security-events"): "Upload C# results.",
     ("nightly.yml", "full", "issues"): "Delegate nightly issue reporting.",
     ("nightly.yml", "full", "security-events"): "Delegate the C# upload.",
+    ("outside-activity.yml", "report", "issues"):
+        "Report a check for outside activity that could not wake Claude.",
     ("release-cli.yml", "release", "contents"):
         "Publish the CLI GitHub release and assets.",
+    ("website-deploy.yml", "deploy", "pages"): "Publish the documentation site.",
+    ("website-deploy.yml", "deploy", "id-token"):
+        "Prove to GitHub Pages which workflow the site comes from.",
 }
 
 

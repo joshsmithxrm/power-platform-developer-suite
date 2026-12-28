@@ -18,7 +18,7 @@ public static class EnvironmentVariablesCommandGroup
     /// <summary>
     /// Shared environment option for all environment variable commands.
     /// </summary>
-    public static readonly Option<string?> EnvironmentOption = new("--environment", "-e")
+    public static readonly Option<string?> EnvironmentOption = new("--environment", "-e", "-env")
     {
         Description = "Target environment (name, URL, or ID)"
     };
@@ -36,7 +36,6 @@ public static class EnvironmentVariablesCommandGroup
             ExportCommand.Create(),
             UrlCommand.Create()
         };
-        command.Aliases.Add("environmentvariables"); // deprecated pre-#1246 name; see Infrastructure/CommandAliasDeprecation.cs
 
         return command;
     }

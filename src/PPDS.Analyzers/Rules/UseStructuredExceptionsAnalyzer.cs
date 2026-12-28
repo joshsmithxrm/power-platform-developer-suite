@@ -22,7 +22,7 @@ public sealed class UseStructuredExceptionsAnalyzer : DiagnosticAnalyzer
         isEnabledByDefault: true,
         description: "Application Services must throw PpdsException with an ErrorCode " +
                      "instead of raw exceptions. Raw exceptions prevent programmatic error handling. " +
-                     "See Constitution D4.");
+                     "See AGENTS.md.");
 
     public override ImmutableArray<DiagnosticDescriptor> SupportedDiagnostics =>
         ImmutableArray.Create(Rule);

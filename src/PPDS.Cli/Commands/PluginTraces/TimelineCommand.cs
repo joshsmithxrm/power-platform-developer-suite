@@ -23,7 +23,7 @@ public static class TimelineCommand
             Arity = ArgumentArity.ZeroOrOne
         });
 
-        var correlationIdOption = RecordIdValues.Id(new Option<string?>("--correlation-id", "-c")
+        var correlationIdOption = RecordIdValues.Id(new Option<string?>("--correlation-id")
         {
             Description = "Correlation ID to look up directly (use this if you already have the correlation ID)"
         });

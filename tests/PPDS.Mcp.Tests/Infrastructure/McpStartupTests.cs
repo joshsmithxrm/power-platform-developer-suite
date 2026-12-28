@@ -38,13 +38,12 @@ public sealed class McpStartupTests
     }
 
     [Fact]
-    public void Decide_ReadOnly_RunsReadOnly()
+    public void Decide_ReadOnly_StillStarts()
     {
         var startup = McpStartup.Decide(new[] { "--profile", "Prod", "--read-only" }, null, _stdout, _stderr);
 
         startup.ExitCode.Should().BeNull();
-        startup.SessionOptions!.ReadOnly.Should().BeTrue();
-        startup.SessionOptions.Profile.Should().Be("Prod");
+        startup.SessionOptions!.Profile.Should().Be("Prod");
         _stdout.ToString().Should().BeEmpty();
         _stderr.ToString().Should().BeEmpty();
     }
@@ -64,7 +63,6 @@ public sealed class McpStartupTests
 
         startup.ExitCode.Should().BeNull();
         var options = startup.SessionOptions!;
-        options.ReadOnly.Should().BeTrue("writes need --allow-writes (#1786)");
         options.Profile.Should().Be("Dev");
         options.Environment.Should().Be("https://contoso-dev.crm.dynamics.com");
         options.AllowedEnvironments.Should().HaveCount(2);
@@ -89,7 +87,6 @@ public sealed class McpStartupTests
         options.Profile.Should().Be("my-dev-profile");
         options.Environment.Should().Be("https://contoso-dev.crm.dynamics.com");
         options.AllowedEnvironments.Should().Equal("https://contoso-test.crm.dynamics.com");
-        options.ReadOnly.Should().BeTrue();
         _stdout.ToString().Should().BeEmpty();
         _stderr.ToString().Should().BeEmpty();
     }
@@ -100,32 +97,20 @@ public sealed class McpStartupTests
         var startup = McpStartup.Decide(Array.Empty<string>(), null, _stdout, _stderr);
 
         startup.ExitCode.Should().BeNull();
-        startup.SessionOptions!.ReadOnly.Should().BeTrue("the server is read-only unless --allow-writes is given (#1786)");
+        startup.SessionOptions.Should().NotBeNull();
         startup.LogLevel.Should().Be(LogLevel.Warning);
     }
 
-    [Fact]
-    public void Decide_AllowWrites_RunsWritable()
-    {
-        var startup = McpStartup.Decide(new[] { "--profile", "Dev", "--allow-writes" }, null, _stdout, _stderr);
-
-        startup.ExitCode.Should().BeNull();
-        startup.SessionOptions!.ReadOnly.Should().BeFalse();
-        _stdout.ToString().Should().BeEmpty();
-        _stderr.ToString().Should().BeEmpty();
-    }
-
     [Theory]
+    [InlineData("--allow-writes")]
     [InlineData("--allow-writes", "--read-only")]
     [InlineData("--read-only", "--profile", "Dev", "--allow-writes")]
     [InlineData("--allow-writes=true")]
-    [InlineData("--Allow-Writes")]
-    [InlineData("--allowwrites")]
     [InlineData("--allow-writes", "--allow-writes")]
     [InlineData("--profile", "--allow-writes")]
     [InlineData("--environment", "https://org.crm.dynamics.com/--allow-writes")]
     [InlineData("--allow-writes", "--environment", "https://org.crm.dynamics.com/--read-only")]
-    public void Decide_AllowWritesMistakes_ExitWithoutStarting(params string[] args)
+    public void Decide_AllowWrites_ExitsWithoutStarting(params string[] args)
     {
         var startup = McpStartup.Decide(args, null, _stdout, _stderr);
 
@@ -144,6 +129,33 @@ public sealed class McpStartupTests
         startup.SessionOptions.Should().BeNull();
         _stdout.ToString().Should().NotBeNullOrWhiteSpace();
         _stderr.ToString().Should().BeEmpty();
+    }
+
+    /// <summary>The documented check of an installation (#2546).</summary>
+    [Theory]
+    [InlineData("--help")]
+    [InlineData("--profile", "Dev", "--help")]
+    [InlineData("--help", "--bogus")]
+    public void Decide_Help_PrintsTheAcceptedArgumentsToStdoutAndExitsZero(params string[] args)
+    {
+        var startup = McpStartup.Decide(args, null, _stdout, _stderr);
+
+        startup.ExitCode.Should().Be(0);
+        startup.SessionOptions.Should().BeNull();
+        _stdout.ToString().Should().Contain(McpSessionOptions.AcceptedArguments);
+        _stderr.ToString().Should().BeEmpty();
+    }
+
+    [Theory]
+    [InlineData("--Help")]
+    [InlineData("--help=true")]
+    public void Decide_MisspelledHelp_IsRefusedAndNamesTheRightOne(string arg)
+    {
+        var startup = McpStartup.Decide(new[] { arg }, null, _stdout, _stderr);
+
+        startup.ExitCode.Should().Be(McpStartup.InvalidArgumentsExitCode);
+        _stdout.ToString().Should().BeEmpty();
+        _stderr.ToString().Should().Contain("'--help'");
     }
 
     [Theory]

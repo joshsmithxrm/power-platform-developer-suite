@@ -188,4 +188,4 @@ were cleaned up. It is separate from the new public-artifact offline checks.
 A live Timeline round-trip remains untested. The API rollover was a no-op
 because tracked Unshipped entries were empty; the surface summary has only
 the existing Auth baseline and is not a complete cross-library API proof.
-See the [release runbook](https://github.com/joshsmithxrm/power-platform-developer-suite/blob/main/docs/RELEASE.md).
+See the [release runbook](https://github.com/joshsmithxrm/power-platform-developer-suite/blob/main/docs/maintainers/RELEASE.md).

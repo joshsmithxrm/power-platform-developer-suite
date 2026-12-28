@@ -7,7 +7,7 @@ namespace PPDS.Migration.Import.Handlers
     /// Filters activitypointer base type records — always skipped because
     /// concrete activity types (email, task, etc.) are imported directly.
     /// </summary>
-    public class ActivityPointerHandler : IRecordFilter
+    internal class ActivityPointerHandler : IRecordFilter
     {
         /// <inheritdoc />
         public bool CanHandle(string entityLogicalName)

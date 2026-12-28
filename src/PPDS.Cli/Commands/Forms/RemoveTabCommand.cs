@@ -111,11 +111,12 @@ public static class RemoveTabCommand
             }
 
             var request = new RemoveTabRequest(entity, form, tab, solution, publish);
-            await formService.RemoveTabAsync(request, null, cancellationToken);
+            var warnings = new FormWarnings();
+            await formService.RemoveTabAsync(request, warnings, cancellationToken);
 
             if (globalOptions.IsJsonMode)
             {
-                writer.WriteSuccess(new { tab, message = "Tab removed." });
+                writer.WriteSuccess(new { tab, message = "Tab removed.", warnings = warnings.ForJson });
             }
             else
             {

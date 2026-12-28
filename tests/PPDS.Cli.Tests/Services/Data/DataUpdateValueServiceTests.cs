@@ -33,6 +33,11 @@ public sealed class DataUpdateValueServiceTests : IDisposable
         created.IsValidForUpdate = false;
         var id = Identifier("accountid");
         id.IsValidForUpdate = false;
+        // Dataverse gives a customer column its own type, not Lookup.
+        var customer = Lookup("customerid", "account", "contact");
+        typeof(AttributeMetadata).GetProperty("AttributeType")!.SetValue(customer, AttributeTypeCode.Customer);
+        var state = Choice("stateonly", 0, 1);
+        state.IsValidForCreate = false;
         return
         [
             id,
@@ -46,10 +51,12 @@ public sealed class DataUpdateValueServiceTests : IDisposable
             Choice("industrycode", 1, 2, 3),
             Lookup("parentaccountid", "account"),
             Lookup("ownerid", "systemuser", "team"),
+            customer,
             Date("lastcontact", DateTimeBehavior.UserLocal, DateTimeFormat.DateAndTime),
             Date("founded", DateTimeBehavior.DateOnly, DateTimeFormat.DateOnly),
             Identifier("legacyid"),
             created,
+            state,
         ];
     }
 
@@ -83,6 +90,13 @@ public sealed class DataUpdateValueServiceTests : IDisposable
     [InlineData("numberofemployees=42", "numberofemployees=int:42")]
     [InlineData("industrycode=2", "industrycode=option:2")]
     [InlineData("parentaccountid=" + ParentId, "parentaccountid=ref:account:" + ParentId)]
+    // #2640: the table before the GUID, sent as the metadata spells it.
+    [InlineData("ownerid=team:" + ParentId, "ownerid=ref:team:" + ParentId)]
+    [InlineData("ownerid=systemuser:" + ParentId, "ownerid=ref:systemuser:" + ParentId)]
+    [InlineData("customerid=contact:" + ParentId, "customerid=ref:contact:" + ParentId)]
+    [InlineData("CustomerId=Contact:{" + ParentId + "}", "customerid=ref:contact:" + ParentId)]
+    [InlineData("parentaccountid=account:" + ParentId, "parentaccountid=ref:account:" + ParentId)]
+    [InlineData("customerid=null", "customerid=null")]
     [InlineData("donotemail=true", "donotemail=bool:True")]
     [InlineData("lastcontact=2024-01-15T09:30:00+01:00", "lastcontact=date:2024-01-15T08:30:00:Utc")]
     [InlineData("founded=2024-01-15", "founded=date:2024-01-15T00:00:00:Unspecified")]
@@ -122,7 +136,15 @@ public sealed class DataUpdateValueServiceTests : IDisposable
     [InlineData("numberofemployees=1.5", "Column 'numberofemployees'")]
     [InlineData("industrycode=9", "Column 'industrycode'")]
     [InlineData("parentaccountid=Contoso", "Column 'parentaccountid'")]
-    [InlineData("ownerid=" + ParentId, "Column 'ownerid'")]
+    [InlineData("ownerid=" + ParentId, "Column 'ownerid': --set pair 1: The lookup can point to several tables (systemuser, team) and a GUID does not say which. Write the table and a colon before the GUID: ownerid=systemuser:<GUID>.")]
+    [InlineData("customerid=" + ParentId, "customerid=account:<GUID>.")]
+    [InlineData("ownerid=account:" + ParentId, "is not one it can point to (systemuser, team)")]
+    [InlineData("ownerid=:" + ParentId, "is not one it can point to (systemuser, team)")]
+    [InlineData("ownerid=team :" + ParentId, "is not one it can point to (systemuser, team)")]
+    [InlineData("parentaccountid=contact:" + ParentId, "is not one it can point to (account)")]
+    [InlineData("ownerid=team:Sales", "Column 'ownerid': --set pair 1: A lookup column takes the GUID")]
+    [InlineData("ownerid=team:systemuser:" + ParentId, "A lookup column takes the GUID")]
+    [InlineData("ownerid=team:00000000-0000-0000-0000-000000000000", "A lookup column takes the GUID")]
     [InlineData("parentaccountid=+ccccccc-0000-0000-0000-000000000001", "Column 'parentaccountid'")]
     [InlineData("donotemail=ja", "Column 'donotemail'")]
     [InlineData("lastcontact=2024-01-15", "Column 'lastcontact'")]
@@ -397,15 +419,16 @@ public sealed class DataUpdateValueServiceTests : IDisposable
 
     [Theory]
     [InlineData("parentaccountid", """{"entity":"account","matchBy":"field","keyField":"name"}""", "lookup.matchBy is not 'guid'")]
-    [InlineData("parentaccountid", """{"entity":"contact","matchBy":"guid"}""", "is not the only table 'parentaccountid' points to (account)")]
-    [InlineData("ownerid", """{"entity":"team","matchBy":"guid"}""", "is not the only table 'ownerid' points to (systemuser, team)")]
+    [InlineData("parentaccountid", """{"entity":"contact","matchBy":"guid"}""", "is not one 'parentaccountid' points to (account); set lookup.entity to one of them.")]
+    [InlineData("ownerid", """{"entity":"account","matchBy":"guid"}""", "is not one 'ownerid' points to (systemuser, team)")]
+    [InlineData("ownerid", """{"entity":"","matchBy":"guid"}""", "Name the table in a mapping file (lookup.entity).")]
     [InlineData("name", """{"entity":"account","matchBy":"guid"}""", "'name' is not a lookup column")]
     public async Task A_mapping_lookup_the_update_cannot_honour_is_refused_and_not_ignored(string column, string lookup, string expected)
     {
         // The cell is a value the column would otherwise take, so only the mapping can be the reason.
         var path = File($"accountid,{column}\n{RecordId},{ParentId}\n");
         var outcome = await FileOutcomeAsync(path, Mapping($$"""{"columns":{"{{column}}":{"field":"{{column}}","lookup":{{lookup}} } } }"""));
-        Assert.StartsWith($"refused: Column '{column}': ", outcome);
+        Assert.Matches($"^refused: (Row 1, c|C)olumn '{column}': ", outcome);
         Assert.Contains(expected, outcome, StringComparison.Ordinal);
     }
 
@@ -417,6 +440,43 @@ public sealed class DataUpdateValueServiceTests : IDisposable
         var path = File($"accountid,parentaccountid\n{RecordId},{ParentId}\n");
         var mapping = Mapping($$"""{"columns":{"parentaccountid":{"field":"parentaccountid","lookup":{{lookup}} } } }""");
         Assert.Equal($"{RecordId}: parentaccountid=ref:account:{ParentId}", await FileOutcomeAsync(path, mapping));
+    }
+
+    [Theory]
+    [InlineData("ownerid", "team")]
+    [InlineData("customerid", "contact")]
+    public async Task A_mapping_names_the_table_of_a_lookup_to_several_tables(string column, string table)
+    {
+        // #2640. Header, column and table are matched ignoring case, and sent as the metadata spells them.
+        var path = File($"accountid,Who\n{RecordId},{ParentId}\n{OtherId},\n");
+        var mapping = Mapping($$"""{"columns":{"who":{"field":"{{column.ToUpperInvariant()}}","lookup":{"entity":"{{table.ToUpperInvariant()}}","matchBy":"guid"} } } }""");
+        Assert.Equal($"{RecordId}: {column}=ref:{table}:{ParentId} | {OtherId}: {column}=null", await FileOutcomeAsync(path, mapping));
+    }
+
+    [Theory]
+    [InlineData(ParentId, "Name the table in a mapping file (lookup.entity).")]
+    // Only --set takes the table in the value: a file has one form, the one data load reads.
+    [InlineData("team:" + ParentId, "Name the table in a mapping file (lookup.entity).")]
+    public async Task A_file_without_the_table_is_refused_and_says_how_to_name_it(string cell, string expected)
+    {
+        var outcome = await FileOutcomeAsync(File($"accountid,ownerid\n{RecordId},{cell}\n"));
+        Assert.StartsWith("refused: Row 1, column 'ownerid': The lookup can point to several tables (systemuser, team)", outcome);
+        Assert.Contains(expected, outcome, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_new_record_takes_the_columns_that_can_be_set_on_creation()
+    {
+        // #2645: createdon and the id cannot be updated but can be created; for stateonly it is the other way round.
+        var values = await Service().ConvertNewRecordValuesAsync(
+            Table, $"Name=\"Smith, Jr\",AccountId={RecordId},createdon=2024-01-15T09:30:00Z,customerid=account:{ParentId}");
+        Assert.Equal(
+            $"accountid=guid:{RecordId}, createdon=date:2024-01-15T09:30:00:Utc, customerid=ref:account:{ParentId}, name=text:Smith, Jr",
+            DescribeValues(values));
+
+        var refusal = await Assert.ThrowsAsync<DataValuesRefusedException>(() => Service().ConvertNewRecordValuesAsync(Table, "stateonly=1"));
+        Assert.Contains("'stateonly' cannot be set when a record is created.", refusal.UserMessage, StringComparison.Ordinal);
+        Assert.Equal("stateonly=option:1", await SetOutcomeAsync("stateonly=1"));
     }
 
     [Fact]

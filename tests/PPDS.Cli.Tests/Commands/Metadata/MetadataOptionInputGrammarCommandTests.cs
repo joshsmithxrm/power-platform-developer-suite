@@ -21,8 +21,6 @@ public sealed class MetadataOptionInputGrammarCommandTests
 
     [Theory]
     [InlineData("attribute")]
-    [InlineData("column")]
-    [Trait("AC", "AC-137")]
     public async Task LegacyOptions_BareLabelsBecomeLabelOnlyOptions(string group)
     {
         var run = await RunCreate(group, ["--options", "Draft,Final"]);
@@ -34,8 +32,6 @@ public sealed class MetadataOptionInputGrammarCommandTests
 
     [Theory]
     [InlineData("attribute")]
-    [InlineData("column")]
-    [Trait("AC", "AC-137")]
     public async Task LegacyOptions_MixedEntriesKeepExplicitZeroAndOrder(string group)
     {
         var run = await RunCreate(group, ["--options", "Zero=0,Auto,Fixed=718980005"]);
@@ -49,23 +45,20 @@ public sealed class MetadataOptionInputGrammarCommandTests
 
     [Theory]
     [InlineData("attribute", "Good=1,Bad=abc")]
-    [InlineData("column", "Good=1,Bad=abc")]
     [InlineData("attribute", "=5")]
-    [InlineData("column", "Broken=")]
-    [Trait("AC", "AC-137")]
+    [InlineData("attribute", "Broken=")]
     public async Task LegacyOptions_MalformedEntryIsRejectedNotDropped(string group, string raw)
     {
         var run = await RunCreate(group, ["--options", raw]);
-        Assert.Equal(PPDS.Cli.Infrastructure.Errors.ExitCodes.ValidationError, run.Exit);
+        Assert.Equal(PPDS.Cli.Infrastructure.Errors.ExitCodes.InvalidArguments, run.Exit);
         Assert.Null(run.Request); // the service is never called
-        Assert.Equal("INVALID_CONSTRAINT", run.ErrorCode);
+        Assert.Equal("Validation.InvalidValue", run.ErrorCode);
     }
 
     [Theory]
     [InlineData("--option", "A", "--options", "B")]
     [InlineData("--option", "A", "--options-file", "FILE")]
     [InlineData("--options", "B", "--options-file", "FILE")]
-    [Trait("AC", "AC-137")]
     public async Task ConflictingLocalOptionInputs_AreRejected(string first, string firstValue, string second, string secondValue)
     {
         var file = Path.Combine(Path.GetTempPath(), "ppds-options-" + Guid.NewGuid().ToString("N") + ".json");
@@ -74,9 +67,9 @@ public sealed class MetadataOptionInputGrammarCommandTests
         {
             string Resolve(string v) => v == "FILE" ? file : v;
             var run = await RunCreate("attribute", [first, Resolve(firstValue), second, Resolve(secondValue)]);
-            Assert.Equal(PPDS.Cli.Infrastructure.Errors.ExitCodes.ValidationError, run.Exit);
+            Assert.Equal(PPDS.Cli.Infrastructure.Errors.ExitCodes.InvalidArguments, run.Exit);
             Assert.Null(run.Request);
-            Assert.Equal("INVALID_CONSTRAINT", run.ErrorCode);
+            Assert.Equal("Validation.InvalidValue", run.ErrorCode);
             Assert.Contains(first, run.ErrorMessage);
             Assert.Contains(second, run.ErrorMessage);
         }
@@ -87,7 +80,6 @@ public sealed class MetadataOptionInputGrammarCommandTests
     [InlineData(null, "unallocated; Dataverse assigns the value on write")]
     [InlineData("0", "requested-only; SDK assignment occurs on write")]
     [InlineData("718980003", "requested-only; SDK assignment occurs on write")]
-    [Trait("AC", "AC-138")]
     public async Task AddOptionDryRun_OmittedValueIsReportedAsUnallocated(string? value, string allocation)
     {
         var service = new Mock<IMetadataAuthoringService>(MockBehavior.Strict);
@@ -110,21 +102,17 @@ public sealed class MetadataOptionInputGrammarCommandTests
 
     [Theory]
     [InlineData("attribute", "--choice")]
-    [InlineData("column", "--option-set-name")]
-    [Trait("AC", "AC-137")]
     public async Task GlobalChoiceWithLegacyOptions_IsRejected(string group, string flag)
     {
         var run = await RunCreate(group, [flag, "new_global", "--options", "A,B"]);
-        Assert.Equal(PPDS.Cli.Infrastructure.Errors.ExitCodes.ValidationError, run.Exit);
+        Assert.Equal(PPDS.Cli.Infrastructure.Errors.ExitCodes.InvalidArguments, run.Exit);
         Assert.Null(run.Request);
-        Assert.Equal("INVALID_CONSTRAINT", run.ErrorCode);
+        Assert.Equal("Validation.InvalidValue", run.ErrorCode);
         Assert.Contains("--options", run.ErrorMessage);
     }
 
     [Theory]
     [InlineData("attribute")]
-    [InlineData("column")]
-    [Trait("AC", "AC-137")]
     public async Task StrayLegacyOptions_OnNonChoiceColumn_BehaveAsBefore(string group)
     {
         // Previously a malformed or bare-label --options on a String column was ignored; it still is.
@@ -135,19 +123,25 @@ public sealed class MetadataOptionInputGrammarCommandTests
     }
 
     [Theory]
-    [InlineData("column", "--option-set-name")]
     [InlineData("attribute", "--choice")]
-    [Trait("AC", "AC-137")]
-    public async Task GlobalChoiceWithLegacyOptions_OnNonChoiceColumn_IsNotNewlyRejected(string group, string flag)
+    public async Task GlobalChoiceWithLegacyOptions_OnNonChoiceColumn_IsRejectedToo(string group, string flag)
     {
-        // column create: as before (both inputs ignored for a String column). attribute create already rejected
-        // --choice with local options for every type before #1530, and still does.
+        // attribute create already rejected --choice with local options for every type before #1530, and still does.
         var run = await RunCreate(group, [flag, "new_global", "--options", "A=1"], type: "String");
-        if (group == "column") Assert.Equal(0, run.Exit);
-        else Assert.Equal("INVALID_CONSTRAINT", run.ErrorCode);
+        Assert.Equal("Validation.InvalidValue", run.ErrorCode);
     }
+
     [Fact]
-    [Trait("AC", "AC-137")]
+    public async Task ABlankGlobalChoice_CountsAsNotGiven()
+    {
+        var run = await RunCreate("attribute", ["--choice", "  ", "--option", "A:1"]);
+
+        Assert.Equal(0, run.Exit);
+        Assert.Null(run.Request!.OptionSetName);
+        Assert.Equal(new[] { "A" }, run.Request.Options!.Select(o => o.Label));
+    }
+
+    [Fact]
     public async Task StrayConflictingInputs_OnNonChoiceColumn_BehaveAsBefore()
     {
         var run = await RunCreate("attribute", ["--option", "A", "--options", "B=2"], type: "String");
@@ -183,7 +177,7 @@ public sealed class MetadataOptionInputGrammarCommandTests
     private static async Task<(int Exit, string Stdout)> Invoke(IMetadataAuthoringService service, string[] args)
     {
         Task<ServiceProvider> Provider(CancellationToken _) =>
-            Task.FromResult(new ServiceCollection().AddSingleton(service).BuildServiceProvider());
+            Task.FromResult(new ServiceCollection().AddEnvironmentConfirmation().AddSingleton(service).BuildServiceProvider());
         using var stdout = new StringWriter(); using var stderr = new StringWriter();
         var oldOut = Console.Out; var oldError = Console.Error;
         try

@@ -2,6 +2,8 @@ import * as vscode from 'vscode';
 import { CancellationTokenSource } from 'vscode-jsonrpc/node';
 
 import type { DaemonClient } from '../daemonClient.js';
+import { describeWriteError, sendWrite } from '../utils/confirmedWrite.js';
+import type { SyncStatisticsDto } from '../types.js';
 import { handleAuthError } from '../utils/errorUtils.js';
 import { buildMakerUrl } from '../commands/browserCommands.js';
 
@@ -159,10 +161,14 @@ export class EnvironmentVariablesPanel extends WebviewPanelBase<EnvironmentVaria
             this.solutionFilter ? { environmentUrl: this.environmentUrl, solutionId: this.solutionFilter } : null);
     }
 
-    protected override async onEnvironmentChanged(): Promise<void> {
-        // Reset solution filter on environment change
+    protected override showLoading(): void {
+        // The chosen solution belongs to the previous environment.
         this.solutionFilter = null;
         this.rememberSolution();
+        super.showLoading();
+    }
+
+    protected override async onEnvironmentChanged(): Promise<void> {
         void this.loadSolutionList();
         await this.loadEnvironmentVariables();
     }
@@ -260,13 +266,19 @@ export class EnvironmentVariablesPanel extends WebviewPanelBase<EnvironmentVaria
     }
 
     private async saveEnvironmentVariable(schemaName: string, value: string): Promise<void> {
+        const target = this.writeTarget();
         try {
-            const result = await this.daemon.environmentVariablesSet(schemaName, value, this.environmentUrl, this.profileName);
-            this.postMessage({ command: 'variableSaved', schemaName, success: result.success });
+            const result = await sendWrite(target, `Change the value of ${schemaName}?`, 'Change',
+                confirm => this.daemon.environmentVariablesSet(schemaName, value, target.environmentUrl, target.profileName, confirm));
+            if (result === 'cancelled') return; // The edit dialog stays open with the new value.
+            if (!result.success) throw new Error('it was not found. It may have been deleted.');
+            if (this.movedFrom(target, `Saved ${schemaName}`)) return;
+            this.postMessage({ command: 'variableSaved', schemaName });
             await this.loadEnvironmentVariables();
         } catch (error) {
-            const msg = error instanceof Error ? error.message : String(error);
-            this.postMessage({ command: 'error', message: `Failed to save variable: ${msg}` });
+            const msg = describeWriteError(error);
+            if (this.movedFrom(target, `Failed to save ${schemaName}: ${msg}`, true)) return;
+            this.postMessage({ command: 'variableNotSaved', schemaName, message: `Failed to save ${schemaName}: ${msg}` });
         }
     }
 
@@ -305,7 +317,11 @@ export class EnvironmentVariablesPanel extends WebviewPanelBase<EnvironmentVaria
     }
 
     private async syncDeploymentSettings(): Promise<void> {
-        if (!this.solutionFilter) {
+        const counts = (c: SyncStatisticsDto): string => `+${c.added} -${c.removed} =${c.preserved}`;
+        // The user can pick another environment before the file is chosen. The sync is for the one it was started on.
+        const { solutionFilter, environmentUrl, profileName } = this;
+        const environment = this.environmentDisplayName ?? environmentUrl;
+        if (!solutionFilter) {
             vscode.window.showWarningMessage('Please select a solution before syncing deployment settings.');
             return;
         }
@@ -326,17 +342,17 @@ export class EnvironmentVariablesPanel extends WebviewPanelBase<EnvironmentVaria
             const result = await vscode.window.withProgress(
                 {
                     location: vscode.ProgressLocation.Notification,
-                    title: 'Syncing deployment settings…',
+                    title: `Syncing deployment settings of ${environment}…`,
                     cancellable: true,
                 },
                 async (_progress, progressToken) => {
                     const tokenDisposable = progressToken.onCancellationRequested(() => cts.cancel());
                     try {
                         return await this.daemon.environmentVariablesSyncDeploymentSettings(
-                            this.solutionFilter!,
+                            solutionFilter,
                             uri.fsPath,
-                            this.environmentUrl,
-                            this.profileName,
+                            environmentUrl,
+                            profileName,
                             cts.token,
                         );
                     } finally {
@@ -346,18 +362,16 @@ export class EnvironmentVariablesPanel extends WebviewPanelBase<EnvironmentVaria
             );
 
             this.postMessage({
-                command: 'deploymentSettingsSynced',
-                filePath: result.filePath,
-                envVars: result.environmentVariables,
-                connectionRefs: result.connectionReferences,
+                command: 'syncEnded',
+                text: `Sync of ${environment} complete.  Env vars: ${counts(result.environmentVariables)}  Connection refs: ${counts(result.connectionReferences)}`,
             });
         } catch (error) {
             if (cts.token.isCancellationRequested) {
-                this.postMessage({ command: 'error', message: 'Sync cancelled — the operation timed out or was cancelled by the user.' });
+                this.postMessage({ command: 'syncEnded', text: `Sync of ${environment} cancelled: it timed out or you cancelled it.` });
                 return;
             }
             const msg = error instanceof Error ? error.message : String(error);
-            this.postMessage({ command: 'error', message: `Sync failed: ${msg}` });
+            this.postMessage({ command: 'syncEnded', text: `Sync of ${environment} failed: ${msg}` });
         } finally {
             clearTimeout(timeout);
             cts.dispose();

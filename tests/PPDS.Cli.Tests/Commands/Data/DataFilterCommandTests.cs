@@ -86,7 +86,7 @@ public class DataFilterCommandTests
         var command = name == "delete" ? DeleteCommand.Create() : UpdateCommand.Create();
 
         command.Options.Single(o => o.Name == "--force").Description
-            .Should().Contain("not compared with an earlier --dry-run").And.Contain("--file");
+            .Should().Contain("Nothing is compared with an earlier --dry-run").And.Contain("--reviewed");
     }
 
     [Fact]

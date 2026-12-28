@@ -82,10 +82,12 @@ public interface IProfileService
         CancellationToken cancellationToken = default);
 
     /// <summary>
-    /// Clears all profiles and stored credentials.
+    /// Removes all profiles, the saved sign-in tokens and the stored credentials, also when no profile is left. A store that
+    /// cannot be cleared does not keep the others from being cleared.
     /// </summary>
     /// <param name="cancellationToken">Cancellation token.</param>
-    Task ClearAllAsync(CancellationToken cancellationToken = default);
+    /// <returns>What was there, and what could not be removed.</returns>
+    Task<ClearAllResult> ClearAllAsync(CancellationToken cancellationToken = default);
 
     /// <summary>
     /// Sets the environment for a profile directly (without re-resolving).
@@ -204,6 +206,9 @@ public sealed record ProfileSummary
     /// </summary>
     internal string? ProfileFingerprint { get; init; }
 
+    /// <summary>The profile's <see cref="RpcProfileIdentity"/>, for the daemon's answers (null for a summary not made from a profile).</summary>
+    internal string? ProfileIdentity { get; init; }
+
     /// <summary>
     /// Hashes the index, the name, the creation time and every sign-in identity field of a profile, so that two profiles
     /// have the same value only when all of these are equal. The hash does not reveal the account fields.
@@ -240,7 +245,8 @@ public sealed record ProfileSummary
             EnvironmentUrl = profile.Environment?.Url,
             CreatedAt = profile.CreatedAt,
             LastUsedAt = profile.LastUsedAt,
-            ProfileFingerprint = Fingerprint(profile)
+            ProfileFingerprint = Fingerprint(profile),
+            ProfileIdentity = RpcProfileIdentity.Create(profile)
         };
     }
 }

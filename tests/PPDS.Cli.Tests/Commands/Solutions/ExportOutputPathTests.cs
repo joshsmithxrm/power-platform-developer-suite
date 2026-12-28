@@ -41,7 +41,7 @@ public sealed class ExportOutputPathTests : IDisposable
     {
         var exit = await RunAsync(OutsidePath);
 
-        Assert.Equal(ExitCodes.ValidationError, exit);
+        Assert.Equal(ExitCodes.InvalidArguments, exit);
         Assert.Contains("resolves outside the current working directory", _error.ToString());
     }
 
@@ -50,7 +50,7 @@ public sealed class ExportOutputPathTests : IDisposable
     {
         var exit = await RunAsync(OutsidePath, "--allow-outside-workspace");
 
-        Assert.Equal(ExitCodes.AuthError, exit);
+        Assert.Equal(ExitCodes.NotFoundError, exit);
         Assert.DoesNotContain("resolves outside", _error.ToString());
     }
 

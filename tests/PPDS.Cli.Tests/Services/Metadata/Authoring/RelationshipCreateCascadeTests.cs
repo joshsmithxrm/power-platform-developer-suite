@@ -198,7 +198,7 @@ public sealed class RelationshipCreateCascadeTests
         var connected = false;
         var (exit, _, error) = await RunAsync(option, () => connected = true);
 
-        Assert.Equal(ExitCodes.ValidationError, exit);
+        Assert.Equal(ExitCodes.InvalidArguments, exit);
         Assert.Contains("Valid values:", error);
         Assert.False(connected);
         Assert.Empty(_client.Invocations);
@@ -209,7 +209,7 @@ public sealed class RelationshipCreateCascadeTests
         var command = MetadataCommandGroup.Create(_ =>
         {
             onConnect?.Invoke();
-            return Task.FromResult(new ServiceCollection().AddSingleton<IMetadataAuthoringService>(_service)
+            return Task.FromResult(new ServiceCollection().AddEnvironmentConfirmation().AddSingleton<IMetadataAuthoringService>(_service)
                 .AddSingleton(new ResolvedConnectionInfo { Profile = new AuthProfile { Name = "synthetic-only" }, EnvironmentUrl = "https://fixture.example.test" })
                 .BuildServiceProvider());
         });

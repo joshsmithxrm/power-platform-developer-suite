@@ -22,12 +22,12 @@ public static class RelatedCommand
             Arity = ArgumentArity.ZeroOrOne
         });
 
-        var correlationIdOption = RecordIdValues.Id(new Option<string?>("--correlation-id", "-c")
+        var correlationIdOption = RecordIdValues.Id(new Option<string?>("--correlation-id")
         {
             Description = "The correlation ID to look up (alternative to trace-id)"
         });
 
-        var topOption = new Option<int>("--top", "-n")
+        var topOption = new Option<int>("--top")
         {
             Description = "Maximum number of results to return",
             DefaultValueFactory = _ => 1000

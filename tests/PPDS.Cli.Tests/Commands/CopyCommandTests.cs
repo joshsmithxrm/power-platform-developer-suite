@@ -102,7 +102,6 @@ public class CopyCommandTests : IDisposable
         var option = _command.Options.FirstOrDefault(o => o.Name == "--schema");
         Assert.NotNull(option);
         Assert.True(option.Required);
-        Assert.Contains("-s", option.Aliases);
     }
 
     [Fact]
@@ -184,7 +183,6 @@ public class CopyCommandTests : IDisposable
         var option = _command.Options.FirstOrDefault(o => o.Name == "--user-mapping");
         Assert.NotNull(option);
         Assert.False(option.Required);
-        Assert.Contains("-u", option.Aliases);
     }
 
     [Fact]
@@ -211,11 +209,11 @@ public class CopyCommandTests : IDisposable
             _command.Options.FirstOrDefault(o => o.Name == "--skip-unresolved-lookups"));
         const string required = "--source-env https://dev.crm.dynamics.com --target-env https://qa.crm.dynamics.com";
 
-        var withoutFlag = _command.Parse($"-s \"{_tempSchemaFile}\" {required}");
+        var withoutFlag = _command.Parse($"--schema \"{_tempSchemaFile}\" {required}");
         Assert.Empty(withoutFlag.Errors);
         Assert.False(withoutFlag.GetValue(option));
 
-        var withFlag = _command.Parse($"-s \"{_tempSchemaFile}\" {required} --skip-unresolved-lookups");
+        var withFlag = _command.Parse($"--schema \"{_tempSchemaFile}\" {required} --skip-unresolved-lookups");
         Assert.Empty(withFlag.Errors);
         Assert.True(withFlag.GetValue(option));
     }
@@ -234,7 +232,7 @@ public class CopyCommandTests : IDisposable
     [Fact]
     public void Parse_WithShortAliases_Succeeds()
     {
-        var result = _command.Parse($"-s \"{_tempSchemaFile}\" --source-env https://dev.crm.dynamics.com --target-env https://qa.crm.dynamics.com");
+        var result = _command.Parse($"--schema \"{_tempSchemaFile}\" --source-env https://dev.crm.dynamics.com --target-env https://qa.crm.dynamics.com");
         Assert.Empty(result.Errors);
     }
 
@@ -248,35 +246,35 @@ public class CopyCommandTests : IDisposable
     [Fact]
     public void Parse_MissingSourceEnv_HasError()
     {
-        var result = _command.Parse($"-s \"{_tempSchemaFile}\" --target-env https://qa.crm.dynamics.com");
+        var result = _command.Parse($"--schema \"{_tempSchemaFile}\" --target-env https://qa.crm.dynamics.com");
         Assert.NotEmpty(result.Errors);
     }
 
     [Fact]
     public void Parse_MissingTargetEnv_HasError()
     {
-        var result = _command.Parse($"-s \"{_tempSchemaFile}\" --source-env https://dev.crm.dynamics.com");
+        var result = _command.Parse($"--schema \"{_tempSchemaFile}\" --source-env https://dev.crm.dynamics.com");
         Assert.NotEmpty(result.Errors);
     }
 
     [Fact]
     public void Parse_WithOptionalTempDir_Succeeds()
     {
-        var result = _command.Parse($"-s \"{_tempSchemaFile}\" --source-env https://dev.crm.dynamics.com --target-env https://qa.crm.dynamics.com --temp-dir \"{Path.GetTempPath()}\"");
+        var result = _command.Parse($"--schema \"{_tempSchemaFile}\" --source-env https://dev.crm.dynamics.com --target-env https://qa.crm.dynamics.com --temp-dir \"{Path.GetTempPath()}\"");
         Assert.Empty(result.Errors);
     }
 
     [Fact]
     public void Parse_WithOptionalVerbose_Succeeds()
     {
-        var result = _command.Parse($"-s \"{_tempSchemaFile}\" --source-env https://dev.crm.dynamics.com --target-env https://qa.crm.dynamics.com --verbose");
+        var result = _command.Parse($"--schema \"{_tempSchemaFile}\" --source-env https://dev.crm.dynamics.com --target-env https://qa.crm.dynamics.com --verbose");
         Assert.Empty(result.Errors);
     }
 
     [Fact]
     public void Parse_WithOptionalVerboseShortAlias_Succeeds()
     {
-        var result = _command.Parse($"-s \"{_tempSchemaFile}\" --source-env https://dev.crm.dynamics.com --target-env https://qa.crm.dynamics.com -v");
+        var result = _command.Parse($"--schema \"{_tempSchemaFile}\" --source-env https://dev.crm.dynamics.com --target-env https://qa.crm.dynamics.com -v");
         Assert.Empty(result.Errors);
     }
 
@@ -286,91 +284,91 @@ public class CopyCommandTests : IDisposable
     [InlineData("all")]
     public void Parse_WithBypassPlugins_ValidValues_Succeeds(string value)
     {
-        var result = _command.Parse($"-s \"{_tempSchemaFile}\" --source-env https://dev.crm.dynamics.com --target-env https://qa.crm.dynamics.com --bypass-plugins {value}");
+        var result = _command.Parse($"--schema \"{_tempSchemaFile}\" --source-env https://dev.crm.dynamics.com --target-env https://qa.crm.dynamics.com --bypass-plugins {value}");
         Assert.Empty(result.Errors);
     }
 
     [Fact]
     public void Parse_WithBypassPlugins_InvalidValue_HasError()
     {
-        var result = _command.Parse($"-s \"{_tempSchemaFile}\" --source-env https://dev.crm.dynamics.com --target-env https://qa.crm.dynamics.com --bypass-plugins invalid");
+        var result = _command.Parse($"--schema \"{_tempSchemaFile}\" --source-env https://dev.crm.dynamics.com --target-env https://qa.crm.dynamics.com --bypass-plugins invalid");
         Assert.NotEmpty(result.Errors);
     }
 
     [Fact]
     public void Parse_WithOptionalBypassFlows_Succeeds()
     {
-        var result = _command.Parse($"-s \"{_tempSchemaFile}\" --source-env https://dev.crm.dynamics.com --target-env https://qa.crm.dynamics.com --bypass-flows");
+        var result = _command.Parse($"--schema \"{_tempSchemaFile}\" --source-env https://dev.crm.dynamics.com --target-env https://qa.crm.dynamics.com --bypass-flows");
         Assert.Empty(result.Errors);
     }
 
     [Fact]
     public void Parse_WithAllBypassOptions_Succeeds()
     {
-        var result = _command.Parse($"-s \"{_tempSchemaFile}\" --source-env https://dev.crm.dynamics.com --target-env https://qa.crm.dynamics.com --bypass-plugins all --bypass-flows");
+        var result = _command.Parse($"--schema \"{_tempSchemaFile}\" --source-env https://dev.crm.dynamics.com --target-env https://qa.crm.dynamics.com --bypass-plugins all --bypass-flows");
         Assert.Empty(result.Errors);
     }
 
     [Fact]
     public void Parse_WithOptionalJson_Succeeds()
     {
-        var result = _command.Parse($"-s \"{_tempSchemaFile}\" --source-env https://dev.crm.dynamics.com --target-env https://qa.crm.dynamics.com --output-format Json");
+        var result = _command.Parse($"--schema \"{_tempSchemaFile}\" --source-env https://dev.crm.dynamics.com --target-env https://qa.crm.dynamics.com --output-format Json");
         Assert.Empty(result.Errors);
     }
 
     [Fact]
     public void Parse_WithOptionalDebug_Succeeds()
     {
-        var result = _command.Parse($"-s \"{_tempSchemaFile}\" --source-env https://dev.crm.dynamics.com --target-env https://qa.crm.dynamics.com --debug");
+        var result = _command.Parse($"--schema \"{_tempSchemaFile}\" --source-env https://dev.crm.dynamics.com --target-env https://qa.crm.dynamics.com --debug");
         Assert.Empty(result.Errors);
     }
 
     [Fact]
     public void Parse_WithOptionalStripOwnerFields_Succeeds()
     {
-        var result = _command.Parse($"-s \"{_tempSchemaFile}\" --source-env https://dev.crm.dynamics.com --target-env https://qa.crm.dynamics.com --strip-owner-fields");
+        var result = _command.Parse($"--schema \"{_tempSchemaFile}\" --source-env https://dev.crm.dynamics.com --target-env https://qa.crm.dynamics.com --strip-owner-fields");
         Assert.Empty(result.Errors);
     }
 
     [Fact]
     public void Parse_WithOptionalContinueOnError_Succeeds()
     {
-        var result = _command.Parse($"-s \"{_tempSchemaFile}\" --source-env https://dev.crm.dynamics.com --target-env https://qa.crm.dynamics.com --continue-on-error");
+        var result = _command.Parse($"--schema \"{_tempSchemaFile}\" --source-env https://dev.crm.dynamics.com --target-env https://qa.crm.dynamics.com --continue-on-error");
         Assert.Empty(result.Errors);
     }
 
     [Fact]
     public void Parse_WithOptionalContinueOnErrorFalse_Succeeds()
     {
-        var result = _command.Parse($"-s \"{_tempSchemaFile}\" --source-env https://dev.crm.dynamics.com --target-env https://qa.crm.dynamics.com --continue-on-error false");
+        var result = _command.Parse($"--schema \"{_tempSchemaFile}\" --source-env https://dev.crm.dynamics.com --target-env https://qa.crm.dynamics.com --continue-on-error false");
         Assert.Empty(result.Errors);
     }
 
     [Fact]
     public void Parse_WithOptionalSkipMissingColumns_Succeeds()
     {
-        var result = _command.Parse($"-s \"{_tempSchemaFile}\" --source-env https://dev.crm.dynamics.com --target-env https://qa.crm.dynamics.com --skip-missing-columns");
+        var result = _command.Parse($"--schema \"{_tempSchemaFile}\" --source-env https://dev.crm.dynamics.com --target-env https://qa.crm.dynamics.com --skip-missing-columns");
         Assert.Empty(result.Errors);
     }
 
     [Fact]
     public void Parse_WithUserMappingValidFile_Succeeds()
     {
-        var result = _command.Parse($"-s \"{_tempSchemaFile}\" --source-env https://dev.crm.dynamics.com --target-env https://qa.crm.dynamics.com --user-mapping \"{_tempUserMappingFile}\"");
+        var result = _command.Parse($"--schema \"{_tempSchemaFile}\" --source-env https://dev.crm.dynamics.com --target-env https://qa.crm.dynamics.com --user-mapping \"{_tempUserMappingFile}\"");
         Assert.Empty(result.Errors);
     }
 
     [Fact]
     public void Parse_WithUserMappingShortAlias_Succeeds()
     {
-        var result = _command.Parse($"-s \"{_tempSchemaFile}\" --source-env https://dev.crm.dynamics.com --target-env https://qa.crm.dynamics.com -u \"{_tempUserMappingFile}\"");
+        var result = _command.Parse($"--schema \"{_tempSchemaFile}\" --source-env https://dev.crm.dynamics.com --target-env https://qa.crm.dynamics.com --user-mapping \"{_tempUserMappingFile}\"");
         Assert.Empty(result.Errors);
     }
 
     [Fact]
     public void Parse_WithUserMappingNonExistentFile_HasError()
     {
-        var result = _command.Parse($"-s \"{_tempSchemaFile}\" --source-env https://dev.crm.dynamics.com --target-env https://qa.crm.dynamics.com --user-mapping \"C:\\nonexistent\\mapping.xml\"");
+        var result = _command.Parse($"--schema \"{_tempSchemaFile}\" --source-env https://dev.crm.dynamics.com --target-env https://qa.crm.dynamics.com --user-mapping \"C:\\nonexistent\\mapping.xml\"");
         Assert.NotEmpty(result.Errors);
     }
 
@@ -378,7 +376,7 @@ public class CopyCommandTests : IDisposable
     public void Parse_WithAllOwnershipOptions_Succeeds()
     {
         // Test combining strip-owner-fields with other options
-        var result = _command.Parse($"-s \"{_tempSchemaFile}\" --source-env https://dev.crm.dynamics.com --target-env https://qa.crm.dynamics.com --strip-owner-fields --continue-on-error --skip-missing-columns");
+        var result = _command.Parse($"--schema \"{_tempSchemaFile}\" --source-env https://dev.crm.dynamics.com --target-env https://qa.crm.dynamics.com --strip-owner-fields --continue-on-error --skip-missing-columns");
         Assert.Empty(result.Errors);
     }
 
