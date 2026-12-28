@@ -26,7 +26,7 @@ ppds plugins register step <type> [options]
 | `--entity` |  | `string` |  | [Required] Primary entity logical name |
 | `--environment` | `-e` | `string` |  | Override the environment URL. Takes precedence over profile's bound environment. |
 | `--event-handler-type` |  | `string` |  | Event handler type: pluginType or serviceEndpoint |
-| `--filtering-attributes` |  | `string` |  | Comma-separated list of attributes that trigger this step (for Update message) |
+| `--filtering-attributes` |  | `string` |  | Comma-separated list of attributes that trigger this step (for Create, CreateMultiple, Update, UpdateMultiple or OnExternalUpdated) |
 | `--message` |  | `string` |  | [Required] SDK message name (Create, Update, Delete, etc.) |
 | `--mode` |  | `string` |  | Execution mode: Sync or Async |
 | `--name` |  | `string` |  | Step display name (auto-generated if not specified). If the plug-in type already has a step with that name, the command stops without writing |

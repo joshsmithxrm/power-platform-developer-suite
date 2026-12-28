@@ -1,22 +1,22 @@
 {
-  "status": "generated-from-the-published-2.1.1-packages",
-  "source_commit": "38b623513d1f15e53bb092f5bda67e2a50f38825",
-  "generator_commit": "fd0d72b12e3655741937ea5511d94350f7a68216",
+  "status": "generated-from-the-published-2.1.2-packages",
+  "source_commit": "aa8dfdce8268deb1ce22fbcb3bade3d3af3c7c1f",
+  "generator_commit": "aa8dfdce8268deb1ce22fbcb3bade3d3af3c7c1f",
   "generator_target": "net8.0 generators launched with DOTNET_ROLL_FORWARD=LatestMajor to load net10.0 inputs, on Ubuntu 24.04",
-  "runtime_artifacts": "Published packages from nuget.org. The extension pages come from package.json at the v2.1.1 tag.",
+  "runtime_artifacts": "Published packages from nuget.org. The extension pages come from package.json at the v2.1.2 tag.",
   "package_versions": {
-    "PPDS.Cli": "2.1.1",
-    "PPDS.Mcp": "2.1.1",
-    "PPDS.Dataverse": "2.1.1",
-    "PPDS.Migration": "2.1.1",
+    "PPDS.Cli": "2.1.2",
+    "PPDS.Mcp": "2.1.2",
+    "PPDS.Dataverse": "2.1.2",
+    "PPDS.Migration": "2.1.2",
     "PPDS.Plugins": "3.1.2",
-    "extension": "2.1.1"
+    "extension": "2.1.2"
   },
   "binary_sha256": {
-    "ppds.dll": "fe3a5c32a008ec04262eefe4c772421a37eabc2ede526d62e70d475b9ad756b7",
-    "ppds-mcp-server.dll": "6a83ffd902ea2ec231eedb2984e227e9307cee4de4c22accc6dee58ce905b6a6",
-    "PPDS.Dataverse.dll": "d52e8701d143df35f7c63308a02d45d56017392bb003305ec28fe3086531ddbb",
-    "PPDS.Migration.dll": "ceac5594f1776b873c1ad66a77b5ccba7392e271d67f7e337228c2af7205a9d4",
+    "ppds.dll": "a2be3369e844c907334488568aaf13d1f8b0fc0c73a1022443e13d451a60412f",
+    "ppds-mcp-server.dll": "80cb5b14d2f62f6be71c0c38382ed3807ef90b45e128a4c9e274d5816d748e50",
+    "PPDS.Dataverse.dll": "148a54cb10f7aa27c45c2eb80dd297c9313d9c10119ff842301c69526f65dd6b",
+    "PPDS.Migration.dll": "edb70835ec9b656b7abf48d1d903f047efffa1f1c3d6f9d7a7324467ac544bea",
     "PPDS.Plugins.dll": "c20230f8675d71a04d4df6b2bab30897bfa234bde3fc4bbbc9f5993e7039920c"
   },
   "generated_file_counts": {
@@ -621,7 +621,7 @@
     "cli/plugins/register/image.md": "2145acdc4574937b6e6706c3ac57616774c8843fca742bacdafe5a2e9600dd4e",
     "cli/plugins/register/package.md": "dd7b5d8d1fcac2f8afa1524a4a95675637df699adee6c5400dadcfd6e712a169",
     "cli/plugins/register/register.md": "daaa4cfd547ac4a0ab80b43c163ec78e97b6a32dad42dcb9bcb84d0e98526b6b",
-    "cli/plugins/register/step.md": "78893b07d250b5ead06eb2d6f33c1edd49e73204c98304fcdf422a0600ffe9cc",
+    "cli/plugins/register/step.md": "e0dac67a047b9ab181545bfc7d8d92a2d36897032e803983a2eb2b2ece6b6e50",
     "cli/plugins/register/type.md": "df67ed5c5b956a1a86cfd93ebdf329563aabd2f2c2a89f352f5ec68336324155",
     "cli/plugins/unregister.md": "819c7e2db8fe3dab31d5a40e178056085a2faca19fecb89991e65952a7d90d70",
     "cli/plugins/update/assembly.md": "696e782f1459f07b33fd9dc67d099ad4ddaea5e54b4e0007af2f74768bde310c",
