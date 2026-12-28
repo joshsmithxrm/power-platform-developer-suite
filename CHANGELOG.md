@@ -22,11 +22,19 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - Updated the Microsoft libraries it uses: the `Microsoft.Extensions` packages and `System.Security.Cryptography.Pkcs` to 10.0.16, `Microsoft.Identity.Client` to 4.94.0 and `System.IdentityModel.Tokens.Jwt` to 8.26.0.
 - Updated the SQL Server client from 6.1.4 to 6.1.8. It rejects malformed server responses and no longer looks up the server name an extra time when connecting.
 
+#### Fixed
+
+- A certificate file is no longer copied to the Windows key and certificate stores. Its private key stays in memory while PPDS uses it. Earlier versions left copies: [Remove what earlier versions left](https://github.com/joshsmithxrm/power-platform-developer-suite/blob/main/website/docs/guides/authentication.md#remove-what-earlier-versions-left) says how to find and delete them, and what to keep.
+
 ### PPDS.Mcp
 
 #### Changed
 
 - Updated the Microsoft libraries it uses: the `Microsoft.Extensions` packages and `System.Security.Cryptography.Pkcs` to 10.0.16, `Microsoft.Identity.Client` to 4.94.0 and `System.IdentityModel.Tokens.Jwt` to 8.26.0.
+
+#### Fixed
+
+- A certificate file is no longer copied to the Windows key and certificate stores. Its private key stays in memory while PPDS uses it. Earlier versions left copies: [Remove what earlier versions left](https://github.com/joshsmithxrm/power-platform-developer-suite/blob/main/website/docs/guides/authentication.md#remove-what-earlier-versions-left) says how to find and delete them, and what to keep.
 
 ### PPDS.Dataverse
 
