@@ -1,13 +1,13 @@
 name: Outside activity
 
-# Looks once a day for issues, pull requests, comments, reviews and private reports from people outside
-# the project.
+# Looks on Tuesdays and Thursdays for issues, pull requests, comments, reviews and private reports
+# from people outside the project. Each run goes back to the last successful scheduled one.
 # Nothing new: the run ends green and nobody hears of it. Something new, or a check that failed:
 # it wakes Claude. If Claude can't be woken, it opens an issue assigned to the owner.
 # The log is public: it shows links and times only, and nothing about private reports.
 on:
   schedule:
-    - cron: '23 11 * * *'
+    - cron: '23 11 * * 2,4'
   workflow_dispatch:
     inputs:
       test_wake:
